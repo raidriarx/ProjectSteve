@@ -135,9 +135,11 @@ final class Mind {
                 var result=JsonParser.parseString(r.body()).getAsJsonObject();
                 String gotModel=result.has("model")?result.get("model").getAsString():"";
                 String reason=result.has("done_reason")?result.get("done_reason").getAsString():"";
-                if(!MODEL.equals(gotModel) || !"stop".equals(reason))
+                String content=result.has("message")?result.getAsJsonObject("message").get("content").getAsString():"";
+                if(!MODEL.equals(gotModel))
+                    throw new IllegalStateException("Unexpected model: "+gotModel);
+                if(!"stop".equals(reason) && !(content.contains("{") && content.contains("}")))
                     throw new IllegalStateException("Incomplete model reply (model="+gotModel+", reason="+reason+")");
-                String content=result.getAsJsonObject("message").get("content").getAsString();
                 var idea=parse(content);
                 var avail=(Collection<?>)context.get("available");
                 if(avail!=null && !avail.contains(idea.rawAction()) && !avail.contains(idea.action()))
@@ -151,10 +153,10 @@ final class Mind {
     static HttpRequest request(Map<String,Object> context,byte[] frame) {
         boolean addressed=Boolean.TRUE.equals(context.get("addressed"));
         var props=new LinkedHashMap<String,Object>();
-        props.put("goal",Map.of("type","string"));
+        props.put("goal",Map.of("type","string","maxLength",72));
         props.put("action",Map.of("type","string","enum",context.getOrDefault("available",ACTIONS)));
-        if(addressed) props.put("speech",Map.of("type","string"));
-        props.put("journal",Map.of("type","string"));
+        if(addressed) props.put("speech",Map.of("type","string","maxLength",120));
+        props.put("journal",Map.of("type","string","maxLength",115));
         var reqFields=addressed?List.of("goal","action","speech","journal"):List.of("goal","action","journal");
         var schema=Map.of(
             "type","object",
@@ -167,8 +169,8 @@ final class Mind {
         if(frame!=null) user.put("images",List.of(Base64.getEncoder().encodeToString(frame)));
         var prefix=Map.of("role","assistant","content","<think>\n\n</think>\n\n");
         var options=new LinkedHashMap<String,Object>();
-        options.put("num_ctx",2048);
-        options.put("num_predict",320);
+        options.put("num_ctx",3072);
+        options.put("num_predict",380);
         options.put("temperature",0.35);
         options.put("repeat_penalty",1.15);
         var body=new LinkedHashMap<String,Object>();

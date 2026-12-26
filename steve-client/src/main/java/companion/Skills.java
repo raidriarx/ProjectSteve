@@ -406,7 +406,7 @@ final class Skills {
     // -------------------------------------------------------------------------
     static final class SmeltSkill implements Skill {
         private final String query;
-        private int retries, replans;
+        private int retries, replans, totalTicks;
         SmeltSkill(String target) { this.query=Objects.toString(target,"").toLowerCase(Locale.ROOT).strip(); }
         public String id() { return "smelt"; }
         public String project() { return "Smelt "+(query.isEmpty()?"items":query); }
@@ -418,7 +418,7 @@ final class Skills {
         }
         public boolean isSatisfied(SkillContext ctx) { return ctx.smeltDone; }
         public void onStart(SkillContext ctx) {
-            retries=0; replans=0;
+            retries=0; replans=0; totalTicks=0;
             ctx.smeltDone=false;
             ctx.pendingSmeltTarget=query;
             ctx.nav.clear();
@@ -426,16 +426,24 @@ final class Skills {
         }
         public Status tick(SkillContext ctx) {
             if(isSatisfied(ctx)) { ctx.b.reward(30); return Status.SUCCEEDED; }
-            if(!ctx.hasLocalFurnace() || ctx.furnace==null) return Status.FAILED;
+            if(!ctx.hasLocalFurnace() || ctx.furnace==null || ++totalTicks>360) {
+                if("collect".equals(query)) ctx.furnaceReadyTick=ctx.ticks+600;
+                return Status.FAILED;
+            }
             var p=ctx.c.player;
             if(ctx.nav.active()) {
                 ctx.label("Walking to furnace  |  "+ctx.nav.remaining()+" steps");
-                if(ctx.nav.follow(ctx.c,true)==Walk.Navigator.StepResult.STUCK && ++replans>3) return Status.FAILED;
+                if(ctx.nav.follow(ctx.c,true)==Walk.Navigator.StepResult.STUCK && ++replans>3) {
+                    if("collect".equals(query)) ctx.furnaceReadyTick=ctx.ticks+600;
+                    return Status.FAILED;
+                }
                 return Status.RUNNING;
             }
             if(p.getEyePos().distanceTo(ctx.furnace.toCenterPos())>3.8) {
-                if(++replans>4 || !ctx.nav.plan(ctx.c.world,p.getBlockPos(),q->q.getSquaredDistance(ctx.furnace)<=4,ctx.furnace,3000,64))
+                if(++replans>4 || !ctx.nav.plan(ctx.c.world,p.getBlockPos(),q->q.getSquaredDistance(ctx.furnace)<=4,ctx.furnace,3000,64)) {
+                    if("collect".equals(query)) ctx.furnaceReadyTick=ctx.ticks+600;
                     return Status.FAILED;
+                }
                 return Status.RUNNING;
             }
             ctx.label("Using furnace");

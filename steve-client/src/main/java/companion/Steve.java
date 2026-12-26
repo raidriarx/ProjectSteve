@@ -304,7 +304,7 @@ public final class Steve implements ClientModInitializer {
         } catch(Exception ex) {
             System.err.println("Steve model request failed: "+ex.getClass().getSimpleName()+" / "+(ex.getCause()==null?ex.getMessage():ex.getCause().getMessage()));
             Journal.model="Offline";
-            nextIdea=b.seconds+45;
+            nextIdea=b.seconds+10;
             if(wasAnswering) b.reply("");
         } finally { thought=null; }
     }

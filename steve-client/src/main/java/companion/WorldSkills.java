@@ -671,7 +671,7 @@ final class WorldSkills {
     // -------------------------------------------------------------------------
     static final class StoreSkill implements Skill {
         private final String mode;
-        private int retries, replans;
+        private int retries, replans, totalTicks;
 
         StoreSkill(String mode) {
             this.mode="withdraw".equalsIgnoreCase(mode)?"withdraw":"deposit";
@@ -684,7 +684,7 @@ final class WorldSkills {
         public boolean isSatisfied(SkillContext ctx) { return ctx.chestDone; }
 
         public void onStart(SkillContext ctx) {
-            retries=0; replans=0;
+            retries=0; replans=0; totalTicks=0;
             ctx.chestDone=false;
             ctx.pendingChestMode=mode;
             ctx.nav.clear();
@@ -693,7 +693,7 @@ final class WorldSkills {
 
         public Status tick(SkillContext ctx) {
             if(ctx.chestDone) { ctx.b.reward(15); return Status.SUCCEEDED; }
-            if(!ctx.hasLocalChest() || ctx.chest==null) return Status.FAILED;
+            if(!ctx.hasLocalChest() || ctx.chest==null || ++totalTicks>360) return Status.FAILED;
             var p=ctx.c.player;
             if(ctx.nav.active()) {
                 ctx.label("Walking to chest  |  "+ctx.nav.remaining()+" steps");
