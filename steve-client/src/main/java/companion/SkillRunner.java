@@ -18,6 +18,7 @@ final class SkillRunner {
     final Deque<String> recentTrace=new ArrayDeque<>();
     private int lastSetbackLog=-400;
     boolean readyForNextDecision;
+    AdaptiveMemory planner;
     String lastOutcome="";
 
     SkillRunner(MinecraftClient client,Brain brain,boolean allowWorldModify) {
@@ -308,6 +309,7 @@ final class SkillRunner {
         if(status==Skill.Status.SUCCEEDED) {
             String doneProj=active.project();
             failures.remove(active.id());
+            if(planner!=null) planner.completed(true);
             lastOutcome=doneProj+" -> OK";
             recordTrace(lastOutcome);
             active.onStop(ctx);
@@ -320,6 +322,7 @@ final class SkillRunner {
             int count=failures.merge(failedId,1,Integer::sum);
             int backoff=Math.min(400,100*(1<<Math.min(2,count-1)));
             cooldownUntil.put(failedId,ctx.ticks+backoff);
+            if(planner!=null) planner.completed(false);
             lastOutcome=failedProj+" -> FAIL";
             recordTrace(lastOutcome);
             loopWatch.recordFailure(seconds,failedId,failedProj);

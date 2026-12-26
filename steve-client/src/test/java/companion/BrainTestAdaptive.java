@@ -1,0 +1,58 @@
+package companion;
+
+import java.util.*;
+
+final class BrainTestAdaptive {
+    static void run() {
+        var planner=new AdaptiveMemory();
+        var memory=new Properties();
+        var ctx=new HashMap<String,Object>();
+        ctx.put("self",Map.of("pickTier",1));
+        ctx.put("active","idle");
+        ctx.put("area","spawn");
+        var options=List.of("gather:stone","farm:seeds","mine:vein","move:explore","mine:surface","rest");
+        var available=new ArrayList<>(options);
+        planner.observe(ctx,available,memory,0);
+        planner.chosen("gather:stone");
+        ctx.put("active","gather");
+        available.add("continue");
+        planner.observe(ctx,available,memory,5);
+        assert available.contains("continue") && !available.contains("gather:stone");
+        planner.completed(false);
+        ctx.put("active","idle");
+        available=new ArrayList<>(options);
+        planner.observe(ctx,available,memory,10);
+        assert !available.contains("gather:stone");
+        planner.chosen("farm:seeds");
+        planner.completed(false);
+        available=new ArrayList<>(options);
+        planner.observe(ctx,available,memory,20);
+        assert !available.contains("farm:seeds") && !available.contains("gather:stone");
+        assert available.contains("mine:surface");
+        planner.chosen("mine:vein");
+        planner.completed(true);
+        ctx.put("inv",Map.of("coal",2,"mod:coal",1));
+        available=new ArrayList<>(options);
+        planner.observe(ctx,available,memory,25);
+        assert memory.getProperty("adaptive.last").contains("+2 coal");
+        assert memory.getProperty("adaptive.last").contains("+1 mod:coal");
+        assert !memory.getProperty("adaptive.last").contains("iron");
+        planner.chosen("mine:vein");
+        planner.completed(true);
+        planner.observe(ctx,available,memory,27);
+        assert !available.contains("mine:vein");
+        ctx.put("area","new place");
+        available=new ArrayList<>(options);
+        planner.observe(ctx,available,memory,30);
+        assert available.contains("mine:vein");
+        ctx.put("self",Map.of("pickTier",0));
+        planner=new AdaptiveMemory();
+        planner.observe(ctx,available,memory,0);
+        assert ctx.get("strategy").toString().contains("lostTier=1");
+        var only=new ArrayList<>(List.of("continue"));
+        ctx.put("loopAlert","stuck");
+        planner.observe(ctx,only,memory,5);
+        assert !only.isEmpty();
+        System.out.println("Adaptive planning scenarios passed");
+    }
+}

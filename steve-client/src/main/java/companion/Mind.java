@@ -31,7 +31,8 @@ final class Mind {
 
         PRINCIPLES:
         1. Ground strictly in the JSON observation. NEVER invent items, ores, mobs, or stations not shown.
-        2. Pick ONE exact string from "available" for "action". Every choice in "available" is already executable right now.
+        2. Pick ONE exact string from "available" for "action". These are attempts, not guaranteed results.
+        Use strategy.effects and inv as evidence. Never claim imaginary loot. Recover lost capability, then resume your project. Consider strategy.opportunity when relevant. Prefer continue while the current step is useful.
         3. Maintain a concise self-authored "goal" (<=64 chars) across steps so multi-step plans cohere (update it when achieved or when goal.stale is true).
         4. Progress naturally by tier & sustainability:
            - Upgrade tools, weapons, shield, and armor through tiers (wood -> stone -> iron -> diamond / modded class gear).
