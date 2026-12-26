@@ -169,6 +169,7 @@ final class SkillRunner {
 
         // 11. Grounded movement & rest
         if(p!=null && p.isTouchingWater()) choices.add("move:land");
+        if(!nightOrSunset && ctx.hasRecentDeathLoot()) choices.add("move:death_loot");
         if(ctx.campDistance()>12) choices.add("move:camp");
         if(sky) choices.add("move:explore");
         choices.add("rest");

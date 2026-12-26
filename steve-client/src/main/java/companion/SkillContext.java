@@ -31,7 +31,8 @@ final class SkillContext {
     final Set<BlockPos> rejected=new HashSet<>();
     final boolean allowWorldModify;
 
-    BlockPos home, table, furnace, bed, chest, mineEntrance, farm;
+    BlockPos home, table, furnace, bed, chest, mineEntrance, farm, deathPos;
+    long deathEpochSec;
     boolean deliberateUnderground;
     boolean bedBound;
 
@@ -65,6 +66,28 @@ final class SkillContext {
         if(chest==null) chest=parsePos(b.memory.getProperty("chest"));
         if(mineEntrance==null) mineEntrance=parsePos(b.memory.getProperty("mine"));
         if(farm==null) farm=parsePos(b.memory.getProperty("farm"));
+        if(deathPos==null) {
+            deathPos=parsePos(b.memory.getProperty("deathPos"));
+            try { deathEpochSec=Long.parseLong(b.memory.getProperty("deathEpoch","0")); }
+            catch(NumberFormatException ignored) { deathEpochSec=0; }
+        }
+    }
+
+    boolean hasRecentDeathLoot() {
+        loadLandmarks();
+        if(deathPos==null || c.player==null) return false;
+        long age=(System.currentTimeMillis()/1000L)-deathEpochSec;
+        if(age<0 || age>240) { clearDeathLoot(); return false; }
+        double sq=c.player.getBlockPos().getSquaredDistance(deathPos);
+        if(sq<=12) { clearDeathLoot(); return false; }
+        return sq<=90*90;
+    }
+
+    void clearDeathLoot() {
+        deathPos=null;
+        deathEpochSec=0;
+        b.memory.remove("deathPos");
+        b.memory.remove("deathEpoch");
     }
 
     static BlockPos parsePos(String raw) {

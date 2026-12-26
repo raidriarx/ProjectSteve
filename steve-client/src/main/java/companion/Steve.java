@@ -334,7 +334,9 @@ public final class Steve implements ClientModInitializer {
                 deathLogged=true;
                 needs.onDeath();
                 needs.save(b.memory);
-                b.remember("I fell in battle (deaths: "+needs.deaths+"). Raising caution to "+needs.caution+".");
+                b.memory.setProperty("deathPos",c.player.getBlockPos().toShortString());
+                b.memory.setProperty("deathEpoch",String.valueOf(System.currentTimeMillis()/1000L));
+                b.remember("I fell in battle at "+c.player.getBlockPos().toShortString()+" (deaths: "+needs.deaths+"). Raising caution to "+needs.caution+".");
                 Journal.say("Death","I died! Caution raised to "+needs.caution+" — I'll gear up and fight smarter.");
             }
             off();
@@ -404,6 +406,7 @@ public final class Steve implements ClientModInitializer {
             if(combat.threat()!=null) lastEngaged=combat.threat();
             if(combat.danger() && b.act!=EVADE && b.act!=DEFEND) {
                 if(skills!=null) skills.stopActive();
+                planner.interrupted();
                 float retreatHp=needs.retreatHealthThreshold(hardMode,combat.hasShield(),combat.armorScore());
                 boolean evade=ticks<evadeUntil || combat.shouldEvade(hp,retreatHp);
                 if(evade) evadeUntil=ticks+80;

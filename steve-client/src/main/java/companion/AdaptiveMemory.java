@@ -40,6 +40,8 @@ final class AdaptiveMemory {
     private String lastEffect="";
     private String outcome="";
     void completed(boolean success) { if(pending!=null) outcome=success?"OK":"FAIL"; }
+    /** Clears an in-flight attempt when interrupted by combat/eating so survival reflexes never penalize valid skills. */
+    void interrupted() { pending=null; outcome=""; }
     boolean underway(String action) {
         return pending!=null && pending.action.equals(action) && outcome.isEmpty();
     }
