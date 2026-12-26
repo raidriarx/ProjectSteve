@@ -52,8 +52,10 @@ final class Combat {
         boolean ranged=false;
         boolean projectile=false;
 
-        double meleeRadius=recentlyHurt?15.0:10.0;
-        double rangedRadius=16.5;
+        long tod=c.world.getTimeOfDay()%24000;
+        boolean night=tod>=12500;
+        double meleeRadius=recentlyHurt?15.0:(night?13.0:10.0);
+        double rangedRadius=night?18.0:16.5;
 
         for(var e:c.world.getEntities()) {
             if(!e.isAlive() || e==p || e.isInvisibleTo(p)) continue;

@@ -498,14 +498,16 @@ final class SkillContext {
                 if(!h.getCursorStack().isEmpty()) click(fuel,0,SlotActionType.PICKUP);
             }
         }
-        // Step 4: If smelting a large batch (>2 items) and furnace is actively burning, close & let it cook in background!
-        if(furnaceTicks==36 && h.isBurning() && h.getSlot(0).getStack().getCount()>2) {
+        // Step 4: If furnace is actively burning (busy cooking a batch or previous load), close & let it cook in background!
+        if(furnaceTicks==36 && h.isBurning() && (!h.getSlot(0).getStack().isEmpty())) {
             int count=h.getSlot(0).getStack().getCount();
-            furnaceReadyTick=ticks+Math.min(400,count*180);
-            smeltDone=true;
-            Journal.say("Smelting","Loaded "+count+"x "+h.getSlot(0).getStack().getName().getString().toLowerCase(Locale.ROOT)+" into the furnace.");
-            c.player.closeHandledScreen();
-            return;
+            if(count>2 || !matchesPendingSmelt(h.getSlot(0).getStack())) {
+                furnaceReadyTick=ticks+Math.min(400,Math.max(180,count*180));
+                smeltDone=true;
+                Journal.say("Smelting","Furnace cooking "+count+"x "+h.getSlot(0).getStack().getName().getString().toLowerCase(Locale.ROOT)+".");
+                c.player.closeHandledScreen();
+                return;
+            }
         }
         // Step 5: For small batches (1-2 items), wait for first output and collect it right away!
         if(furnaceTicks>=60 && !h.getSlot(2).getStack().isEmpty()) {
@@ -522,6 +524,12 @@ final class SkillContext {
             if(h.isBurning()) { furnaceReadyTick=ticks+180; smeltDone=true; }
             c.player.closeHandledScreen();
         }
+    }
+
+    private boolean matchesPendingSmelt(ItemStack st) {
+        if(pendingSmeltTarget.isEmpty() || "collect".equals(pendingSmeltTarget)) return true;
+        String path=Registries.ITEM.getId(st.getItem()).getPath();
+        return path.equals(pendingSmeltTarget) || path.contains(pendingSmeltTarget);
     }
 
     private int findSmeltableSlot(FurnaceScreenHandler h) {

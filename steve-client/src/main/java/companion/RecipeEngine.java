@@ -343,8 +343,8 @@ final class RecipeEngine {
         var found=new LinkedHashSet<String>();
         for(var stack:c.player.getInventory().main) {
             if(stack.isEmpty()) continue;
-            // Only offer log->charcoal smelting when Steve actually lacks coal and has >= 4 logs!
-            if(stack.isIn(ItemTags.LOGS) && (coal>0 || logs<4)) continue;
+            // Only offer log->charcoal smelting when Steve actually lacks coal and has >= 6 logs!
+            if(stack.isIn(ItemTags.LOGS) && (coal>0 || logs<6)) continue;
             for(var entry:c.world.getRecipeManager().listAllOfType(RecipeType.SMELTING)) {
                 var out=entry.value().getResult(reg);
                 if(out.isEmpty()) continue;
@@ -352,9 +352,9 @@ final class RecipeEngine {
                 for(var ing:entry.value().getIngredients()) if(ing.test(stack)) { matches=true; break; }
                 if(!matches) continue;
                 String outPath=Registries.ITEM.getId(out.getItem()).getPath();
+                // Prioritize survival-critical smelting outputs (food, metal ingots, gems, charcoal).
                 boolean useful=out.contains(DataComponentTypes.FOOD) || outPath.contains("ingot") ||
-                    outPath.equals("charcoal") || outPath.equals("glass") || outPath.equals("diamond") ||
-                    outPath.equals("emerald") || outPath.equals("brick");
+                    outPath.equals("charcoal") || outPath.equals("diamond") || outPath.equals("emerald");
                 if(useful) {
                     found.add(Registries.ITEM.getId(stack.getItem()).getPath());
                     break;

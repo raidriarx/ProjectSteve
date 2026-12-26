@@ -138,10 +138,11 @@ final class SkillRunner {
             for(var item:RecipeEngine.placeableUtilityInBag(ctx.c,nearTable,nearFurnace,nearBed,nearChest))
                 choices.add("place:"+item);
 
-            // 7. Universal Furnace smelting & collection (FuelRegistry gated!)
+            // 7. Universal Furnace smelting & collection (FuelRegistry gated; skip new loads while furnace is busy!)
             if(ctx.hasLocalFurnace()) {
+                boolean furnaceBusy=ctx.furnaceReadyTick>ctx.ticks;
                 if(ctx.furnaceReadyTick>0 && ctx.ticks>=ctx.furnaceReadyTick) choices.add("smelt:collect");
-                if(RecipeEngine.hasUsableFuel(ctx.c)) {
+                else if(!furnaceBusy && RecipeEngine.hasUsableFuel(ctx.c)) {
                     var smeltables=RecipeEngine.smeltableInBag(ctx.c);
                     for(int i=0;i<Math.min(2,smeltables.size());i++) choices.add("smelt:"+smeltables.get(i));
                 }
@@ -280,15 +281,16 @@ final class SkillRunner {
             return;
         }
 
-        // Physical safety reflex: escape water OR accidental cave traps, while RESPECTING deliberate underground mining!
+        // Physical safety reflex: escape water OR accidental underground cave traps (ignore forest canopy on surface!).
         var p=ctx.c.player;
         var pos=p.getBlockPos();
         boolean sky=ctx.c.world.isSkyVisible(pos);
         if(sky && Skills.EscapeSkill.onOpenSurface(ctx.c.world,pos)) ctx.deliberateUnderground=false;
-        boolean insideShelter=ctx.home!=null && pos.getSquaredDistance(ctx.home)<=4;
+        boolean insideShelter=ctx.home!=null && pos.getSquaredDistance(ctx.home)<=9;
         boolean undergroundEmergency=!sky && (!ctx.hasPickaxe() || p.getHealth()<=6.0f);
+        boolean trappedUnderground=!sky && !ctx.deliberateUnderground && !Skills.EscapeSkill.onOpenSurface(ctx.c.world,pos);
         boolean shouldAutoEscape=active==null && !insideShelter &&
-            (p.isTouchingWater() || (!ctx.deliberateUnderground && !Skills.EscapeSkill.onOpenSurface(ctx.c.world,pos)) || undergroundEmergency);
+            (p.isTouchingWater() || trappedUnderground || undergroundEmergency);
         if(shouldAutoEscape) {
             var esc=new Skills.EscapeSkill();
             if(esc.canRun(ctx) && !isCoolingDown("escape")) {
