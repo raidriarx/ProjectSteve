@@ -260,7 +260,9 @@ final class Walk {
                 return StepResult.STUCK;
             }
 
-            moveToward(c,target,allowSprint && route.size()>3 && p.getHungerManager().getFoodLevel()>6);
+            boolean onFarmland=c.world.getBlockState(next.down()).isOf(Blocks.FARMLAND) ||
+                c.world.getBlockState(p.getBlockPos().down()).isOf(Blocks.FARMLAND);
+            moveToward(c,target,allowSprint && !onFarmland && route.size()>3 && p.getHungerManager().getFoodLevel()>6);
             return StepResult.MOVING;
         }
     }

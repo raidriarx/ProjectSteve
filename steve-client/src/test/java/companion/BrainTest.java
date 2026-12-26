@@ -54,11 +54,21 @@ public class BrainTest {
     }
 
     private static void testMindParsingAndDeduplication() {
-        var bad=Mind.parse("{\"action\":\"op\",\"speech\":\"/kill\",\"journal\":\"ok\"}");
+        var bad=Mind.parse("{\"goal\":\"hack\",\"action\":\"op\",\"speech\":\"/kill\",\"journal\":\"ok\"}");
         assert bad.action().equals("continue") && bad.speech().isEmpty() && bad.journal().equals("ok");
 
-        var thought=Mind.parse("<think>internal reasoning</think>\n{\"action\":\"head\",\"target\":\"land\",\"speech\":\"\",\"journal\":\"Swimming east toward shore to break out of the ocean.\"}");
-        assert thought.action().equals("head") && thought.target().equals("land") && thought.journal().contains("shore");
+        var thought=Mind.parse("<think>internal reasoning</think>\n{\"goal\":\"Craft iron gear then mine for diamonds\",\"action\":\"gather:logs\",\"journal\":\"Chopping nearby oak logs to build up tools.\"}");
+        assert thought.action().equals("gather") && thought.target().equals("logs") && thought.rawAction().equals("gather:logs");
+        assert thought.goal().contains("diamonds");
+
+        var mineThought=Mind.parse("{\"goal\":\"Mine down to Y=-54\",\"action\":\"mine:descend\",\"journal\":\"Digging a safe staircase down.\"}");
+        assert mineThought.action().equals("mine") && mineThought.target().equals("descend");
+
+        var farmThought=Mind.parse("{\"goal\":\"Grow wheat farm\",\"action\":\"farm:till\",\"journal\":\"Tilling soil near water.\"}");
+        assert farmThought.action().equals("farm") && farmThought.target().equals("till");
+
+        var moddedCraft=Mind.parse("{\"goal\":\"Forge paladin weapon\",\"action\":\"craft:paladins:wooden_claymore\",\"journal\":\"Forging a paladin claymore.\"}");
+        assert moddedCraft.action().equals("craft") && moddedCraft.target().equals("paladins:wooden_claymore");
 
         assert Mind.similar("Scout's eye on camp.", "Scout\u2019s eye on camp.");
         assert Mind.similar("Heading back to shelter at camp now.", "Heading back to shelter at camp.");
@@ -124,37 +134,20 @@ public class BrainTest {
         n.onKill();
         assert n.kills==1 && n.deaths==1;
 
-        // 1. Unspent skill points take top priority out of combat.
-        n.evaluate(new Needs.Snapshot(20,20,true,false,false,5,0,0,0,0,10,0,true,true,true,true,true,10,4,5,2,"paladin",30,10));
-        assert "levelup".equals(n.recommendedAction);
+        // 1. Bare-handed on Hard mode has high preparedness gap; diamond tier + full armor lowers it dramatically!
+        n.evaluate(new Needs.Snapshot(20,20,true,false,false,5,0,0,0,false,false,false,false,false,5,0,"paladin",30,10));
+        int barePrep=n.preparedness;
+        n.evaluate(new Needs.Snapshot(20,20,true,false,false,10,0,4,20,true,true,true,true,true,5,0,"paladin",30,10));
+        int diamondPrep=n.preparedness;
+        assert barePrep>=80 && diamondPrep<=10 : "Preparedness should scale from bare ("+barePrep+") to diamond ("+diamondPrep+")";
 
-        // 2. Sunset/night with bed -> sleep to skip Hard night!
-        n.evaluate(new Needs.Snapshot(20,20,true,true,false,5,0,0,0,0,10,0,true,true,true,true,true,10,4,15,0,"paladin",30,10));
-        assert "sleep".equals(n.recommendedAction);
+        // 2. Danger & low health drive high safety pressure.
+        n.evaluate(new Needs.Snapshot(8,18,true,true,true,5,0,2,6,true,false,true,true,false,28,0,"paladin",30,10));
+        assert n.safety>=90;
 
-        // 3. Nightfall on Hard without bed when far from shelter and undergeared -> head back to camp.
-        n.evaluate(new Needs.Snapshot(18,18,true,true,false,5,0,0,0,0,10,0,true,true,false,true,false,2,0,28,0,"paladin",30,10));
-        assert "camp".equals(n.recommendedAction) && n.safety>=50;
-
-        // 4. Raw meat + furnace + low cooked food -> smelt.
-        n.evaluate(new Needs.Snapshot(20,14,true,false,false,1,3,0,0,2,10,0,true,true,false,true,false,4,0,4,0,"paladin",20,10));
-        assert "smelt".equals(n.recommendedAction);
-
-        // 5. Daytime without bed and 3 matching wool -> craft bed!
-        n.evaluate(new Needs.Snapshot(20,20,true,false,false,6,0,0,0,0,10,3,true,true,false,true,false,4,0,4,0,"paladin",20,10));
-        assert "craft".equals(n.recommendedAction) && n.topWant.toLowerCase(Locale.ROOT).contains("bed");
-
-        // 6. Daytime without bed, <3 wool, has weapon & food -> hunt sheep for wool!
-        n.evaluate(new Needs.Snapshot(20,20,true,false,false,6,0,0,0,0,10,1,true,true,false,true,false,4,0,4,0,"paladin",20,10));
-        assert "hunt".equals(n.recommendedAction) && n.topWant.toLowerCase(Locale.ROOT).contains("sheep");
-
-        // 7. Zero edible food & no raw meat -> hunt.
-        n.evaluate(new Needs.Snapshot(20,14,true,false,false,0,0,0,0,0,10,0,true,true,false,true,false,4,0,4,0,"paladin",20,10));
-        assert "hunt".equals(n.recommendedAction) && n.sustenance>=50;
-
-        // 8. No weapon -> craft.
-        n.evaluate(new Needs.Snapshot(20,20,true,false,false,6,0,0,0,0,10,0,true,true,false,false,false,0,0,4,0,"paladin",20,10));
-        assert "craft".equals(n.recommendedAction);
+        // 3. Zero food drives high sustenance pressure.
+        n.evaluate(new Needs.Snapshot(20,10,true,false,false,0,2,2,4,true,false,true,true,false,4,0,"paladin",20,10));
+        assert n.sustenance>=80;
     }
 
     private static void testClassBrainScoring() {
@@ -182,31 +175,35 @@ public class BrainTest {
     }
 
     private static void testLoopWatchSelfDetection() {
-        // 1. Ocean drift detection.
+        // 1. Ocean drift detection (only fires when NOT already actively swimming via "move").
         LoopWatch lw=new LoopWatch();
         String alert="";
         for(int s=1;s<=14;s++) {
             lw.recordPosition(s,-20-s,62,230,true,false);
-            alert=lw.check(s,"open_water","east (200m)");
+            alert=lw.check(s,"open_water","east (200m)","idle");
             if(!alert.isEmpty()) break;
         }
         assert alert.contains("ADRIFT_IN_OCEAN") : "Expected ADRIFT_IN_OCEAN alert, got: "+alert;
 
-        // 2. ABAB state ping-pong detection.
+        // 2. ABAB state ping-pong detection + clearAlert preventing stale re-trigger!
         LoopWatch lw2=new LoopWatch();
         lw2.recordAction(1,"evade");
-        lw2.recordAction(4,"camp");
+        lw2.recordAction(4,"move");
         lw2.recordAction(7,"evade");
-        lw2.recordAction(10,"camp");
-        String ping=lw2.check(12,"open_land","east (40m)");
+        lw2.recordAction(10,"move");
+        String ping=lw2.check(12,"open_land","east (40m)","move");
         assert ping.contains("STATE_PINGPONG") : "Expected STATE_PINGPONG alert, got: "+ping;
+        assert lw2.isBanned(20,"move") : "Expected oscillating action 'move' to be temporarily banned";
+        lw2.clearAlert();
+        assert lw2.check(40,"open_land","east (40m)","gather").isEmpty() : "clearAlert should prevent stale ping-pong";
 
-        // 3. Repeated failure detection.
+        // 3. Repeated failure detection + temporary action ban.
         LoopWatch lw3=new LoopWatch();
         lw3.recordFailure(5,"escape","no path");
         lw3.recordFailure(15,"escape","no path");
-        String rep=lw3.check(16,"narrow_ledge_or_pit","north (30m)");
+        String rep=lw3.check(16,"narrow_ledge_or_pit","north (30m)","escape");
         assert rep.contains("REPEATED_FAILURE") : "Expected REPEATED_FAILURE alert, got: "+rep;
+        assert lw3.isBanned(25,"escape") && !lw3.isBanned(90,"escape");
 
         // 4. Compass bearing helper.
         assert LoopWatch.bearingTo(0,0,100,0).startsWith("east");

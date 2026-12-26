@@ -10,6 +10,10 @@ import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.block.Blocks;
 import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.gui.screen.ingame.CraftingScreen;
+import net.minecraft.client.gui.screen.ingame.FurnaceScreen;
+import net.minecraft.client.gui.screen.ingame.GenericContainerScreen;
+import net.minecraft.client.gui.screen.SleepingChatScreen;
 import net.minecraft.client.option.KeyBinding;
 import net.minecraft.client.util.InputUtil;
 import net.minecraft.component.DataComponentTypes;
@@ -17,10 +21,11 @@ import net.minecraft.entity.*;
 import net.minecraft.entity.mob.HostileEntity;
 import net.minecraft.entity.passive.AnimalEntity;
 import net.minecraft.entity.player.PlayerEntity;
-import net.minecraft.item.Items;
+import net.minecraft.registry.Registries;
 import net.minecraft.registry.tag.BlockTags;
 import net.minecraft.text.Text;
 import net.minecraft.util.math.*;
+import net.minecraft.world.LightType;
 import static companion.Brain.Act.*;
 
 public final class Steve implements ClientModInitializer {
@@ -49,8 +54,10 @@ public final class Steve implements ClientModInitializer {
     private final List<String> nearbyEntities=new ArrayList<>();
     private String sight="";
     private boolean answering, breakingLoop;
-    private int nextIdea=3;
+    private int nextIdea=3, lastThoughtSec=-10;
     private String memory="";
+    private String currentGoal="";
+    private int goalSetSec, lastProgressSec, lastProgressHash;
     private KeyBinding toggle;
 
     public void onInitializeClient() {
@@ -76,7 +83,6 @@ public final class Steve implements ClientModInitializer {
         if(thought!=null) { thought.cancel(false); thought=null; answering=false; }
         b.social=0;
 
-        // Direct classbuilding / wants / survival queries.
         if(low.matches("(?:be|play|switch to|class|build)\\s+(?:a\\s+)?(paladin|warrior|rogue|archer|wizard|mage|priest|healer|tank|knight|ranger|assassin)")) {
             archetype=ClassBrain.Archetype.parse(low);
             b.memory.setProperty("archetype",archetype.id);
@@ -89,11 +95,11 @@ public final class Steve implements ClientModInitializer {
             var tree=ClassBrain.ModBridge.inspectSkillTrees();
             b.line="Build: "+archetype.id+" | Armor "+Combat.totalArmorScore(c.player)+
                 " | K/D "+needs.kills+"/"+needs.deaths+" | Skill pts "+tree.totalPointsLeft()+
-                " | Want: "+needs.topWant;
+                " | Goal: "+needs.topWant;
             return;
         }
-        if(low.matches("wants?|needs?")) {
-            b.line="Top want: "+needs.topWant+" (safety "+needs.safety+", food "+needs.sustenance+", prep "+needs.preparedness+")";
+        if(low.matches("wants?|needs?|goal")) {
+            b.line="Goal: "+needs.topWant+" (safety "+needs.safety+", food "+needs.sustenance+", prep "+needs.preparedness+")";
             return;
         }
         if(low.matches("tag|explore|yes|no|sure|ok|yeah|yep|nah|later|stop|wait|come|mood|remember|memory"))
@@ -113,38 +119,12 @@ public final class Steve implements ClientModInitializer {
         return "night";
     }
 
-    private List<String> scanNearbyFeatures() {
-        var found=new LinkedHashSet<String>();
-        var origin=c.player.getBlockPos();
-        for(int dx=-10;dx<=10;dx+=2) {
-            for(int dz=-10;dz<=10;dz+=2) {
-                for(int dy=-2;dy<=3;dy++) {
-                    var q=origin.add(dx,dy,dz);
-                    if(!c.world.isChunkLoaded(q)) continue;
-                    var st=c.world.getBlockState(q);
-                    if(st.isAir()) continue;
-                    if(st.isIn(BlockTags.LOGS)) found.add("trees");
-                    else if(st.isOf(Blocks.WATER)) found.add("water");
-                    else if(st.isOf(Blocks.COAL_ORE) || st.isOf(Blocks.DEEPSLATE_COAL_ORE)) found.add("coal_ore");
-                    else if(st.isOf(Blocks.IRON_ORE) || st.isOf(Blocks.DEEPSLATE_IRON_ORE)) found.add("iron_ore");
-                    else if(st.isOf(Blocks.STONE) || st.isOf(Blocks.COBBLESTONE)) found.add("stone");
-                    else if(st.isOf(Blocks.SAND)) found.add("sand");
-                    else if(st.isOf(Blocks.CRAFTING_TABLE)) found.add("workbench");
-                    else if(st.isOf(Blocks.FURNACE)) found.add("furnace");
-                    else if(st.isIn(BlockTags.FLOWERS)) found.add("flowers");
-                    else if(st.isOf(Blocks.CHEST)) found.add("chest");
-                }
-            }
-        }
-        return List.copyOf(found);
-    }
-
     private String terrainKind() {
         var p=c.player;
         var pos=p.getBlockPos();
         if(p.isTouchingWater() && c.world.isSkyVisible(pos)) return "open_water";
-        if(!c.world.isSkyVisible(pos)) return "underground_or_roofed";
-        if(Skills.EscapeToSurfaceSkill.onOpenSurface(c.world,pos)) return "open_land";
+        if(!c.world.isSkyVisible(pos)) return "underground";
+        if(Skills.EscapeSkill.onOpenSurface(c.world,pos)) return "open_land";
         return "narrow_ledge_or_pit";
     }
 
@@ -155,77 +135,100 @@ public final class Steve implements ClientModInitializer {
         return LoopWatch.bearingTo(p.getX(),p.getZ(),anchor.getX(),anchor.getZ());
     }
 
+    private int computeProgressHash() {
+        var p=c.player;
+        int types=0, totalItems=0;
+        for(var s:p.getInventory().main) {
+            if(!s.isEmpty()) { types++; totalItems+=s.getCount()/4; }
+        }
+        int pickTier=skills!=null?skills.ctx.bestPickaxeTier():0;
+        int armor=Combat.totalArmorScore(p);
+        int stations=skills!=null?skills.ctx.localStationsSummary().size():0;
+        int yBand=p.getBlockY()/16;
+        return Objects.hash(types,totalItems,pickTier,armor,stations,yBand);
+    }
+
+    private Map<String,Integer> compactInventory(int maxEntries) {
+        var counts=new LinkedHashMap<String,Integer>();
+        for(var s:c.player.getInventory().main) {
+            if(!s.isEmpty()) counts.merge(Registries.ITEM.getId(s.getItem()).getPath(),s.getCount(),Integer::sum);
+        }
+        if(counts.size()<=maxEntries) return counts;
+        var out=new LinkedHashMap<String,Integer>();
+        counts.entrySet().stream()
+            .sorted((a,b)->Integer.compare(b.getValue(),a.getValue()))
+            .limit(maxEntries)
+            .forEach(e->out.put(e.getKey(),e.getValue()));
+        return out;
+    }
+
     boolean think(String msg) {
         if(thought!=null) return false;
         boolean isLoop=msg.startsWith("LOOP_ALERT:");
-        answering=!msg.isEmpty() && !isLoop;
+        boolean isTaskEvent=msg.startsWith("TASK_");
+        answering=!msg.isEmpty() && !isLoop && !isTaskEvent;
         breakingLoop=isLoop;
         if(answering) log("rxdr: "+msg);
         var p=c.player;
         var pos=p.getBlockPos();
-        String biome=c.world.getBiome(pos).getKey().map(k->k.getValue().getPath()).orElse("unknown");
-        String weather=c.world.isThundering()?"thunder":c.world.isRaining()?"rain":"clear";
-        int campDist=skills!=null?skills.campDistance():-1;
-        var inv=new LinkedHashMap<String,Integer>();
-        for(var s:p.getInventory().main)
-            if(!s.isEmpty()) inv.merge(s.getName().getString(),s.getCount(),Integer::sum);
-
+        String phase=dayPhase(c.world.getTimeOfDay());
+        boolean nightOrSunset="night".equals(phase) || "sunset".equals(phase);
         var tree=ClassBrain.ModBridge.inspectSkillTrees();
+
+        var self=new LinkedHashMap<String,Object>();
+        self.put("hp",(int)Math.ceil(p.getHealth()));
+        self.put("food",p.getHungerManager().getFoodLevel());
+        self.put("y",pos.getY());
+        self.put("sky",c.world.isSkyVisible(pos));
+        self.put("light",c.world.getLightLevel(LightType.BLOCK,pos));
+        self.put("freeSlots",skills!=null?skills.ctx.freeInventorySlots():0);
+        self.put("pickTier",skills!=null?skills.ctx.bestPickaxeTier():0);
+        self.put("hasWeapon",combat!=null && combat.hasWeapon());
+        self.put("armor",Combat.totalArmorScore(p));
+        self.put("shield",combat!=null && combat.hasShield());
+        self.put("edible",Combat.countSafeFood(p));
+        self.put("phase",phase);
+        self.put("diff",c.world.getDifficulty().getName());
+        self.put("biome",c.world.getBiome(pos).getKey().map(k->k.getValue().getPath()).orElse("unknown"));
+        self.put("terrain",terrainKind());
+
+        var goalMap=new LinkedHashMap<String,Object>();
+        goalMap.put("text",currentGoal.isEmpty()?"Establish survival tools, gear, and food":currentGoal);
+        goalMap.put("ageSec",Math.max(0,b.seconds-goalSetSec));
+        goalMap.put("stale",b.seconds-lastProgressSec>=180);
+
         var context=new LinkedHashMap<String,Object>();
         context.put("addressed",answering);
-        context.put("event",msg.isEmpty()?"autonomous_check":msg);
-        if(!loopWatch.activeAlert.isEmpty()) context.put("loopAlert",loopWatch.activeAlert);
-        var fails=loopWatch.recentFailureSummary();
-        if(!fails.isEmpty()) context.put("recentFailures",fails);
-        if(!conversation.isEmpty()) context.put("chat",List.copyOf(conversation));
-        context.put("worldMode",c.world.getDifficulty().getName());
-        context.put("day",c.world.getTimeOfDay()/24000+1);
-        context.put("dayPhase",dayPhase(c.world.getTimeOfDay()));
-        context.put("weather",weather);
-        context.put("biome",biome);
-        context.put("terrain",terrainKind());
-        context.put("position",pos.toShortString());
-        context.put("campDistance",campDist);
-        context.put("campDirection",campDirection());
-        context.put("shelter",b.memory.getProperty("shelter","none"));
-        context.put("hasFurnace",b.memory.containsKey("furnace"));
-        context.put("hasBed",b.memory.containsKey("bed"));
-        context.put("woolCount",skills!=null?skills.ctx.bestWoolCount():0);
-        context.put("project",Journal.project);
-        context.put("currentStep",Journal.activity);
-        context.put("activity",b.act.name().toLowerCase(Locale.ROOT));
-        context.put("health",(int)Math.ceil(p.getHealth()));
-        context.put("food",p.getHungerManager().getFoodLevel());
-        context.put("armorScore",Combat.totalArmorScore(p));
-        context.put("hasWeapon",combat!=null && combat.hasWeapon());
-        context.put("hasShield",combat!=null && combat.hasShield());
-        context.put("edibleFoodCount",Combat.countSafeFood(p));
+        context.put("event",msg.isEmpty()?"periodic_check":msg);
+        context.put("self",self);
+        context.put("goal",goalMap);
         context.put("needs",needs.toMap());
+        if(skills!=null && !skills.recentTrace.isEmpty()) context.put("trace",List.copyOf(skills.recentTrace));
+        if(!loopWatch.activeAlert.isEmpty()) context.put("loopAlert",loopWatch.activeAlert);
+        if(!conversation.isEmpty()) context.put("chat",List.copyOf(conversation));
+        context.put("localStations",skills!=null?skills.ctx.localStationsSummary():List.of());
+        context.put("campDir",campDirection());
+        context.put("active",skills!=null?skills.activeSkillId():"idle");
+        context.put("inv",compactInventory(16));
+        context.put("nearbyBlocks",skills!=null?skills.ctx.scanNearbyBlocks(44):List.of());
+        if(!nearbyEntities.isEmpty()) context.put("nearbyEntities",List.copyOf(nearbyEntities));
         context.put("classBuild",archetype.id);
-        context.put("skillPoints",tree.totalPointsLeft());
-        var craftable=RecipeEngine.craftableNow(c,10);
-        if(!craftable.isEmpty()) context.put("craftableNow",craftable);
-        if(!tree.affordable().isEmpty()) {
-            context.put("affordableNodes",tree.affordable().stream().limit(4).map(ClassBrain.SkillNodeCandidate::summary).toList());
+        if(tree.totalPointsLeft()>0) {
+            context.put("skillPoints",tree.totalPointsLeft());
+            context.put("affordableNodes",tree.affordable().stream().limit(3).map(ClassBrain.SkillNodeCandidate::summary).toList());
         }
-        var spells=ClassBrain.ModBridge.equippedSpells();
-        if(!spells.isEmpty()) context.put("equippedSpells",spells);
-        context.put("boredom",b.boredom);
-        context.put("joy",b.joy);
-        context.put("hand",p.getMainHandStack().isEmpty()?"empty":p.getMainHandStack().getName().getString());
-        context.put("inventory",inv);
-        context.put("nearbyFeatures",scanNearbyFeatures());
-        context.put("nearbyEntities",List.copyOf(nearbyEntities));
-        context.put("visibleFriend",friend!=null);
-        context.put("recentMemories",List.copyOf(b.recent));
         if(!recentCaptions.isEmpty()) context.put("avoidRepeating",List.copyOf(recentCaptions));
 
-        var allowed=new ArrayList<>(skills!=null?skills.availableActions(archetype,needs.caution):List.of("continue","rest","explore"));
+        var allowed=new ArrayList<>(skills!=null
+            ?skills.availableActions(archetype,needs.caution,loopWatch,b.seconds,nightOrSunset)
+            :List.of("move:explore","rest"));
         if(friend!=null) allowed.addAll(List.of("visit","invite"));
-        if(animal!=null) allowed.add("inspect");
+        if(animal!=null && allowed.size()<18) allowed.add("inspect");
         context.put("available",allowed);
+
         thought=Mind.ask(context);
-        nextIdea=b.seconds+30;
+        lastThoughtSec=b.seconds;
+        nextIdea=b.seconds+25;
         return true;
     }
 
@@ -251,6 +254,12 @@ public final class Steve implements ClientModInitializer {
             Journal.model="Online";
             boolean danger=combat!=null && combat.danger();
             if(danger && !wasLoopBreak || b.tagging || b.seconds<b.quietUntil || b.act==EAT) return;
+            if(!idea.goal().isBlank() && !idea.goal().equals(currentGoal)) {
+                currentGoal=idea.goal();
+                goalSetSec=b.seconds;
+                needs.topWant=currentGoal;
+                b.memory.setProperty("goal",currentGoal);
+            }
             if(!idea.journal().isBlank() && !isDuplicateCaption(idea.journal())) {
                 recentCaptions.addLast(idea.journal());
                 while(recentCaptions.size()>4) recentCaptions.removeFirst();
@@ -259,17 +268,13 @@ public final class Steve implements ClientModInitializer {
             if(wasAnswering && !idea.speech().isBlank()) b.line=idea.speech();
             if(wasLoopBreak) loopWatch.clearAlert();
             switch(idea.action()) {
-                case "head","mine","camp","craft","hunt","smelt","levelup","sleep" -> {
-                    if(skills!=null && skills.direct(idea.action(),idea.target(),archetype,needs.caution,wasLoopBreak))
-                        b.choose(SCOUT,18);
-                }
-                case "explore" -> {
-                    if(skills!=null) skills.direct("explore",idea.target(),archetype,needs.caution,wasLoopBreak);
-                    b.choose(SCOUT,14);
+                case "gather","mine","craft","place","smelt","farm","breed","hunt","store","interact","move","shelter","levelup" -> {
+                    if(skills!=null && skills.direct(idea.action(),idea.target(),archetype,needs.caution,loopWatch,b.seconds,wasLoopBreak))
+                        b.choose(SCOUT,20);
                 }
                 case "rest" -> {
-                    if(skills!=null) skills.direct("rest","",archetype,needs.caution,wasLoopBreak);
-                    b.choose(REST,12);
+                    if(skills!=null) skills.direct("rest","",archetype,needs.caution,loopWatch,b.seconds,wasLoopBreak);
+                    b.choose(REST,10);
                 }
                 case "visit" -> { if(friend!=null) { if(skills!=null) skills.stopActive(); b.choose(VISIT,8); } }
                 case "inspect" -> { if(animal!=null) { if(skills!=null) skills.stopActive(); b.choose(INSPECT,8); } }
@@ -329,11 +334,13 @@ public final class Steve implements ClientModInitializer {
             b=new Brain(FabricLoader.getInstance().getConfigDir().resolve("steve/"+name+"-"+Integer.toHexString(server.hashCode())+".properties"));
             needs=new Needs();
             needs.load(b.memory);
+            currentGoal=b.memory.getProperty("goal","");
+            goalSetSec=0; lastProgressSec=0; lastProgressHash=0;
             loopWatch=new LoopWatch();
             archetype=ClassBrain.Archetype.parse(b.memory.getProperty("archetype","paladin"));
             Journal.start(); nextIdea=3; lastHealth=c.player.getHealth();
             memory=b.memory.getProperty("last","");
-            Journal.say("Memory",memory.isEmpty()?"New world. I'll look for a place to settle.":memory);
+            Journal.say("Memory",memory.isEmpty()?"New world. I'll survey and plan my survival.":memory);
             boolean allowBuild=(Boolean.getBoolean("steve.live") && server.equals("127.0.0.1:25893"))
                 || Boolean.getBoolean("steve.allowBuild");
             skills=new SkillRunner(c,b,allowBuild);
@@ -341,7 +348,6 @@ public final class Steve implements ClientModInitializer {
         }
         if(b==null) return;
 
-        // Detect damage & close calls immediately on every tick.
         float hp=c.player.getHealth();
         if(hp<lastHealth) {
             hurtTicks=80;
@@ -353,7 +359,6 @@ public final class Steve implements ClientModInitializer {
         } else if(hurtTicks>0) hurtTicks--;
         lastHealth=hp;
 
-        // Track hostile kills for adaptive confidence.
         if(lastEngaged!=null && (!lastEngaged.isAlive() || lastEngaged.isRemoved())) {
             if(lastEngaged.getHealth()<=0f) {
                 needs.onKill();
@@ -367,20 +372,16 @@ public final class Steve implements ClientModInitializer {
 
         Walk.release(c);
         c.options.attackKey.setPressed(false);
-        if(skills!=null && c.currentScreen instanceof net.minecraft.client.gui.screen.ingame.CraftingScreen) {
-            skills.handleCraftingBench(); return;
-        }
-        if(skills!=null && c.currentScreen instanceof net.minecraft.client.gui.screen.ingame.FurnaceScreen) {
-            skills.handleFurnaceScreen(); return;
-        }
-        if(c.currentScreen instanceof net.minecraft.client.gui.screen.SleepingChatScreen) {
+        if(skills!=null && c.currentScreen instanceof CraftingScreen) { skills.handleCraftingBench(); return; }
+        if(skills!=null && c.currentScreen instanceof FurnaceScreen) { skills.handleFurnaceScreen(); return; }
+        if(skills!=null && c.currentScreen instanceof GenericContainerScreen) { skills.handleChestScreen(); return; }
+        if(c.currentScreen instanceof SleepingChatScreen) {
             Journal.activity="Sleeping until morning";
             if(ticks++%20==0) Journal.update(b,needs,archetype,0,combat!=null && combat.hasShield(),Combat.totalArmorScore(c.player),c);
             return;
         }
         if(c.currentScreen!=null || c.isPaused() || c.player.isSpectator()) return;
 
-        // Fast 5Hz combat & hazard polling (or immediate on damage).
         boolean hardMode=c.world.getDifficulty()==net.minecraft.world.Difficulty.HARD;
         if(ticks%4==0 || hurtTicks==79) {
             combat=Combat.assess(c,archetype,hurtTicks>0);
@@ -413,11 +414,8 @@ public final class Steve implements ClientModInitializer {
             Walk.face(c,friend.getEyePos()); c.options.sneakKey.setPressed(true); return;
         }
 
-        boolean useSkills=skills!=null && !danger && !b.tagging && b.act!=EAT && b.seconds>=b.quietUntil &&
-            ((skills.ctx.allowWorldModify && !skills.ctx.hasShelter()) ||
-             b.act==SCOUT ||
-             ((skills.hasActiveSkill() || skills.isResting()) && b.act==REST));
-        if(useSkills) skills.tick(needs,archetype,loopWatch,b.seconds);
+        boolean useSkills=skills!=null && !danger && !b.tagging && b.act!=EAT && b.act!=VISIT && b.act!=INSPECT && b.seconds>=b.quietUntil;
+        if(useSkills) skills.tick(needs,archetype,loopWatch,b.seconds,!"Offline".equals(Journal.model));
         else act();
     }
 
@@ -427,43 +425,57 @@ public final class Steve implements ClientModInitializer {
         combat=Combat.assess(c,archetype,hurtTicks>0);
         if(combat.threat()!=null) lastEngaged=combat.threat();
 
-        var seenList=new ArrayList<Map.Entry<Double,String>>();
+        int progHash=computeProgressHash();
+        if(progHash!=lastProgressHash) {
+            lastProgressHash=progHash;
+            lastProgressSec=b.seconds;
+        }
+
+        // Summarize visible species with counts + breedable hints so Qwen avoids wiping out herds!
+        var animalCounts=new LinkedHashMap<String,Integer>();
+        var animalMinDist=new HashMap<String,Double>();
+        var seenList=new ArrayList<String>();
         for(var e:c.world.getEntities()) {
             if(!e.isAlive() || e==p || e.isInvisibleTo(p) || p.squaredDistanceTo(e)>32*32) continue;
             double dist=p.distanceTo(e);
             if(e instanceof PlayerEntity f && f.getGameProfile().getName().equalsIgnoreCase(FRIEND) && p.canSee(f)) {
                 friend=f;
-                seenList.add(Map.entry(dist,"rxdr ("+Math.round(dist)+"m)"));
+                seenList.add("rxdr ("+Math.round(dist)+"m)");
             }
             if(e instanceof AnimalEntity a && p.canSee(a)) {
-                seenList.add(Map.entry(dist,a.getType().getName().getString()+" ("+Math.round(dist)+"m)"));
+                String nm=a.getType().getName().getString().toLowerCase(Locale.ROOT);
+                animalCounts.merge(nm,1,Integer::sum);
+                animalMinDist.merge(nm,dist,Math::min);
                 if((animal==null || dist<p.distanceTo(animal)) && !b.memory.containsKey("seen."+a.getType().getName().getString()))
                     animal=a;
             }
         }
+        for(var entry:animalCounts.entrySet()) {
+            String nm=entry.getKey();
+            int cnt=entry.getValue();
+            int md=(int)Math.round(animalMinDist.getOrDefault(nm,0.0));
+            seenList.add(nm+" x"+cnt+" ("+md+"m"+(cnt>=2?", breedable":"")+")");
+        }
         if(combat.threat()!=null) {
             double td=p.distanceTo(combat.threat());
-            seenList.add(Map.entry(td,combat.threat().getType().getName().getString()+" ("+Math.round(td)+"m, hostile)"));
+            seenList.add(combat.threat().getType().getName().getString()+" ("+Math.round(td)+"m, hostile)");
         }
-        seenList.sort(Comparator.comparingDouble(Map.Entry::getKey));
         nearbyEntities.clear();
-        for(int i=0;i<Math.min(5,seenList.size());i++) nearbyEntities.add(seenList.get(i).getValue());
+        for(int i=0;i<Math.min(6,seenList.size());i++) nearbyEntities.add(seenList.get(i));
 
-        // Evaluate player Needs & Wants for Hard-mode adaptation and classbuilding.
         boolean hardMode=c.world.getDifficulty()==net.minecraft.world.Difficulty.HARD;
         String phase=dayPhase(c.world.getTimeOfDay());
         boolean nightOrSunset="night".equals(phase) || "sunset".equals(phase);
         var tree=ClassBrain.ModBridge.inspectSkillTrees();
-        int rawMeat=skills!=null?skills.ctx.countRawMeat():0;
-        int bestWool=skills!=null?skills.ctx.bestWoolCount():0;
+        int rawFood=RecipeEngine.countSmeltableFood(c);
         needs.evaluate(new Needs.Snapshot(
             p.getHealth(), p.getHungerManager().getFoodLevel(), hardMode, nightOrSunset, combat.danger(),
-            combat.edibleCount(), rawMeat, p.getInventory().count(Items.RAW_IRON), p.getInventory().count(Items.IRON_INGOT),
-            p.getInventory().count(Items.COAL)+p.getInventory().count(Items.CHARCOAL),
-            p.getInventory().count(Items.COBBLESTONE), bestWool,
-            b.memory.containsKey("shelter"), b.memory.containsKey("furnace"), b.memory.containsKey("bed"),
-            combat.hasWeapon(), combat.hasShield(), combat.armorScore(),
-            p.getInventory().count(Items.TORCH),
+            combat.edibleCount(), rawFood,
+            skills!=null?skills.ctx.bestPickaxeTier():0, combat.armorScore(),
+            combat.hasWeapon(), combat.hasShield(),
+            skills!=null && skills.ctx.hasLocalShelter(),
+            skills!=null && skills.ctx.hasLocalFurnace(),
+            skills!=null && skills.ctx.hasLocalBed(),
             skills!=null?skills.campDistance():-1,
             tree.totalPointsLeft(), archetype.id, b.boredom, b.social
         ));
@@ -477,18 +489,22 @@ public final class Steve implements ClientModInitializer {
         b.tick(new Brain.Scene(d,combat.danger(),shouldEvade,
             hungryOrHeal,combat.foodSlot()>=0,sight,d<8,animal!=null && p.distanceTo(animal)<5));
 
-        // Self-monitoring: sample position & state into LoopWatch every second; immediately wake Qwen if stuck in a loop!
         boolean idleExpected=b.act==REST || b.act==EAT || p.isSleeping() || (skills!=null && skills.isIdleExpected());
         loopWatch.recordPosition(b.seconds,p.getX(),p.getY(),p.getZ(),p.isTouchingWater(),idleExpected);
         if(b.act==EVADE || b.act==DEFEND) loopWatch.recordAction(b.seconds,b.act.name().toLowerCase(Locale.ROOT));
-        String alert=loopWatch.check(b.seconds,terrainKind(),campDirection());
+        String alert=loopWatch.check(b.seconds,terrainKind(),campDirection(),skills!=null?skills.activeSkillId():"idle");
 
         finishThought();
         if(!alert.isEmpty() && thought==null && !b.tagging && b.seconds>=b.quietUntil) {
-            Journal.say("Self-Check","Loop detected — asking Qwen to pick a new approach.");
+            Journal.say("Self-Check","Loop detected — asking Qwen to adapt.");
             think("LOOP_ALERT: "+alert);
-        } else if(b.seconds>=nextIdea && !combat.danger() && !b.tagging && b.seconds>=b.quietUntil) {
-            think("");
+        } else if(thought==null && !combat.danger() && !b.tagging && b.seconds>=b.quietUntil) {
+            if(skills!=null && skills.readyForNextDecision && b.seconds>=lastThoughtSec+2) {
+                skills.readyForNextDecision=false;
+                think(skills.lastOutcome.isEmpty()?"TASK_READY":"TASK_DONE: "+skills.lastOutcome);
+            } else if(b.seconds>=nextIdea) {
+                think("");
+            }
         }
 
         String latest=b.memory.getProperty("last","");
@@ -510,7 +526,7 @@ public final class Steve implements ClientModInitializer {
             }
             b.line="";
         }
-        c.inGameHud.setOverlayMessage(Text.literal("Steve ["+archetype.id+"]  "+b.act+"   HP "+(int)Math.ceil(p.getHealth())+"   Want: "+needs.topWant),false);
+        c.inGameHud.setOverlayMessage(Text.literal("Steve ["+archetype.id+"]  "+b.act+"   HP "+(int)Math.ceil(p.getHealth())+"   Goal: "+needs.topWant),false);
     }
 
     void act() {
@@ -543,9 +559,11 @@ public final class Steve implements ClientModInitializer {
                     if(combat.hasShield() && combat.projectileIncoming()) { Combat.raiseShield(c,combat.threat()); return; }
                     ClassBrain.ModBridge.tryDodgeRoll(c);
                 }
-                var homePos=skills!=null?skills.ctx.home:null;
-                if(combat!=null && combat.threat()!=null) goal=Combat.fleeGoal(p,combat.threat(),homePos);
-                // Slight zig-zag weave while fleeing a ranged mob without a shield.
+                // Underground combat retreat biases toward the lit mine entrance instead of cave walls!
+                var retreatAnchor=skills!=null && skills.ctx.deliberateUnderground && skills.ctx.mineEntrance!=null
+                    ?skills.ctx.mineEntrance
+                    :(skills!=null?skills.ctx.home:null);
+                if(combat!=null && combat.threat()!=null) goal=Combat.fleeGoal(p,combat.threat(),retreatAnchor);
                 if(combat!=null && combat.ranged() && !combat.hasShield()) {
                     if((ticks/10)%2==0) c.options.leftKey.setPressed(true);
                     else c.options.rightKey.setPressed(true);

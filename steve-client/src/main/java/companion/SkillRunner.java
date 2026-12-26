@@ -2,27 +2,55 @@ package companion;
 
 import java.util.*;
 import net.minecraft.client.MinecraftClient;
+import net.minecraft.entity.passive.AnimalEntity;
 import net.minecraft.item.Items;
+import net.minecraft.registry.tag.BlockTags;
 
 /**
- * Coordinates Skill selection driven by Needs, RPG ClassBrain, explicit preconditions,
- * bounded backoff cooldowns, and Qwen model choices.
+ * LLM-first universal Skill executor with dynamic grounded affordances (<=18 non-dominated choices),
+ * rolling outcome trace, and safe underground/surface execution (zero hard-coded quest rails!).
  */
 final class SkillRunner {
     final SkillContext ctx;
     private Skill active;
     private final Map<String,Integer> cooldownUntil=new HashMap<>();
     private final Map<String,Integer> failures=new HashMap<>();
+    final Deque<String> recentTrace=new ArrayDeque<>();
     private int lastSetbackLog=-400;
-    private boolean alternateReturn;
+    boolean readyForNextDecision;
+    String lastOutcome="";
 
     SkillRunner(MinecraftClient client,Brain brain,boolean allowWorldModify) {
         this.ctx=new SkillContext(client,brain,allowWorldModify);
     }
 
     boolean hasActiveSkill() { return active!=null; }
+    String activeSkillId() { return active==null?"idle":active.id(); }
     boolean isResting() { return active instanceof Skills.RestSkill; }
+
+    boolean isProductiveTask() {
+        return active instanceof Skills.GatherSkill || active instanceof Skills.CraftSkill ||
+               active instanceof Skills.PlaceSkill || active instanceof Skills.SmeltSkill ||
+               active instanceof Skills.HuntSkill || active instanceof Skills.InteractSkill ||
+               active instanceof Skills.BuildShelterSkill || active instanceof Skills.EscapeSkill ||
+               active instanceof WorldSkills.MineSkill || active instanceof WorldSkills.FarmSkill ||
+               active instanceof WorldSkills.BreedSkill || active instanceof WorldSkills.StoreSkill;
+    }
+
+    boolean isIdleExpected() {
+        return active instanceof Skills.RestSkill || active instanceof Skills.CraftSkill ||
+               active instanceof Skills.SmeltSkill || active instanceof Skills.InteractSkill ||
+               active instanceof WorldSkills.StoreSkill ||
+               (ctx.c.options.attackKey.isPressed() &&
+                (active instanceof Skills.GatherSkill || active instanceof WorldSkills.MineSkill || active instanceof WorldSkills.FarmSkill));
+    }
+
     int campDistance() { return ctx.campDistance(); }
+
+    void recordTrace(String entry) {
+        recentTrace.addLast(entry);
+        while(recentTrace.size()>4) recentTrace.removeFirst();
+    }
 
     void stopActive() {
         if(active!=null) {
@@ -35,175 +63,204 @@ final class SkillRunner {
 
     void handleCraftingBench() { ctx.handleCraftingBench(); }
     void handleFurnaceScreen() { ctx.handleFurnaceScreen(); }
+    void handleChestScreen() { ctx.handleChestScreen(); }
 
-    private boolean isCoolingDown(String id) {
-        return ctx.ticks<cooldownUntil.getOrDefault(id,0);
-    }
+    private boolean isCoolingDown(String id) { return ctx.ticks<cooldownUntil.getOrDefault(id,0); }
 
-    String activeSkillId() { return active==null?"idle":active.id(); }
-    boolean isIdleExpected() {
-        return active instanceof Skills.RestSkill || active instanceof Skills.SleepSkill ||
-               active instanceof Skills.SmeltSkill || active instanceof Skills.CraftGearSkill ||
-               active instanceof Skills.DynamicCraftSkill;
-    }
+    /**
+     * Dynamically generates <=18 concrete, 100% executable, non-dominated grounded affordances
+     * ("verb:target" or "verb") directly from live Minecraft world state, RecipeManager, and FuelRegistry.
+     */
+    List<String> availableActions(ClassBrain.Archetype arch,int caution,LoopWatch loopWatch,int seconds,boolean nightOrSunset) {
+        var choices=new LinkedHashSet<String>();
+        var p=ctx.c.player;
+        var w=ctx.c.world;
+        boolean sky=p!=null && w!=null && w.isSkyVisible(p.getBlockPos());
+        boolean deepOutpost=!sky && ctx.campDistance()>40;
+        boolean nearTable=ctx.hasWorkbenchWithin(deepOutpost?16:24);
+        boolean nearFurnace=ctx.hasFurnaceWithin(deepOutpost?16:24);
+        boolean nearBed=ctx.hasBedWithin(32);
+        boolean nearChest=ctx.hasChestWithin(deepOutpost?16:24);
 
-    /** Returns only actions whose real-world preconditions are currently satisfiable. */
-    List<String> availableActions(ClassBrain.Archetype arch,int caution) {
-        var actions=new ArrayList<>(List.of("continue","rest","explore","head"));
-        if(ctx.campDistance()>8) actions.add("camp");
-        if(new Skills.SleepSkill().canRun(ctx)) actions.add("sleep");
-        if(new Skills.LevelUpSkill(arch,caution).canRun(ctx)) actions.add("levelup");
-        boolean wantHunt=Combat.countSafeFood(ctx.c.player)<6 || (!ctx.hasBed() && ctx.bestWoolCount()<3);
-        if(wantHunt && new Skills.HuntFoodSkill(arch).canRun(ctx)) actions.add("hunt");
-        if(ctx.allowWorldModify && ctx.hasShelter()) {
-            Skill craft=nextCraftSkill();
-            if(craft!=null && craft.canRun(ctx) || !RecipeEngine.craftableNow(ctx.c,1).isEmpty()) actions.add("craft");
-            if(new Skills.SmeltSkill().canRun(ctx)) actions.add("smelt");
-            if(ctx.hasPickaxe() && ctx.count(Items.COBBLESTONE)<16) actions.add("mine");
-        }
-        return actions;
-    }
+        if(active!=null && loopWatch.activeAlert.isEmpty()) choices.add("continue");
+        if(new Skills.LevelUpSkill(arch,caution).canRun(ctx)) choices.add("levelup");
 
-    /** Routes a validated model choice (with optional target!) into a Skill if its preconditions hold. */
-    boolean direct(String action,String target,ClassBrain.Archetype arch,int caution,boolean forceBreakLoop) {
-        // Protect cave/water escape from routine explore, UNLESS Qwen explicitly breaks a loop with "head" or "rest"!
-        if(active instanceof Skills.EscapeToSurfaceSkill && !forceBreakLoop && !"head".equals(action)) return false;
-        Skill candidate=switch(action) {
-            case "head" -> new Skills.HeadDirectionSkill(target);
-            case "rest" -> new Skills.RestSkill(240);
-            case "camp" -> new Skills.ReturnToCampSkill();
-            case "sleep" -> new Skills.SleepSkill();
-            case "explore" -> new Skills.ExploreAreaSkill();
-            case "levelup" -> new Skills.LevelUpSkill(arch,caution);
-            case "hunt" -> new Skills.HuntFoodSkill(arch);
-            case "smelt" -> new Skills.SmeltSkill();
-            case "mine" -> new Skills.MineStoneSkill(Math.max(8,ctx.count(Items.COBBLESTONE)+8));
-            case "craft" -> {
-                if(target!=null && !target.isBlank()) {
-                    var item=RecipeEngine.resolveItem(target);
-                    var plan=RecipeEngine.findCraftableRecipe(ctx.c,item);
-                    if(plan!=null) yield new Skills.DynamicCraftSkill(plan);
+        // 1. Live visible animals -> breed:<animal> (when >=2 adults + breeding food) & hunt:<animal>
+        if(w!=null && p!=null) {
+            var animalCounts=new LinkedHashMap<String,Integer>();
+            for(var e:w.getEntities()) {
+                if(e instanceof AnimalEntity a && a.isAlive() && !a.isBaby() &&
+                   p.squaredDistanceTo(a)<=30*30 && p.canSee(a)) {
+                    String name=a.getType().getName().getString().toLowerCase(Locale.ROOT).replace(' ','_');
+                    animalCounts.merge(name,1,Integer::sum);
                 }
-                yield nextCraftSkill();
             }
+            int addedBreed=0, addedHunt=0;
+            for(var entry:animalCounts.entrySet()) {
+                if(addedBreed<2 && entry.getValue()>=2 && WorldSkills.BreedSkill.findBreedablePair(ctx,entry.getKey()).size()==2) {
+                    choices.add("breed:"+entry.getKey());
+                    addedBreed++;
+                }
+                if(addedHunt<2) {
+                    choices.add("hunt:"+entry.getKey());
+                    addedHunt++;
+                }
+            }
+        }
+
+        // 2. Bed interaction only when night/sunset or respawn not yet bound.
+        if((nightOrSunset || !ctx.bedBound) &&
+           (ctx.hasLocalBed() || ctx.findNearestBlock(st->st.isIn(BlockTags.BEDS),24)!=null)) {
+            choices.add("interact:bed");
+        }
+
+        if(ctx.allowWorldModify) {
+            // 3. Live gatherable blocks (all vanilla + modded ores, logs, stone — tool-tier checked!)
+            var gatherable=ctx.scanGatherableResources(44);
+            for(int i=0;i<Math.min(4,gatherable.size());i++) choices.add("gather:"+gatherable.get(i));
+
+            // 4. Universal underground mining affordances
+            if(ctx.hasPickaxe()) {
+                if(WorldSkills.MineSkill.findNearbyOre(ctx,12)!=null) choices.add("mine:vein");
+                if(p!=null && p.getBlockY()>-54) choices.add("mine:descend");
+                if(!sky) choices.add("mine:branch");
+            }
+            if(!sky) choices.add("mine:surface");
+
+            // 5. Universal RecipeManager craftables (pruned for dominance & station dedup, capped to 6!)
+            var craftables=RecipeEngine.craftableNow(ctx.c,ctx.hasLocalWorkbench(),nearTable,nearFurnace,nearBed,nearChest,6);
+            for(var item:craftables) choices.add("craft:"+item);
+
+            // 6. Placeable utility blocks in bag
+            for(var item:RecipeEngine.placeableUtilityInBag(ctx.c,nearTable,nearFurnace,nearBed,nearChest))
+                choices.add("place:"+item);
+
+            // 7. Universal Furnace smelting & collection (FuelRegistry gated!)
+            if(ctx.hasLocalFurnace()) {
+                if(ctx.furnaceReadyTick>0 && ctx.ticks>=ctx.furnaceReadyTick) choices.add("smelt:collect");
+                if(RecipeEngine.hasUsableFuel(ctx.c)) {
+                    var smeltables=RecipeEngine.smeltableInBag(ctx.c);
+                    for(int i=0;i<Math.min(2,smeltables.size());i++) choices.add("smelt:"+smeltables.get(i));
+                }
+            }
+
+            // 8. Universal Farming affordances (surface only, strictly precondition-gated!)
+            if(sky) {
+                if(WorldSkills.FarmSkill.findMatureCrop(ctx)!=null) choices.add("farm:harvest");
+                if(ctx.hasPlantableSeeds() && WorldSkills.FarmSkill.findEmptyFarmland(ctx)!=null) choices.add("farm:plant");
+                if(ctx.hasHoe() && WorldSkills.FarmSkill.findTillablePlot(ctx)!=null) choices.add("farm:till");
+                if(!ctx.hasPlantableSeeds() && WorldSkills.FarmSkill.findGrassTarget(ctx)!=null) choices.add("farm:seeds");
+            }
+
+            // 9. Universal Chest storage affordances
+            if(ctx.hasLocalChest()) {
+                if(ctx.freeInventorySlots()<=14) choices.add("store:deposit");
+                if(ctx.chest!=null && ctx.chestCache.containsKey(ctx.chest) && !ctx.chestCache.get(ctx.chest).isEmpty())
+                    choices.add("store:withdraw");
+            }
+
+            // 10. Cobblestone shelter
+            if(sky && ctx.count(Items.COBBLESTONE)>=16 && !ctx.hasLocalShelter()) choices.add("shelter");
+        }
+
+        // 11. Grounded movement & rest
+        if(p!=null && p.isTouchingWater()) choices.add("move:land");
+        if(ctx.campDistance()>12) choices.add("move:camp");
+        if(sky) choices.add("move:explore");
+        choices.add("rest");
+
+        var list=new ArrayList<>(choices);
+        list.removeIf(a->{
+            String verb=a.contains(":")?a.substring(0,a.indexOf(':')):a;
+            return !"continue".equals(a) && !"rest".equals(a) && !"move:explore".equals(a) && !"mine:surface".equals(a) &&
+                (loopWatch.isBanned(seconds,a) || loopWatch.isBanned(seconds,verb));
+        });
+        // Hard cap <= 18 entries to keep qwen3-vl:4b grammar decoding fast (<850ms).
+        if(list.size()>18) {
+            var trimmed=new ArrayList<>(list.subList(0,17));
+            if(!trimmed.contains("rest")) trimmed.add("rest");
+            return trimmed;
+        }
+        return list;
+    }
+
+    /** Executes a validated LLM decision (action, target) via universal primitives. */
+    boolean direct(String action,String target,ClassBrain.Archetype arch,int caution,
+                   LoopWatch loopWatch,int seconds,boolean forceOverride) {
+        if("continue".equals(action)) return true;
+        if(!forceOverride && isProductiveTask() && "move".equals(action)) return false;
+
+        Skill candidate=switch(action) {
+            case "gather" -> new Skills.GatherSkill(target);
+            case "mine" -> new WorldSkills.MineSkill(target);
+            case "craft" -> new Skills.CraftSkill(target);
+            case "place" -> new Skills.PlaceSkill(target);
+            case "smelt" -> new Skills.SmeltSkill(target);
+            case "farm" -> new WorldSkills.FarmSkill(target);
+            case "breed" -> new WorldSkills.BreedSkill(target);
+            case "hunt" -> new Skills.HuntSkill(target,arch);
+            case "store" -> new WorldSkills.StoreSkill(target);
+            case "interact" -> new Skills.InteractSkill(target);
+            case "move" -> new Skills.MoveSkill(target);
+            case "shelter" -> new Skills.BuildShelterSkill();
+            case "levelup" -> new Skills.LevelUpSkill(arch,caution);
+            case "rest" -> new Skills.RestSkill(180);
             default -> null;
         };
-        if(candidate==null || !candidate.canRun(ctx)) return false;
+        if(candidate==null) return false;
+        String label=target.isEmpty()?action:action+":"+target;
+        if(!candidate.canRun(ctx)) {
+            String reason=explainCannotRun(action,target);
+            lastOutcome=label+" -> FAIL:"+reason;
+            recordTrace(lastOutcome);
+            loopWatch.recordFailure(seconds,action,reason);
+            readyForNextDecision=true;
+            return false;
+        }
         if(active!=null) active.onStop(ctx);
         active=candidate;
+        readyForNextDecision=false;
+        loopWatch.recordAction(seconds,action);
         active.onStart(ctx);
         return true;
     }
 
-    private Skill nextCraftSkill() {
-        if(!ctx.hasWorkbench()) return null;
-        for(var item:List.of(
-            Items.WHITE_BED, Items.SHIELD, Items.IRON_SWORD, Items.STONE_SWORD,
-            Items.IRON_PICKAXE, Items.STONE_PICKAXE, Items.WOODEN_PICKAXE,
-            Items.FURNACE, Items.TORCH,
-            Items.IRON_CHESTPLATE, Items.IRON_LEGGINGS, Items.IRON_HELMET, Items.IRON_BOOTS
-        )) {
-            var s=new Skills.CraftGearSkill(item);
-            if(s.canRun(ctx)) return s;
+    private String explainCannotRun(String action,String target) {
+        if("craft".equals(action)) {
+            var item=RecipeEngine.resolveItem(ctx.c,target);
+            if(item==null) return "unknown item";
+            var step=RecipeEngine.findNextCraftStep(ctx.c,item);
+            if(step==null) return RecipeEngine.describeMissing(ctx.c,item);
+            if(!step.fits2x2() && !ctx.hasLocalWorkbench()) return "need local crafting_table";
         }
-        return null;
+        if("gather".equals(action)) return "no reachable "+target+" or missing tool";
+        if("mine".equals(action)) return "need pickaxe or valid underground spot";
+        if("smelt".equals(action)) return "need furnace, fuel, and smeltable item";
+        if("farm".equals(action)) return "farm precondition not met";
+        if("breed".equals(action)) return "need 2 adult "+target+" + breeding food";
+        if("store".equals(action)) return "no local chest";
+        return "precondition not met";
     }
 
-    /** Chooses the next autonomous skill from Needs, Hard-mode preparedness, and prerequisite chains. */
-    private Skill pickNextSkill(Needs needs,ClassBrain.Archetype arch) {
-        // 0. Always spend available RPG skill points promptly!
+    /** Minimal fallback ONLY when Ollama is offline. */
+    private Skill offlineFallback(Needs needs,ClassBrain.Archetype arch) {
         var lvl=new Skills.LevelUpSkill(arch,needs.caution);
         if(lvl.canRun(ctx) && !isCoolingDown(lvl.id())) return lvl;
-
-        // 0.25 If trapped under a cave ceiling, in a narrow pit/trench, or in water (outside own shelter), escape to open surface first!
-        var pos=ctx.c.player.getBlockPos();
-        boolean insideShelter=ctx.home!=null && pos.getSquaredDistance(ctx.home)<=4;
-        if(!insideShelter && (ctx.c.player.isTouchingWater() || !Skills.EscapeToSurfaceSkill.onOpenSurface(ctx.c.world,pos))) {
-            var esc=new Skills.EscapeToSurfaceSkill();
-            if(esc.canRun(ctx) && !isCoolingDown(esc.id())) return esc;
-        }
-
-        // 0.4 Sleep at sunset/night if Steve has a bed!
-        if("sleep".equals(needs.recommendedAction)) {
-            var sleep=new Skills.SleepSkill();
-            if(sleep.canRun(ctx) && !isCoolingDown(sleep.id())) return sleep;
-        }
-        // 0.5 Safety override on Hard: if Needs urges returning to shelter (night/low HP), do that BEFORE crafting/mining far away!
-        if("camp".equals(needs.recommendedAction) && ctx.campDistance()>4) {
-            var camp=new Skills.ReturnToCampSkill();
-            if(camp.canRun(ctx) && !isCoolingDown(camp.id())) return camp;
-        }
-
         if(ctx.allowWorldModify) {
-            // Stage 1: Core Hard-mode survival foundation: wood -> workbench -> pickaxe + stone sword -> 16 cobble -> shelter.
-            if(!ctx.hasWorkbench()) {
-                var setup=new Skills.SetupCampSkill();
-                if(setup.canRun(ctx) && !isCoolingDown(setup.id())) return setup;
-                var wood=new Skills.HarvestWoodSkill();
-                if(wood.canRun(ctx) && !isCoolingDown(wood.id())) return wood;
-            } else if(!ctx.hasShelter()) {
-                var shelter=new Skills.BuildShelterSkill();
-                if(shelter.canRun(ctx) && !isCoolingDown(shelter.id())) return shelter;
-                var sword=new Skills.CraftGearSkill(Items.STONE_SWORD);
-                if(sword.canRun(ctx) && !isCoolingDown("craft_sword")) return sword;
-                var mine16=new Skills.MineStoneSkill(16);
-                if(mine16.canRun(ctx) && !isCoolingDown(mine16.id())) return mine16;
-                var woodPick=new Skills.CraftGearSkill(Items.WOODEN_PICKAXE);
-                if(woodPick.canRun(ctx) && !isCoolingDown(woodPick.id())) return woodPick;
-                var wood=new Skills.HarvestWoodSkill();
-                if(wood.canRun(ctx) && !isCoolingDown(wood.id())) return wood;
-            } else {
-                // Stage 2: Thrive & gear up for Hard mode (re-gear after death if pickaxe lost!).
-                if(!ctx.hasPickaxe()) {
-                    var craftPick=nextCraftSkill();
-                    if(craftPick!=null && !isCoolingDown(craftPick.id())) return craftPick;
-                    var wood=new Skills.HarvestWoodSkill();
-                    if(wood.canRun(ctx) && !isCoolingDown(wood.id())) return wood;
-                }
-                var craft=nextCraftSkill();
-                if(craft!=null && !isCoolingDown(craft.id())) return craft;
-
-                var smelt=new Skills.SmeltSkill();
-                if(smelt.canRun(ctx) && !isCoolingDown(smelt.id())) return smelt;
-
-                int cobble=ctx.count(Items.COBBLESTONE);
-                int needCobble=!ctx.hasFurnace()?8:(!ctx.hasStoneTierPickaxe()?3:(ctx.count(Items.STONE_SWORD)==0 && ctx.count(Items.IRON_SWORD)==0?2:0));
-                if(needCobble>0 && cobble<needCobble) {
-                    var mine=new Skills.MineStoneSkill(needCobble);
-                    if(mine.canRun(ctx) && !isCoolingDown(mine.id())) return mine;
-                }
+            if(ctx.count(Items.CRAFTING_TABLE)>0 && !ctx.hasLocalWorkbench()) return new Skills.PlaceSkill("crafting_table");
+            if(!ctx.hasPickaxe()) {
+                var tryPick=new Skills.CraftSkill("wooden_pickaxe");
+                if(tryPick.canRun(ctx) && !isCoolingDown("craft")) return tryPick;
+                var tryTable=new Skills.CraftSkill("crafting_table");
+                if(!ctx.hasLocalWorkbench() && tryTable.canRun(ctx) && !isCoolingDown("craft")) return tryTable;
+                var tryLogs=new Skills.GatherSkill("logs");
+                if(tryLogs.canRun(ctx) && !isCoolingDown("gather")) return tryLogs;
             }
         }
-
-        // Stage 3: Follow Needs recommendation (night shelter, hunting food, mining ore, camp, explore, rest).
-        String rec=needs.recommendedAction;
-        if("camp".equals(rec)) {
-            var camp=new Skills.ReturnToCampSkill();
-            if(camp.canRun(ctx) && !isCoolingDown(camp.id())) return camp;
-        }
-        if("hunt".equals(rec)) {
-            var hunt=new Skills.HuntFoodSkill(arch);
-            if(hunt.canRun(ctx) && !isCoolingDown(hunt.id())) return hunt;
-        }
-        if("rest".equals(rec)) {
-            return new Skills.RestSkill(200);
-        }
-        if("mine".equals(rec) && ctx.allowWorldModify) {
-            var mine=new Skills.MineStoneSkill(Math.max(12,ctx.count(Items.COBBLESTONE)+6));
-            if(mine.canRun(ctx) && !isCoolingDown(mine.id())) return mine;
-        }
-
-        // Default alternating explore / return-to-camp rhythm (respecting failure cooldowns).
-        if(alternateReturn && ctx.campDistance()>8 && !isCoolingDown("camp")) {
-            alternateReturn=false;
-            return new Skills.ReturnToCampSkill();
-        }
-        alternateReturn=ctx.hasShelter() || ctx.hasWorkbench();
-        if(!isCoolingDown("explore")) return new Skills.ExploreAreaSkill();
-        return new Skills.RestSkill(160);
+        return new Skills.MoveSkill("explore");
     }
 
-    void tick(Needs needs,ClassBrain.Archetype arch,LoopWatch loopWatch,int seconds) {
+    void tick(Needs needs,ClassBrain.Archetype arch,LoopWatch loopWatch,int seconds,boolean modelOnline) {
         ctx.ticks++;
         ctx.c.options.attackKey.setPressed(false);
         if(ctx.c.player.currentScreenHandler!=ctx.c.player.playerScreenHandler) return;
@@ -217,8 +274,30 @@ final class SkillRunner {
             return;
         }
 
+        // Physical safety reflex: escape water OR accidental cave traps, while RESPECTING deliberate underground mining!
+        var p=ctx.c.player;
+        var pos=p.getBlockPos();
+        boolean sky=ctx.c.world.isSkyVisible(pos);
+        if(sky && Skills.EscapeSkill.onOpenSurface(ctx.c.world,pos)) ctx.deliberateUnderground=false;
+        boolean insideShelter=ctx.home!=null && pos.getSquaredDistance(ctx.home)<=4;
+        boolean undergroundEmergency=!sky && (!ctx.hasPickaxe() || p.getHealth()<=6.0f);
+        boolean shouldAutoEscape=active==null && !insideShelter &&
+            (p.isTouchingWater() || (!ctx.deliberateUnderground && !Skills.EscapeSkill.onOpenSurface(ctx.c.world,pos)) || undergroundEmergency);
+        if(shouldAutoEscape) {
+            var esc=new Skills.EscapeSkill();
+            if(esc.canRun(ctx) && !isCoolingDown("escape")) {
+                active=esc;
+                loopWatch.recordAction(seconds,"escape");
+                active.onStart(ctx);
+            }
+        }
+
         if(active==null) {
-            active=pickNextSkill(needs,arch);
+            if(modelOnline) {
+                readyForNextDecision=true;
+                return;
+            }
+            active=offlineFallback(needs,arch);
             if(active!=null) {
                 loopWatch.recordAction(seconds,active.id());
                 active.onStart(ctx);
@@ -227,24 +306,31 @@ final class SkillRunner {
 
         var status=active.tick(ctx);
         if(status==Skill.Status.SUCCEEDED) {
+            String doneProj=active.project();
             failures.remove(active.id());
+            lastOutcome=doneProj+" -> OK";
+            recordTrace(lastOutcome);
             active.onStop(ctx);
             active=null;
-            ctx.waitUntil=ctx.ticks+25;
+            readyForNextDecision=true;
+            ctx.waitUntil=ctx.ticks+12;
         } else if(status==Skill.Status.FAILED) {
             String failedId=active.id();
             String failedProj=active.project().toLowerCase(Locale.ROOT);
             int count=failures.merge(failedId,1,Integer::sum);
-            int backoff=Math.min(600,120*(1<<Math.min(2,count-1)));
+            int backoff=Math.min(400,100*(1<<Math.min(2,count-1)));
             cooldownUntil.put(failedId,ctx.ticks+backoff);
+            lastOutcome=failedProj+" -> FAIL";
+            recordTrace(lastOutcome);
             loopWatch.recordFailure(seconds,failedId,failedProj);
             if(ctx.ticks-lastSetbackLog>=300) {
                 lastSetbackLog=ctx.ticks;
-                Journal.say("Setback","Couldn't finish "+failedProj+". Adapting plan.");
+                Journal.say("Setback","Couldn't finish "+failedProj+". Rethinking.");
             }
             active.onStop(ctx);
             active=null;
-            ctx.waitUntil=ctx.ticks+20;
+            readyForNextDecision=true;
+            ctx.waitUntil=ctx.ticks+12;
         }
     }
 }

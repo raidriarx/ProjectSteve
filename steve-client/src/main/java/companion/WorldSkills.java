@@ -1,0 +1,723 @@
+package companion;
+
+import java.util.*;
+import net.minecraft.block.*;
+import net.minecraft.entity.ItemEntity;
+import net.minecraft.entity.passive.AnimalEntity;
+import net.minecraft.item.*;
+import net.minecraft.registry.Registries;
+import net.minecraft.registry.tag.BlockTags;
+import net.minecraft.util.Hand;
+import net.minecraft.util.hit.BlockHitResult;
+import net.minecraft.util.math.*;
+import net.minecraft.world.LightType;
+
+/**
+ * Universal Minecraft world-mastery primitives (zero hard-coded item quests!):
+ * - MineSkill: safe staircase descent, horizontal branch drift, connected ore vein mining, and surface return
+ *   with fluid/lava/gravity safety checks and auto-torch lighting.
+ * - FarmSkill: seed gathering, water-adjacent HoeItem tilling, universal CropBlock planting & mature harvesting.
+ * - BreedSkill: universal AnimalEntity.isBreedingItem() husbandry with client-side cooldown tracking.
+ * - StoreSkill: universal ChestBlock/Barrel storage deposit & withdraw via GenericContainerScreen.
+ */
+final class WorldSkills {
+
+    // -------------------------------------------------------------------------
+    // 1. Universal Underground Mining: mine("descend" | "branch" | "vein" | "surface")
+    // -------------------------------------------------------------------------
+    static final class MineSkill implements Skill {
+        private final String mode;
+        private Direction heading=Direction.NORTH;
+        private int stepsDone, maxSteps, aimTicks, settleTicks, replans;
+        private BlockPos activeBreak;
+        private final Deque<BlockPos> veinQueue=new ArrayDeque<>();
+        private final Set<BlockPos> veinSeen=new HashSet<>();
+        private int pickupTicks;
+
+        MineSkill(String mode) {
+            String m=Objects.toString(mode,"branch").toLowerCase(Locale.ROOT).strip();
+            this.mode=m.isEmpty()?"branch":m;
+        }
+
+        public String id() { return "mine"; }
+        public String project() { return "Mine ("+mode+")"; }
+        public boolean worldModifying() { return true; }
+
+        public boolean canRun(SkillContext ctx) {
+            if(!ctx.allowWorldModify) return false;
+            if("surface".equals(mode)) return !ctx.c.world.isSkyVisible(ctx.c.player.getBlockPos());
+            if(!ctx.hasPickaxe()) return false;
+            if("vein".equals(mode)) return findNearbyOre(ctx,12)!=null;
+            return true;
+        }
+
+        public boolean isSatisfied(SkillContext ctx) {
+            if("surface".equals(mode)) return ctx.c.world.isSkyVisible(ctx.c.player.getBlockPos());
+            if("vein".equals(mode)) return veinQueue.isEmpty() && activeBreak==null && pickupTicks>12;
+            return stepsDone>=maxSteps;
+        }
+
+        public void onStart(SkillContext ctx) {
+            stepsDone=0; aimTicks=0; settleTicks=0; replans=0; pickupTicks=0;
+            activeBreak=null; veinQueue.clear(); veinSeen.clear();
+            ctx.nav.clear();
+            var p=ctx.c.player;
+            var pos=p.getBlockPos();
+            heading=p.getHorizontalFacing();
+            if(heading.getAxis()==Direction.Axis.Y) heading=Direction.NORTH;
+            if("descend".equals(mode)) {
+                maxSteps=12;
+                if(ctx.c.world.isSkyVisible(pos) && ctx.mineEntrance==null) {
+                    ctx.mineEntrance=pos;
+                    ctx.b.memory.setProperty("mine",pos.toShortString());
+                    ctx.b.remember("Started a mine shaft at "+pos.toShortString()+".");
+                }
+                ctx.deliberateUnderground=true;
+            } else if("branch".equals(mode)) {
+                maxSteps=14;
+                ctx.deliberateUnderground=true;
+            } else if("vein".equals(mode)) {
+                maxSteps=16;
+                var ore=findNearbyOre(ctx,12);
+                if(ore!=null) seedVein(ctx,ore);
+            } else if("surface".equals(mode)) {
+                maxSteps=40;
+            }
+            ctx.intent(project(),"Mining underground ("+mode+").");
+        }
+
+        public void onStop(SkillContext ctx) { ctx.c.options.attackKey.setPressed(false); }
+
+        static BlockPos findNearbyOre(SkillContext ctx,int radius) {
+            return ctx.findNearestBlock(st->SkillContext.isOre(st) && ctx.hasSuitableToolFor(st),radius);
+        }
+
+        private void seedVein(SkillContext ctx,BlockPos start) {
+            var w=ctx.c.world;
+            String kind=SkillContext.classifyResource(w.getBlockState(start));
+            if(kind==null) return;
+            var bfs=new ArrayDeque<BlockPos>();
+            bfs.add(start);
+            veinSeen.add(start);
+            while(!bfs.isEmpty() && veinQueue.size()<16) {
+                var cur=bfs.poll();
+                veinQueue.add(cur);
+                for(var d:Direction.values()) {
+                    var nb=cur.offset(d);
+                    if(veinSeen.contains(nb) || !w.isChunkLoaded(nb)) continue;
+                    var st=w.getBlockState(nb);
+                    if(kind.equals(SkillContext.classifyResource(st)) && ctx.hasSuitableToolFor(st)) {
+                        veinSeen.add(nb);
+                        bfs.add(nb);
+                    }
+                }
+            }
+        }
+
+        /** Universal 5-neighbor fluid/magma hazard check before breaking any underground block! */
+        static boolean hasAdjacentFluidHazard(SkillContext ctx,BlockPos q) {
+            var w=ctx.c.world;
+            BlockPos[] checks={q,q.up(),q.down(),q.north(),q.south(),q.east(),q.west()};
+            for(var nb:checks) {
+                if(!w.isChunkLoaded(nb)) return true;
+                var st=w.getBlockState(nb);
+                if(!st.getFluidState().isEmpty() || st.isOf(Blocks.MAGMA_BLOCK)) return true;
+            }
+            return false;
+        }
+
+        private boolean tryPlaceTorch(SkillContext ctx) {
+            var p=ctx.c.player;
+            var w=ctx.c.world;
+            var pos=p.getBlockPos();
+            if(w.isSkyVisible(pos) || w.getLightLevel(LightType.BLOCK,pos)>2 || ctx.count(Items.TORCH)<=0) return false;
+            var back=pos.offset(heading.getOpposite());
+            if(!w.getBlockState(back).isReplaceable() || !Walk.safe(w,back)) return false;
+            if(!ctx.select(Items.TORCH)) return false;
+            Walk.face(ctx.c,Vec3d.ofBottomCenter(back));
+            if(ctx.c.crosshairTarget instanceof BlockHitResult hit && hit.getBlockPos().equals(back.down()) && hit.getSide()==Direction.UP) {
+                ctx.c.interactionManager.interactBlock(p,Hand.MAIN_HAND,hit);
+                p.swingHand(Hand.MAIN_HAND);
+                ctx.waitUntil=ctx.ticks+8;
+                return true;
+            }
+            return false;
+        }
+
+        public Status tick(SkillContext ctx) {
+            var p=ctx.c.player;
+            var w=ctx.c.world;
+            var pos=p.getBlockPos();
+
+            if(settleTicks>0) {
+                settleTicks--;
+                Walk.moveToward(ctx.c,Vec3d.ofBottomCenter(pos.offset(heading.getOpposite())),false);
+                return Status.RUNNING;
+            }
+
+            // Collect nearby ore drops when vein finishes.
+            if(pickupTicks>0) {
+                pickupTicks++;
+                var drops=w.getEntitiesByClass(ItemEntity.class,p.getBoundingBox().expand(4.5),e->e.isAlive());
+                if(!drops.isEmpty() && pickupTicks<40) {
+                    if(drops.get(0).distanceTo(p)>0.6) Walk.moveToward(ctx.c,drops.get(0).getPos(),false);
+                    return Status.RUNNING;
+                }
+                return Status.SUCCEEDED;
+            }
+
+            if("surface".equals(mode)) {
+                if(w.isSkyVisible(pos)) {
+                    ctx.deliberateUnderground=false;
+                    ctx.b.reward(20);
+                    return Status.SUCCEEDED;
+                }
+                if(ctx.mineEntrance!=null && !ctx.nav.active()) {
+                    ctx.nav.plan(w,pos,q->w.isSkyVisible(q) || q.getSquaredDistance(ctx.mineEntrance)<=4,ctx.mineEntrance,4500,64);
+                }
+                if(ctx.nav.active()) {
+                    ctx.label("Returning to surface  |  "+ctx.nav.remaining()+" steps");
+                    if(ctx.nav.follow(ctx.c,false)!=Walk.Navigator.StepResult.STUCK) return Status.RUNNING;
+                }
+                // Fallback: carve upward staircase to open sky safely.
+                return digStep(ctx,1);
+            }
+
+            if("vein".equals(mode)) {
+                return tickVein(ctx);
+            }
+
+            // "descend" or "branch": stop early if an exposed ore vein is right beside us (so Qwen sees it immediately!)
+            if(stepsDone>=2) {
+                var exposedOre=ctx.findNearestBlock(st->SkillContext.isOre(st) && ctx.hasSuitableToolFor(st),3);
+                if(exposedOre!=null && pos.getSquaredDistance(exposedOre)<=9) {
+                    Journal.say("Mining","Spotted "+SkillContext.classifyResource(w.getBlockState(exposedOre))+" at Y="+exposedOre.getY()+"!");
+                    return Status.SUCCEEDED;
+                }
+            }
+            if("descend".equals(mode) && pos.getY()<=-54) {
+                Journal.say("Mining","Reached diamond depth (Y="+pos.getY()+").");
+                return Status.SUCCEEDED;
+            }
+            if(stepsDone>=maxSteps) {
+                ctx.b.reward(25);
+                return Status.SUCCEEDED;
+            }
+            if(tryPlaceTorch(ctx)) return Status.RUNNING;
+            return digStep(ctx,"descend".equals(mode)?-1:0);
+        }
+
+        private Status tickVein(SkillContext ctx) {
+            var p=ctx.c.player;
+            var w=ctx.c.world;
+            if(ctx.nav.active()) {
+                ctx.label("Moving to ore vein  |  "+ctx.nav.remaining()+" steps");
+                if(ctx.nav.follow(ctx.c,false)==Walk.Navigator.StepResult.STUCK && ++replans>3) return Status.FAILED;
+                return Status.RUNNING;
+            }
+            if(activeBreak!=null) {
+                var st=w.getBlockState(activeBreak);
+                if(st.isAir() || st.isReplaceable()) {
+                    stepsDone++;
+                    activeBreak=null;
+                    aimTicks=0;
+                    return Status.RUNNING;
+                }
+                if(hasAdjacentFluidHazard(ctx,activeBreak)) { activeBreak=null; return Status.RUNNING; }
+                if(p.getEyePos().distanceTo(activeBreak.toCenterPos())>4.2) {
+                    if(!ctx.nav.plan(w,p.getBlockPos(),q->q.toCenterPos().distanceTo(activeBreak.toCenterPos())<=3.6,activeBreak,1500,20)) {
+                        activeBreak=null;
+                    }
+                    return Status.RUNNING;
+                }
+                return breakBlock(ctx,activeBreak,"Mining ore vein ("+stepsDone+")");
+            }
+            while(!veinQueue.isEmpty()) {
+                var next=veinQueue.poll();
+                var st=w.getBlockState(next);
+                if(!st.isAir() && !hasAdjacentFluidHazard(ctx,next) && ctx.hasSuitableToolFor(st)) {
+                    activeBreak=next;
+                    return Status.RUNNING;
+                }
+            }
+            pickupTicks=1;
+            return Status.RUNNING;
+        }
+
+        /** Carves one safe step forward at dyStep (-1 descend, 0 branch, +1 surface), checking floor, fluids & gravel. */
+        private Status digStep(SkillContext ctx,int dyStep) {
+            var p=ctx.c.player;
+            var w=ctx.c.world;
+            var pos=p.getBlockPos();
+            var stepPos=pos.offset(heading).up(dyStep);
+
+            // Safety check: never step into an unguarded pit or fluid!
+            var floor=stepPos.down();
+            if(!w.isChunkLoaded(floor) || w.getBlockState(floor).getCollisionShape(w,floor).isEmpty() || Walk.hazard(w.getBlockState(floor))) {
+                heading=heading.rotateYClockwise();
+                if(++replans>4) return stepsDone>0?Status.SUCCEEDED:Status.FAILED;
+                return Status.RUNNING;
+            }
+
+            // Clearance order: head height, feet height, plus headroom (+2) on staircase steps!
+            var toClear=new ArrayList<BlockPos>();
+            if(dyStep>0) toClear.add(pos.up(2));
+            if(dyStep<0) toClear.add(pos.offset(heading).up(1));
+            toClear.add(stepPos.up(1));
+            toClear.add(stepPos);
+            if(dyStep<0) toClear.add(stepPos.up(2));
+
+            for(var q:toClear) {
+                var st=w.getBlockState(q);
+                if(st.isAir() || st.isReplaceable()) continue;
+                if(st.getHardness(w,q)<0 || ctx.isProtected(q) || hasAdjacentFluidHazard(ctx,q)) {
+                    heading=heading.rotateYClockwise();
+                    if(++replans>4) return stepsDone>0?Status.SUCCEEDED:Status.FAILED;
+                    return Status.RUNNING;
+                }
+                return breakBlock(ctx,q,"Mining "+mode+" Y="+pos.getY()+" ("+stepsDone+"/"+maxSteps+")");
+            }
+
+            // Tunnel cell is clear -> step cleanly into stepPos!
+            var targetCenter=Vec3d.ofBottomCenter(stepPos);
+            if(targetCenter.subtract(p.getPos()).horizontalLength()<0.38 && Math.abs(p.getY()-stepPos.getY())<0.6) {
+                stepsDone++;
+                aimTicks=0;
+                return Status.RUNNING;
+            }
+            ctx.label("Advancing "+mode+" Y="+pos.getY()+" ("+stepsDone+"/"+maxSteps+")");
+            Walk.moveToward(ctx.c,targetCenter,false);
+            if(dyStep>0 && p.isOnGround()) ctx.c.options.jumpKey.setPressed(true);
+            if(++aimTicks>50) {
+                heading=heading.rotateYClockwise();
+                aimTicks=0;
+                if(++replans>4) return stepsDone>0?Status.SUCCEEDED:Status.FAILED;
+            }
+            return Status.RUNNING;
+        }
+
+        private Status breakBlock(SkillContext ctx,BlockPos q,String label) {
+            var w=ctx.c.world;
+            var st=w.getBlockState(q);
+            ctx.selectBestToolFor(st);
+            ctx.label(label);
+            Walk.face(ctx.c,q.toCenterPos());
+            if(ctx.c.crosshairTarget instanceof BlockHitResult hit) {
+                var hp=hit.getBlockPos();
+                if(hp.equals(q) || w.getBlockState(hp).isReplaceable()) {
+                    // Gravel / sand overhead guard: if breaking under a FallingBlock, step back immediately after!
+                    boolean fallingAbove=w.getBlockState(q.up()).getBlock() instanceof FallingBlock;
+                    ctx.c.options.attackKey.setPressed(true);
+                    aimTicks=0;
+                    if(fallingAbove && w.getBlockState(q).getHardness(w,q)<=0.8f) settleTicks=12;
+                    return Status.RUNNING;
+                }
+            }
+            if(++aimTicks>35) {
+                ctx.reject(q);
+                activeBreak=null;
+                heading=heading.rotateYClockwise();
+                aimTicks=0;
+                if(++replans>4) return stepsDone>0?Status.SUCCEEDED:Status.FAILED;
+            }
+            return Status.RUNNING;
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // 2. Universal Farming: farm("seeds" | "till" | "plant" | "harvest")
+    //    Uses HoeItem, CropBlock.isMature(), and BlockItem(CropBlock) — works for vanilla & modded crops!
+    // -------------------------------------------------------------------------
+    static final class FarmSkill implements Skill {
+        private final String mode;
+        private BlockPos targetPlot;
+        private int done, maxBatch, aimTicks, replans, pickupTicks;
+
+        FarmSkill(String mode) {
+            String m=Objects.toString(mode,"harvest").toLowerCase(Locale.ROOT).strip();
+            this.mode=m.isEmpty()?"harvest":m;
+            this.maxBatch="seeds".equals(this.mode)?10:("till".equals(this.mode)?6:8);
+        }
+
+        public String id() { return "farm"; }
+        public String project() { return "Farm ("+mode+")"; }
+        public boolean worldModifying() { return true; }
+
+        public boolean canRun(SkillContext ctx) {
+            if(!ctx.allowWorldModify) return false;
+            return switch(mode) {
+                case "seeds" -> findGrassTarget(ctx)!=null;
+                case "till" -> ctx.hasHoe() && findTillablePlot(ctx)!=null;
+                case "plant" -> ctx.hasPlantableSeeds() && findEmptyFarmland(ctx)!=null;
+                case "harvest" -> findMatureCrop(ctx)!=null;
+                default -> false;
+            };
+        }
+
+        public boolean isSatisfied(SkillContext ctx) { return done>=maxBatch; }
+
+        public void onStart(SkillContext ctx) {
+            targetPlot=null; done=0; aimTicks=0; replans=0; pickupTicks=0;
+            ctx.nav.clear();
+            ctx.intent(project(),"Working the farm ("+mode+").");
+        }
+        public void onStop(SkillContext ctx) { ctx.c.options.attackKey.setPressed(false); }
+
+        static boolean isNearWater(SkillContext ctx,BlockPos ground) {
+            var w=ctx.c.world;
+            for(int dx=-4;dx<=4;dx++) {
+                for(int dz=-4;dz<=4;dz++) {
+                    for(int dy=0;dy<=1;dy++) {
+                        var q=ground.add(dx,dy,dz);
+                        if(w.isChunkLoaded(q) && w.getBlockState(q).isOf(Blocks.WATER)) return true;
+                    }
+                }
+            }
+            return false;
+        }
+
+        static BlockPos findGrassTarget(SkillContext ctx) {
+            return ctx.findNearestBlock(st->st.isOf(Blocks.SHORT_GRASS) || st.isOf(Blocks.TALL_GRASS) || st.isOf(Blocks.FERN),24);
+        }
+
+        static BlockPos findTillablePlot(SkillContext ctx) {
+            var w=ctx.c.world;
+            var origin=ctx.c.player.getBlockPos();
+            BlockPos best=null;
+            double bestSq=Double.POSITIVE_INFINITY;
+            int radius=20;
+            for(int dx=-radius;dx<=radius;dx++) {
+                for(int dz=-radius;dz<=radius;dz++) {
+                    int d2=dx*dx+dz*dz;
+                    if(d2>radius*radius || d2>bestSq) continue;
+                    for(int dy=-3;dy<=3;dy++) {
+                        var q=origin.add(dx,dy,dz);
+                        if(ctx.rejected.contains(q) || ctx.isProtected(q) || !w.isChunkLoaded(q)) continue;
+                        var st=w.getBlockState(q);
+                        if(!(st.isOf(Blocks.GRASS_BLOCK) || st.isOf(Blocks.DIRT) || st.isOf(Blocks.DIRT_PATH))) continue;
+                        if(!w.getBlockState(q.up()).isReplaceable() || !w.isSkyVisible(q.up())) continue;
+                        if(!isNearWater(ctx,q)) continue;
+                        double sq=origin.getSquaredDistance(q);
+                        if(sq<bestSq) { bestSq=sq; best=q; }
+                    }
+                }
+            }
+            return best;
+        }
+
+        static BlockPos findEmptyFarmland(SkillContext ctx) {
+            var w=ctx.c.world;
+            var origin=ctx.c.player.getBlockPos();
+            BlockPos best=null;
+            double bestSq=Double.POSITIVE_INFINITY;
+            for(int dx=-20;dx<=20;dx++) {
+                for(int dz=-20;dz<=20;dz++) {
+                    int d2=dx*dx+dz*dz;
+                    if(d2>400 || d2>bestSq) continue;
+                    for(int dy=-3;dy<=3;dy++) {
+                        var q=origin.add(dx,dy,dz);
+                        if(ctx.rejected.contains(q) || !w.isChunkLoaded(q)) continue;
+                        if(w.getBlockState(q).isOf(Blocks.FARMLAND) && w.isAir(q.up())) {
+                            double sq=origin.getSquaredDistance(q);
+                            if(sq<bestSq) { bestSq=sq; best=q; }
+                        }
+                    }
+                }
+            }
+            return best;
+        }
+
+        static BlockPos findMatureCrop(SkillContext ctx) {
+            return ctx.findNearestBlock(st->{
+                if(st.getBlock() instanceof CropBlock crop) return crop.isMature(st);
+                if(st.isOf(Blocks.NETHER_WART)) return st.get(NetherWartBlock.AGE)>=3;
+                return false;
+            },24);
+        }
+
+        public Status tick(SkillContext ctx) {
+            var p=ctx.c.player;
+            var w=ctx.c.world;
+
+            if(pickupTicks>0) {
+                pickupTicks++;
+                var drops=w.getEntitiesByClass(ItemEntity.class,p.getBoundingBox().expand(4.5),e->e.isAlive());
+                if(!drops.isEmpty() && pickupTicks<35) {
+                    if(drops.get(0).distanceTo(p)>0.6) Walk.moveToward(ctx.c,drops.get(0).getPos(),false);
+                    return Status.RUNNING;
+                }
+                pickupTicks=0;
+                if(done>=maxBatch) { ctx.b.reward(25); return Status.SUCCEEDED; }
+            }
+
+            if(ctx.nav.active()) {
+                ctx.label("Walking to farm ("+mode+")  |  "+ctx.nav.remaining()+" steps");
+                if(ctx.nav.follow(ctx.c,false)==Walk.Navigator.StepResult.STUCK) {
+                    if(targetPlot!=null) ctx.reject(targetPlot);
+                    targetPlot=null;
+                    if(++replans>4) return done>0?Status.SUCCEEDED:Status.FAILED;
+                }
+                return Status.RUNNING;
+            }
+
+            if(targetPlot==null) {
+                targetPlot=switch(mode) {
+                    case "seeds" -> findGrassTarget(ctx);
+                    case "till" -> findTillablePlot(ctx);
+                    case "plant" -> findEmptyFarmland(ctx);
+                    case "harvest" -> findMatureCrop(ctx);
+                    default -> null;
+                };
+                if(targetPlot==null) return done>0?Status.SUCCEEDED:Status.FAILED;
+                aimTicks=0;
+                if(p.getEyePos().distanceTo(targetPlot.toCenterPos())>3.6) {
+                    boolean planned=ctx.nav.plan(w,p.getBlockPos(),
+                        q->q.toCenterPos().distanceTo(targetPlot.toCenterPos())<=3.2,targetPlot,2000,28);
+                    if(!planned) {
+                        ctx.reject(targetPlot); targetPlot=null;
+                        if(++replans>4) return done>0?Status.SUCCEEDED:Status.FAILED;
+                    }
+                    return Status.RUNNING;
+                }
+            }
+
+            if(p.getEyePos().distanceTo(targetPlot.toCenterPos())>4.2) {
+                targetPlot=null; return Status.RUNNING;
+            }
+
+            if("seeds".equals(mode)) {
+                var st=w.getBlockState(targetPlot);
+                if(st.isAir()) { done++; targetPlot=null; pickupTicks=1; return Status.RUNNING; }
+                ctx.label("Gathering seeds ("+done+"/"+maxBatch+")");
+                Walk.face(ctx.c,targetPlot.toCenterPos());
+                if(ctx.c.crosshairTarget instanceof BlockHitResult hit && hit.getBlockPos().equals(targetPlot)) {
+                    ctx.c.options.attackKey.setPressed(true);
+                    aimTicks=0;
+                } else if(++aimTicks>25) { ctx.reject(targetPlot); targetPlot=null; aimTicks=0; }
+                return Status.RUNNING;
+            }
+
+            if("till".equals(mode)) {
+                if(!ctx.selectMatching(s->s.getItem() instanceof HoeItem)) return Status.FAILED;
+                if(w.getBlockState(targetPlot).isOf(Blocks.FARMLAND)) {
+                    done++;
+                    if(ctx.farm==null) {
+                        ctx.farm=targetPlot;
+                        ctx.b.memory.setProperty("farm",targetPlot.toShortString());
+                        ctx.b.remember("Started a crop farm by the water at "+targetPlot.toShortString()+".");
+                    }
+                    targetPlot=null;
+                    return done>=maxBatch?Status.SUCCEEDED:Status.RUNNING;
+                }
+                // Clear tall grass above target plot first if present.
+                if(!w.isAir(targetPlot.up()) && w.getBlockState(targetPlot.up()).isReplaceable()) {
+                    Walk.face(ctx.c,targetPlot.up().toCenterPos());
+                    ctx.c.options.attackKey.setPressed(true);
+                    return Status.RUNNING;
+                }
+                ctx.label("Tilling farmland ("+done+"/"+maxBatch+")");
+                Walk.face(ctx.c,Vec3d.ofCenter(targetPlot).add(0,0.45,0));
+                if(ctx.c.crosshairTarget instanceof BlockHitResult hit && hit.getBlockPos().equals(targetPlot)) {
+                    ctx.c.interactionManager.interactBlock(p,Hand.MAIN_HAND,hit);
+                    p.swingHand(Hand.MAIN_HAND);
+                    ctx.waitUntil=ctx.ticks+8;
+                    return Status.RUNNING;
+                }
+                if(++aimTicks>30) { ctx.reject(targetPlot); targetPlot=null; aimTicks=0; }
+                return Status.RUNNING;
+            }
+
+            if("plant".equals(mode)) {
+                if(!ctx.selectMatching(SkillContext::isCropSeed)) return done>0?Status.SUCCEEDED:Status.FAILED;
+                if(!w.isAir(targetPlot.up())) {
+                    done++; targetPlot=null;
+                    return done>=maxBatch?Status.SUCCEEDED:Status.RUNNING;
+                }
+                ctx.label("Planting crops ("+done+"/"+maxBatch+")");
+                Walk.face(ctx.c,Vec3d.ofCenter(targetPlot).add(0,0.45,0));
+                if(ctx.c.crosshairTarget instanceof BlockHitResult hit && hit.getBlockPos().equals(targetPlot)) {
+                    ctx.c.interactionManager.interactBlock(p,Hand.MAIN_HAND,hit);
+                    p.swingHand(Hand.MAIN_HAND);
+                    ctx.waitUntil=ctx.ticks+6;
+                    return Status.RUNNING;
+                }
+                if(++aimTicks>30) { ctx.reject(targetPlot); targetPlot=null; aimTicks=0; }
+                return Status.RUNNING;
+            }
+
+            if("harvest".equals(mode)) {
+                var st=w.getBlockState(targetPlot);
+                if(st.isAir()) {
+                    // Replant immediately on the farmland beneath if we hold crop seeds!
+                    var below=targetPlot.down();
+                    if(w.getBlockState(below).isOf(Blocks.FARMLAND) && ctx.selectMatching(SkillContext::isCropSeed)) {
+                        Walk.face(ctx.c,Vec3d.ofCenter(below).add(0,0.45,0));
+                        if(ctx.c.crosshairTarget instanceof BlockHitResult hit && hit.getBlockPos().equals(below)) {
+                            ctx.c.interactionManager.interactBlock(p,Hand.MAIN_HAND,hit);
+                            p.swingHand(Hand.MAIN_HAND);
+                        }
+                    }
+                    done++;
+                    targetPlot=null;
+                    pickupTicks=1;
+                    return Status.RUNNING;
+                }
+                ctx.label("Harvesting crops ("+done+"/"+maxBatch+")");
+                Walk.face(ctx.c,targetPlot.toCenterPos());
+                if(ctx.c.crosshairTarget instanceof BlockHitResult hit && hit.getBlockPos().equals(targetPlot)) {
+                    ctx.c.options.attackKey.setPressed(true);
+                    aimTicks=0;
+                } else if(++aimTicks>25) { ctx.reject(targetPlot); targetPlot=null; aimTicks=0; }
+                return Status.RUNNING;
+            }
+
+            return Status.FAILED;
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // 3. Universal Animal Husbandry: breed(<animal>) via AnimalEntity.isBreedingItem()
+    // -------------------------------------------------------------------------
+    static final class BreedSkill implements Skill {
+        private final String query;
+        private final List<AnimalEntity> pair=new ArrayList<>();
+        private int idx, chaseTicks, interactAttempts, prevCount;
+
+        BreedSkill(String animal) {
+            this.query=Objects.toString(animal,"").toLowerCase(Locale.ROOT).strip();
+        }
+
+        public String id() { return "breed"; }
+        public String project() { return "Breed "+query; }
+        public boolean worldModifying() { return false; }
+
+        static List<AnimalEntity> findBreedablePair(SkillContext ctx,String species) {
+            var p=ctx.c.player;
+            var w=ctx.c.world;
+            if(p==null || w==null) return List.of();
+            var candidates=new ArrayList<AnimalEntity>();
+            for(var e:w.getEntities()) {
+                if(!(e instanceof AnimalEntity a) || !a.isAlive() || a.isBaby()) continue;
+                if(p.squaredDistanceTo(a)>24*24 || !p.canSee(a)) continue;
+                if(ctx.ticks<ctx.bredUntilTick.getOrDefault(a.getId(),0)) continue;
+                String name=a.getType().getName().getString().toLowerCase(Locale.ROOT).replace(' ','_');
+                if(!species.isEmpty() && !name.equals(species) && !name.contains(species)) continue;
+                candidates.add(a);
+            }
+            if(candidates.size()<2) return List.of();
+            candidates.sort(Comparator.comparingDouble(p::distanceTo));
+            var sample=candidates.get(0);
+            int foodCount=0;
+            for(var s:p.getInventory().main) if(!s.isEmpty() && sample.isBreedingItem(s)) foodCount+=s.getCount();
+            if(foodCount<2) return List.of();
+            return List.of(candidates.get(0),candidates.get(1));
+        }
+
+        public boolean canRun(SkillContext ctx) { return findBreedablePair(ctx,query).size()==2; }
+        public boolean isSatisfied(SkillContext ctx) { return idx>=2; }
+
+        public void onStart(SkillContext ctx) {
+            pair.clear();
+            pair.addAll(findBreedablePair(ctx,query));
+            idx=0; chaseTicks=0; interactAttempts=0; prevCount=-1;
+            ctx.nav.clear();
+            ctx.intent(project(),"Breeding "+query+" to grow the herd.");
+        }
+
+        public Status tick(SkillContext ctx) {
+            if(idx>=pair.size() || pair.size()<2) {
+                if(idx>=2) { ctx.b.reward(30); Journal.say("Farm","Bred "+query+" to expand my herd."); return Status.SUCCEEDED; }
+                return Status.FAILED;
+            }
+            var p=ctx.c.player;
+            var target=pair.get(idx);
+            if(!target.isAlive() || target.isRemoved()) return Status.FAILED;
+            if(!ctx.selectMatching(target::isBreedingItem)) return Status.FAILED;
+
+            if(prevCount>=0) {
+                int nowCount=p.getMainHandStack().getCount();
+                if(nowCount<prevCount) {
+                    ctx.bredUntilTick.put(target.getId(),ctx.ticks+6000);
+                    idx++; interactAttempts=0; prevCount=-1; chaseTicks=0;
+                    return Status.RUNNING;
+                }
+                if(++interactAttempts>=2) {
+                    // Server-side breeding cooldown active; back off 30s so we don't loop!
+                    ctx.bredUntilTick.put(target.getId(),ctx.ticks+600);
+                    return idx>0?Status.SUCCEEDED:Status.FAILED;
+                }
+                prevCount=-1;
+            }
+
+            if(++chaseTicks>180) return Status.FAILED;
+            ctx.label("Breeding "+query+" ("+idx+"/2)");
+            Walk.face(ctx.c,target.getEyePos());
+            if(p.distanceTo(target)<=3.2) {
+                prevCount=p.getMainHandStack().getCount();
+                ctx.c.interactionManager.interactEntity(p,target,Hand.MAIN_HAND);
+                p.swingHand(Hand.MAIN_HAND);
+                ctx.waitUntil=ctx.ticks+10;
+                return Status.RUNNING;
+            }
+            if(!ctx.nav.active() || chaseTicks%12==0)
+                ctx.nav.plan(ctx.c.world,p.getBlockPos(),q->q.getSquaredDistance(target.getBlockPos())<=4,target.getBlockPos(),400,26);
+            ctx.nav.follow(ctx.c,false);
+            return Status.RUNNING;
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // 4. Universal Chest/Barrel Storage: store("deposit" | "withdraw")
+    // -------------------------------------------------------------------------
+    static final class StoreSkill implements Skill {
+        private final String mode;
+        private int retries, replans;
+
+        StoreSkill(String mode) {
+            this.mode="withdraw".equalsIgnoreCase(mode)?"withdraw":"deposit";
+        }
+
+        public String id() { return "store"; }
+        public String project() { return "Chest ("+mode+")"; }
+        public boolean worldModifying() { return true; }
+        public boolean canRun(SkillContext ctx) { return ctx.hasLocalChest(); }
+        public boolean isSatisfied(SkillContext ctx) { return ctx.chestDone; }
+
+        public void onStart(SkillContext ctx) {
+            retries=0; replans=0;
+            ctx.chestDone=false;
+            ctx.pendingChestMode=mode;
+            ctx.nav.clear();
+            ctx.intent(project(),"Heading to chest to "+mode+" items.");
+        }
+
+        public Status tick(SkillContext ctx) {
+            if(ctx.chestDone) { ctx.b.reward(15); return Status.SUCCEEDED; }
+            if(!ctx.hasLocalChest() || ctx.chest==null) return Status.FAILED;
+            var p=ctx.c.player;
+            if(ctx.nav.active()) {
+                ctx.label("Walking to chest  |  "+ctx.nav.remaining()+" steps");
+                if(ctx.nav.follow(ctx.c,true)==Walk.Navigator.StepResult.STUCK && ++replans>3) return Status.FAILED;
+                return Status.RUNNING;
+            }
+            if(p.getEyePos().distanceTo(ctx.chest.toCenterPos())>3.8) {
+                if(++replans>4 || !ctx.nav.plan(ctx.c.world,p.getBlockPos(),q->q.getSquaredDistance(ctx.chest)<=4,ctx.chest,3000,64))
+                    return Status.FAILED;
+                return Status.RUNNING;
+            }
+            ctx.label("Opening chest ("+mode+")");
+            Walk.face(ctx.c,ctx.chest.toCenterPos());
+            if(ctx.c.crosshairTarget instanceof BlockHitResult hit && hit.getBlockPos().equals(ctx.chest)) {
+                ctx.chestTicks=0;
+                ctx.c.interactionManager.interactBlock(p,Hand.MAIN_HAND,hit);
+                ctx.waitUntil=ctx.ticks+15;
+                if(++retries>3) {
+                    // Lid likely blocked by solid block above -> reject this chest!
+                    ctx.reject(ctx.chest);
+                    return Status.FAILED;
+                }
+            } else if(++retries>40) return Status.FAILED;
+            return Status.RUNNING;
+        }
+    }
+}

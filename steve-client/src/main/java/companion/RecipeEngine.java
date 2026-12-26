@@ -1,46 +1,184 @@
 package companion;
 
 import java.util.*;
+import net.fabricmc.fabric.api.registry.FuelRegistry;
+import net.minecraft.block.Blocks;
 import net.minecraft.client.MinecraftClient;
-import net.minecraft.item.Item;
-import net.minecraft.item.ItemStack;
-import net.minecraft.item.Items;
+import net.minecraft.component.DataComponentTypes;
+import net.minecraft.entity.EquipmentSlot;
+import net.minecraft.entity.player.PlayerEntity;
+import net.minecraft.item.*;
 import net.minecraft.recipe.*;
 import net.minecraft.registry.Registries;
+import net.minecraft.registry.tag.ItemTags;
 import net.minecraft.screen.CraftingScreenHandler;
+import net.minecraft.screen.PlayerScreenHandler;
+import net.minecraft.screen.ScreenHandler;
 import net.minecraft.screen.slot.SlotActionType;
 import net.minecraft.util.Identifier;
 
 /**
- * Universal recipe solver reading Minecraft's live RecipeManager (vanilla + all modded recipes!).
- * Allows Steve to craft ANY item Qwen thinks of (bed, boat, door, bow, chest, modded RPG weapons/armor)
- * without hard-coding grid layouts.
+ * Universal recipe, smelting, fuel, and equipment-dominance engine reading Minecraft's live
+ * RecipeManager and Fabric's FuelRegistry (vanilla + all mods, zero hard-coded grids!).
  */
 final class RecipeEngine {
-    record RecipePlan(Item output,int width,int height,List<Ingredient> ingredients,boolean shaped) {}
+    record RecipePlan(Item output,int width,int height,List<Ingredient> ingredients,boolean shaped) {
+        boolean fits2x2() {
+            if(shaped) return width<=2 && height<=2;
+            int nonEmpty=0;
+            for(var ing:ingredients) if(!ing.isEmpty()) nonEmpty++;
+            return nonEmpty<=4;
+        }
+    }
 
-    /** Resolves an item name or ID (e.g. "oak_boat", "minecraft:bow", "paladins:iron_claymore") to a registered Item. */
-    static Item resolveItem(String query) {
+    /** Universal harvest tier via vanilla/modded block suitability (4=obsidian/diamond+, 3=diamond_ore/iron, 2=iron_ore/stone, 1=stone/wood, 0=none). */
+    static int harvestTier(ItemStack stack) {
+        if(stack==null || stack.isEmpty()) return 0;
+        if(stack.isSuitableFor(Blocks.OBSIDIAN.getDefaultState())) return 4;
+        if(stack.isSuitableFor(Blocks.DIAMOND_ORE.getDefaultState())) return 3;
+        if(stack.isSuitableFor(Blocks.IRON_ORE.getDefaultState())) return 2;
+        if(stack.isSuitableFor(Blocks.STONE.getDefaultState())) return 1;
+        return 0;
+    }
+
+    static float durabilityRatio(ItemStack stack) {
+        if(stack==null || stack.isEmpty() || !stack.isDamageable()) return 1.0f;
+        int max=Math.max(1,stack.getMaxDamage());
+        return 1.0f-(float)stack.getDamage()/max;
+    }
+
+    /** True if Steve already owns an equal-or-better non-nearly-broken item in the same equipment class/slot. */
+    static boolean isDominatedEquipment(PlayerEntity p,ItemStack candidate) {
+        if(p==null || candidate==null || candidate.isEmpty()) return false;
+        Item item=candidate.getItem();
+        if(item instanceof ShieldItem) {
+            if(p.getOffHandStack().getItem() instanceof ShieldItem && durabilityRatio(p.getOffHandStack())>0.25f) return true;
+            for(var s:p.getInventory().main)
+                if(s.getItem() instanceof ShieldItem && durabilityRatio(s)>0.25f) return true;
+            return false;
+        }
+        if(item instanceof ArmorItem candArmor) {
+            EquipmentSlot slot=candArmor.getSlotType();
+            ItemStack worn=p.getEquippedStack(slot);
+            if(worn.getItem() instanceof ArmorItem wornArmor && durabilityRatio(worn)>0.25f &&
+               wornArmor.getProtection()>=candArmor.getProtection()) return true;
+            for(var s:p.getInventory().main) {
+                if(s.getItem() instanceof ArmorItem a && a.getSlotType()==slot && durabilityRatio(s)>0.25f &&
+                   a.getProtection()>=candArmor.getProtection()) return true;
+            }
+            return false;
+        }
+        if(item instanceof PickaxeItem || item instanceof AxeItem || item instanceof ShovelItem || item instanceof HoeItem) {
+            int candTier=toolMaterialRank(candidate);
+            for(var s:p.getInventory().main) {
+                if(s.isEmpty() || s.getItem().getClass()!=item.getClass() || durabilityRatio(s)<=0.25f) continue;
+                if(toolMaterialRank(s)>=candTier) return true;
+            }
+            return false;
+        }
+        if(item instanceof SwordItem) {
+            double candDmg=weaponRank(candidate);
+            for(var s:p.getInventory().main) {
+                if(s.isEmpty() || !(s.getItem() instanceof SwordItem) || durabilityRatio(s)<=0.25f) continue;
+                if(weaponRank(s)>=candDmg) return true;
+            }
+            return false;
+        }
+        return false;
+    }
+
+    private static int toolMaterialRank(ItemStack stack) {
+        if(stack.getItem() instanceof ToolItem ti) {
+            var mat=ti.getMaterial();
+            return Math.round(mat.getMiningSpeedMultiplier()*10f)+(int)mat.getAttackDamage()*5+mat.getDurability()/100;
+        }
+        return harvestTier(stack)*20;
+    }
+
+    private static double weaponRank(ItemStack stack) {
+        if(stack.getItem() instanceof ToolItem ti) return ti.getMaterial().getAttackDamage()+ti.getMaterial().getDurability()/500.0;
+        return 0.0;
+    }
+
+    /** Universal fuel burn time in ticks via Fabric FuelRegistry, strictly excluding tools, weapons, armor, and camp stations! */
+    static int fuelBurnTime(ItemStack stack) {
+        if(stack==null || stack.isEmpty()) return 0;
+        Item item=stack.getItem();
+        if(item instanceof ToolItem || item instanceof ArmorItem || item instanceof BowItem ||
+           item instanceof CrossbowItem || item instanceof ShieldItem) return 0;
+        if(stack.isIn(ItemTags.BEDS) || item==Items.CRAFTING_TABLE || item==Items.CHEST ||
+           item==Items.BARREL || item==Items.TRAPPED_CHEST || item==Items.JUKEBOX || item==Items.NOTE_BLOCK) return 0;
+        Integer time=FuelRegistry.INSTANCE.get(item);
+        return time==null?0:time;
+    }
+
+    /** Preference score for choosing which fuel to burn first (coal/charcoal > blaze/kelp > planks > sticks > logs). */
+    static int fuelPriority(ItemStack stack) {
+        int burn=fuelBurnTime(stack);
+        if(burn<=0) return -1;
+        Item item=stack.getItem();
+        if(item==Items.COAL || item==Items.CHARCOAL) return 1000;
+        if(item==Items.BLAZE_ROD || item==Items.DRIED_KELP_BLOCK || item==Items.COAL_BLOCK) return 900;
+        if(stack.isIn(ItemTags.PLANKS)) return 500;
+        if(item==Items.STICK || item==Items.BAMBOO) return 400;
+        if(stack.isIn(ItemTags.LOGS)) return 200;
+        return 300;
+    }
+
+    static boolean hasUsableFuel(MinecraftClient c) {
+        if(c.player==null) return false;
+        for(var s:c.player.getInventory().main) if(fuelBurnTime(s)>0) return true;
+        return false;
+    }
+
+    /** Resolves an item name/alias or registry ID (e.g. "bed", "oak_planks", "stone_sword", "paladins:iron_claymore"). */
+    static Item resolveItem(MinecraftClient c,String query) {
         if(query==null || query.isBlank()) return null;
         String clean=query.toLowerCase(Locale.ROOT).strip().replace(' ','_');
-        if(clean.equals("bed")) clean="minecraft:white_bed";
+        if(clean.equals("planks") || clean.equals("wood_planks")) return matchingPlankFromBag(c);
+        if(clean.equals("bed")) return matchingBedFromBag(c);
+
         Identifier exact=Identifier.tryParse(clean.contains(":")?clean:"minecraft:"+clean);
         if(exact!=null && Registries.ITEM.containsId(exact)) {
             var item=Registries.ITEM.get(exact);
             if(item!=Items.AIR) return item;
         }
-        // Fuzzy suffix/path search across all vanilla and modded items.
-        for(var id:Registries.ITEM.getIds()) {
+        for(var id:Registries.ITEM.getIds())
             if(id.getPath().equals(clean) || id.toString().equals(clean)) return Registries.ITEM.get(id);
-        }
-        for(var id:Registries.ITEM.getIds()) {
+        for(var id:Registries.ITEM.getIds())
             if(id.getPath().contains(clean)) return Registries.ITEM.get(id);
-        }
         return null;
     }
 
-    /** Finds a crafting recipe for targetItem whose ingredients Steve currently has in inventory! */
-    static RecipePlan findCraftableRecipe(MinecraftClient c,Item targetItem) {
+    private static Item matchingPlankFromBag(MinecraftClient c) {
+        if(c!=null && c.world!=null && c.player!=null) {
+            var reg=c.world.getRegistryManager();
+            for(var entry:c.world.getRecipeManager().listAllOfType(RecipeType.CRAFTING)) {
+                var out=entry.value().getResult(reg);
+                if(out.isIn(ItemTags.PLANKS)) {
+                    var plan=toPlan(out.getItem(),entry.value());
+                    if(plan!=null && hasAllIngredients(c,plan)) return out.getItem();
+                }
+            }
+        }
+        return Items.OAK_PLANKS;
+    }
+
+    private static Item matchingBedFromBag(MinecraftClient c) {
+        if(c!=null && c.world!=null && c.player!=null) {
+            var reg=c.world.getRegistryManager();
+            for(var entry:c.world.getRecipeManager().listAllOfType(RecipeType.CRAFTING)) {
+                var out=entry.value().getResult(reg);
+                if(out.isIn(ItemTags.BEDS)) {
+                    var plan=toPlan(out.getItem(),entry.value());
+                    if(plan!=null && hasAllIngredients(c,plan)) return out.getItem();
+                }
+            }
+        }
+        return Items.WHITE_BED;
+    }
+
+    static RecipePlan findDirectCraftable(MinecraftClient c,Item targetItem) {
         if(c.world==null || c.player==null || targetItem==null || targetItem==Items.AIR) return null;
         var reg=c.world.getRegistryManager();
         for(var entry:c.world.getRecipeManager().listAllOfType(RecipeType.CRAFTING)) {
@@ -53,56 +191,262 @@ final class RecipeEngine {
         return null;
     }
 
-    /** Returns a compact list of craftable items Steve currently has materials for (for Qwen awareness). */
-    static List<String> craftableNow(MinecraftClient c,int maxItems) {
-        if(c.world==null || c.player==null) return List.of();
+    static RecipePlan findNextCraftStep(MinecraftClient c,Item targetItem) {
+        var direct=findDirectCraftable(c,targetItem);
+        if(direct!=null) return direct;
+        if(c.world==null || c.player==null || targetItem==null || targetItem==Items.AIR) return null;
+
         var reg=c.world.getRegistryManager();
-        var found=new LinkedHashSet<String>();
+        for(var entry:c.world.getRecipeManager().listAllOfType(RecipeType.CRAFTING)) {
+            var recipe=entry.value();
+            if(!recipe.getResult(reg).isOf(targetItem)) continue;
+            var plan=toPlan(targetItem,recipe);
+            if(plan==null) continue;
+            var missing=findMissingIngredients(c,plan);
+            for(var ing:missing) {
+                for(var matching:ing.getMatchingStacks()) {
+                    if(matching.isOf(targetItem)) continue;
+                    var sub=findDirectCraftable(c,matching.getItem());
+                    if(sub!=null) return sub;
+                    for(var subEntry:c.world.getRecipeManager().listAllOfType(RecipeType.CRAFTING)) {
+                        if(!subEntry.value().getResult(reg).isOf(matching.getItem())) continue;
+                        var subPlan=toPlan(matching.getItem(),subEntry.value());
+                        if(subPlan==null) continue;
+                        for(var subMiss:findMissingIngredients(c,subPlan)) {
+                            for(var subMatch:subMiss.getMatchingStacks()) {
+                                var leaf=findDirectCraftable(c,subMatch.getItem());
+                                if(leaf!=null) return leaf;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
+    static String describeMissing(MinecraftClient c,Item targetItem) {
+        if(c.world==null || c.player==null || targetItem==null) return "unknown item";
+        var reg=c.world.getRegistryManager();
+        for(var entry:c.world.getRecipeManager().listAllOfType(RecipeType.CRAFTING)) {
+            if(!entry.value().getResult(reg).isOf(targetItem)) continue;
+            var plan=toPlan(targetItem,entry.value());
+            if(plan==null) continue;
+            var missing=findMissingIngredients(c,plan);
+            var names=new LinkedHashSet<String>();
+            for(var ing:missing) {
+                var stacks=ing.getMatchingStacks();
+                if(stacks.length>0) names.add(Registries.ITEM.getId(stacks[0].getItem()).getPath());
+            }
+            if(!names.isEmpty()) return "missing "+String.join(", ",names);
+        }
+        return "no matching recipe";
+    }
+
+    /**
+     * Returns top non-dominated craftable items directly from Minecraft's RecipeManager,
+     * pruned by universal equipment dominance and station deduplication (zero hard-coded quest rails!).
+     */
+    static List<String> craftableNow(MinecraftClient c,boolean hasLocalWorkbench,
+                                     boolean hasNearTable,boolean hasNearFurnace,boolean hasNearBed,boolean hasNearChest,
+                                     int maxItems) {
+        if(c.world==null || c.player==null) return List.of();
+        var p=c.player;
+        var reg=c.world.getRegistryManager();
+        var scored=new LinkedHashMap<String,Integer>();
+        int sticks=p.getInventory().count(Items.STICK);
+        int planks=0;
+        for(var s:p.getInventory().main) if(s.isIn(ItemTags.PLANKS)) planks+=s.getCount();
+        int torches=p.getInventory().count(Items.TORCH);
+        boolean hasTableInBag=p.getInventory().count(Items.CRAFTING_TABLE)>0;
+        boolean hasFurnaceInBag=p.getInventory().count(Items.FURNACE)>0;
+        boolean hasChestInBag=p.getInventory().count(Items.CHEST)>0 || p.getInventory().count(Items.BARREL)>0;
+        boolean hasBedInBag=false;
+        for(var s:p.getInventory().main) if(s.isIn(ItemTags.BEDS)) { hasBedInBag=true; break; }
+
         for(var entry:c.world.getRecipeManager().listAllOfType(RecipeType.CRAFTING)) {
             var recipe=entry.value();
             ItemStack result=recipe.getResult(reg);
             if(result.isEmpty()) continue;
             var plan=toPlan(result.getItem(),recipe);
-            if(plan!=null && hasAllIngredients(c,plan)) {
-                found.add(Registries.ITEM.getId(result.getItem()).getPath());
-                if(found.size()>=maxItems) break;
+            if(plan==null) continue;
+            if(!hasLocalWorkbench && !plan.fits2x2()) continue;
+            if(!hasAllIngredients(c,plan)) continue;
+            if(isDominatedEquipment(p,result)) continue;
+
+            Identifier id=Registries.ITEM.getId(result.getItem());
+            String path=id.getPath();
+            String fullKey=id.getNamespace().equals("minecraft")?path:id.toString();
+
+            // Station & intermediate deduplication so Qwen sees clean high-signal choices.
+            if(path.equals("crafting_table") && (hasNearTable || hasTableInBag)) continue;
+            if(path.equals("furnace") && (hasNearFurnace || hasFurnaceInBag)) continue;
+            if(result.isIn(ItemTags.BEDS) && (hasNearBed || hasBedInBag)) continue;
+            if((path.equals("chest") || path.equals("barrel")) && (hasNearChest || hasChestInBag)) continue;
+            if(path.equals("stick") && sticks>=8) continue;
+            if(result.isIn(ItemTags.PLANKS) && planks>=16) continue;
+            if(path.equals("torch") && torches>=32) continue;
+
+            int score=categoryUtilityScore(result,id,hasNearTable,hasNearFurnace,hasNearBed,hasNearChest);
+            if(score>0) scored.merge(fullKey,score,Math::max);
+        }
+
+        return scored.entrySet().stream()
+            .sorted((a,b)->Integer.compare(b.getValue(),a.getValue()))
+            .limit(maxItems)
+            .map(Map.Entry::getKey)
+            .toList();
+    }
+
+    private static int categoryUtilityScore(ItemStack stack,Identifier id,
+                                            boolean hasNearTable,boolean hasNearFurnace,boolean hasNearBed,boolean hasNearChest) {
+        Item item=stack.getItem();
+        String path=id.getPath();
+        // 1. Direct gear / tool / weapon / armor / shield upgrades (tier-scaled!).
+        if(item instanceof PickaxeItem) return 90+toolMaterialRank(stack)/2;
+        if(item instanceof SwordItem) return 88+(int)(weaponRank(stack)*4);
+        if(item instanceof ShieldItem) return 92;
+        if(item instanceof ArmorItem a) return 82+a.getProtection()*3;
+        if(item instanceof AxeItem) return 70+toolMaterialRank(stack)/3;
+        if(item instanceof HoeItem) return 68;
+        if(item instanceof BowItem || item instanceof CrossbowItem) return 72;
+        // 2. Essential camp / mining / farming utilities.
+        if(path.equals("crafting_table")) return hasNearTable?0:95;
+        if(path.equals("furnace")) return hasNearFurnace?0:90;
+        if(stack.isIn(ItemTags.BEDS)) return hasNearBed?0:91;
+        if(path.equals("torch")) return 86;
+        if(path.equals("chest") || path.equals("barrel")) return hasNearChest?0:74;
+        if(path.equals("bucket")) return 73;
+        if(path.equals("shears")) return 66;
+        if(path.equals("bread") || stack.contains(DataComponentTypes.FOOD)) return 78;
+        // 3. Modded RPG class gear / weapons / spellbooks.
+        if(!id.getNamespace().equals("minecraft") &&
+           (item instanceof ToolItem || item instanceof ArmorItem || path.contains("staff") || path.contains("wand") ||
+            path.contains("spell") || path.contains("hammer") || path.contains("claymore") || path.contains("dagger") || path.contains("spear")))
+            return 84;
+        // 4. Core crafting intermediates (planks, sticks).
+        if(stack.isIn(ItemTags.PLANKS)) return 75;
+        if(path.equals("stick")) return 72;
+        if(path.equals("enchanting_table") || path.equals("anvil") || path.equals("smithing_table") || path.equals("blast_furnace")) return 76;
+        if(path.equals("arrow") || path.endsWith("_boat") || path.endsWith("_fence") || path.endsWith("_fence_gate")) return 45;
+        return 0;
+    }
+
+    /** Returns registry paths of high-value smeltable items in Steve's inventory via live RecipeType.SMELTING. */
+    static List<String> smeltableInBag(MinecraftClient c) {
+        if(c.world==null || c.player==null) return List.of();
+        var reg=c.world.getRegistryManager();
+        int coal=c.player.getInventory().count(Items.COAL)+c.player.getInventory().count(Items.CHARCOAL);
+        int logs=0;
+        for(var s:c.player.getInventory().main) if(s.isIn(ItemTags.LOGS)) logs+=s.getCount();
+
+        var found=new LinkedHashSet<String>();
+        for(var stack:c.player.getInventory().main) {
+            if(stack.isEmpty()) continue;
+            // Only offer log->charcoal smelting when Steve actually lacks coal and has >= 4 logs!
+            if(stack.isIn(ItemTags.LOGS) && (coal>0 || logs<4)) continue;
+            for(var entry:c.world.getRecipeManager().listAllOfType(RecipeType.SMELTING)) {
+                var out=entry.value().getResult(reg);
+                if(out.isEmpty()) continue;
+                boolean matches=false;
+                for(var ing:entry.value().getIngredients()) if(ing.test(stack)) { matches=true; break; }
+                if(!matches) continue;
+                String outPath=Registries.ITEM.getId(out.getItem()).getPath();
+                boolean useful=out.contains(DataComponentTypes.FOOD) || outPath.contains("ingot") ||
+                    outPath.equals("charcoal") || outPath.equals("glass") || outPath.equals("diamond") ||
+                    outPath.equals("emerald") || outPath.equals("brick");
+                if(useful) {
+                    found.add(Registries.ITEM.getId(stack.getItem()).getPath());
+                    break;
+                }
             }
         }
         return List.copyOf(found);
     }
 
+    static boolean isSmeltable(MinecraftClient c,ItemStack stack) {
+        if(c.world==null || stack.isEmpty()) return false;
+        for(var entry:c.world.getRecipeManager().listAllOfType(RecipeType.SMELTING)) {
+            for(var ing:entry.value().getIngredients()) {
+                if(ing.test(stack)) return true;
+            }
+        }
+        return false;
+    }
+
+    /** Counts raw food items in inventory whose RecipeType.SMELTING output is edible (vanilla + modded!). */
+    static int countSmeltableFood(MinecraftClient c) {
+        if(c.world==null || c.player==null) return 0;
+        var reg=c.world.getRegistryManager();
+        int total=0;
+        for(var stack:c.player.getInventory().main) {
+            if(stack.isEmpty()) continue;
+            for(var entry:c.world.getRecipeManager().listAllOfType(RecipeType.SMELTING)) {
+                var out=entry.value().getResult(reg);
+                if(!out.contains(DataComponentTypes.FOOD)) continue;
+                boolean matches=false;
+                for(var ing:entry.value().getIngredients()) if(ing.test(stack)) { matches=true; break; }
+                if(matches) { total+=stack.getCount(); break; }
+            }
+        }
+        return total;
+    }
+
+    /** Returns ground-placeable utility BlockItems in Steve's inventory (excludes wall-only/junk blocks like ladders). */
+    static List<String> placeableUtilityInBag(MinecraftClient c,boolean hasNearTable,boolean hasNearFurnace,
+                                              boolean hasNearBed,boolean hasNearChest) {
+        if(c.player==null) return List.of();
+        var found=new LinkedHashSet<String>();
+        for(var stack:c.player.getInventory().main) {
+            if(stack.isEmpty() || !(stack.getItem() instanceof BlockItem)) continue;
+            String path=Registries.ITEM.getId(stack.getItem()).getPath();
+            if(path.equals("crafting_table") && !hasNearTable) found.add(path);
+            else if(path.equals("furnace") && !hasNearFurnace) found.add(path);
+            else if(stack.isIn(ItemTags.BEDS) && !hasNearBed) found.add(path);
+            else if((path.equals("chest") || path.equals("barrel")) && !hasNearChest) found.add(path);
+            else if(path.equals("enchanting_table") || path.equals("anvil") || path.equals("blast_furnace") ||
+                    path.equals("smoker") || path.equals("smithing_table") || path.equals("composter")) found.add(path);
+        }
+        return List.copyOf(found);
+    }
+
     private static RecipePlan toPlan(Item out,CraftingRecipe recipe) {
-        if(recipe instanceof ShapedRecipe shaped) {
+        if(recipe instanceof ShapedRecipe shaped)
             return new RecipePlan(out,shaped.getWidth(),shaped.getHeight(),shaped.getIngredients(),true);
-        }
-        if(recipe instanceof ShapelessRecipe shapeless) {
+        if(recipe instanceof ShapelessRecipe shapeless)
             return new RecipePlan(out,3,3,shapeless.getIngredients(),false);
-        }
         return null;
     }
 
-    static boolean hasAllIngredients(MinecraftClient c,RecipePlan plan) {
-        // Simulate consuming counts from copies of main inventory stacks.
+    static List<Ingredient> findMissingIngredients(MinecraftClient c,RecipePlan plan) {
         var avail=new ArrayList<ItemStack>();
         for(var s:c.player.getInventory().main) if(!s.isEmpty()) avail.add(s.copy());
+        var missing=new ArrayList<Ingredient>();
         for(var ing:plan.ingredients()) {
             if(ing.isEmpty()) continue;
             boolean matched=false;
             for(var s:avail) {
-                if(s.getCount()>0 && ing.test(s)) {
-                    s.decrement(1);
-                    matched=true;
-                    break;
-                }
+                if(s.getCount()>0 && ing.test(s)) { s.decrement(1); matched=true; break; }
             }
-            if(!matched) return false;
+            if(!matched) missing.add(ing);
         }
-        return true;
+        return missing;
     }
 
-    /** Places every required Ingredient of a RecipePlan into the open 3x3 CraftingScreenHandler. */
-    static boolean fillCraftingGrid(SkillContext ctx,RecipePlan plan) {
-        if(!(ctx.c.player.currentScreenHandler instanceof CraftingScreenHandler h)) return false;
+    static boolean hasAllIngredients(MinecraftClient c,RecipePlan plan) {
+        return findMissingIngredients(c,plan).isEmpty();
+    }
+
+    /** Fills either 2x2 PlayerScreenHandler (slots 1..4) or 3x3 CraftingScreenHandler (slots 1..9). */
+    static boolean fillGrid(SkillContext ctx,RecipePlan plan) {
+        ScreenHandler h=ctx.c.player.currentScreenHandler;
+        boolean bench=h instanceof CraftingScreenHandler;
+        if(!bench && !(h instanceof PlayerScreenHandler)) return false;
+        int gridWidth=bench?3:2;
+        int invStart=bench?10:9;
+        if(!h.getCursorStack().isEmpty()) return false;
+        for(int i=1;i<=(bench?9:4);i++) if(h.getSlot(i).hasStack()) ctx.click(i,0,SlotActionType.QUICK_MOVE);
+
         if(plan.shaped()) {
             for(int row=0;row<plan.height();row++) {
                 for(int col=0;col<plan.width();col++) {
@@ -110,22 +454,23 @@ final class RecipeEngine {
                     if(idx>=plan.ingredients().size()) continue;
                     var ing=plan.ingredients().get(idx);
                     if(ing.isEmpty()) continue;
-                    int gridSlot=1+row*3+col;
-                    if(!placeOneMatching(ctx,h,ing,gridSlot)) return false;
+                    int gridSlot=1+row*gridWidth+col;
+                    if(!placeOneMatching(ctx,h,invStart,ing,gridSlot)) return false;
                 }
             }
         } else {
             int gridSlot=1;
+            int maxSlot=bench?9:4;
             for(var ing:plan.ingredients()) {
                 if(ing.isEmpty()) continue;
-                if(gridSlot>9 || !placeOneMatching(ctx,h,ing,gridSlot++)) return false;
+                if(gridSlot>maxSlot || !placeOneMatching(ctx,h,invStart,ing,gridSlot++)) return false;
             }
         }
         return true;
     }
 
-    private static boolean placeOneMatching(SkillContext ctx,CraftingScreenHandler h,Ingredient ing,int gridSlot) {
-        for(int i=10;i<h.slots.size();i++) {
+    private static boolean placeOneMatching(SkillContext ctx,ScreenHandler h,int invStart,Ingredient ing,int gridSlot) {
+        for(int i=invStart;i<h.slots.size();i++) {
             var stack=h.getSlot(i).getStack();
             if(!stack.isEmpty() && ing.test(stack)) {
                 ctx.click(i,0,SlotActionType.PICKUP);
