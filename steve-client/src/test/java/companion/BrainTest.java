@@ -124,23 +124,35 @@ public class BrainTest {
         assert n.kills==1 && n.deaths==1;
 
         // 1. Unspent skill points take top priority out of combat.
-        n.evaluate(new Needs.Snapshot(20,20,true,false,false,5,0,0,0,0,10,true,true,true,true,10,4,5,2,"paladin",30,10));
+        n.evaluate(new Needs.Snapshot(20,20,true,false,false,5,0,0,0,0,10,0,true,true,true,true,true,10,4,5,2,"paladin",30,10));
         assert "levelup".equals(n.recommendedAction);
 
-        // 2. Nightfall on Hard when far from shelter and undergeared -> head back to camp.
-        n.evaluate(new Needs.Snapshot(18,18,true,true,false,5,0,0,0,0,10,true,true,true,false,2,0,28,0,"paladin",30,10));
+        // 2. Sunset/night with bed -> sleep to skip Hard night!
+        n.evaluate(new Needs.Snapshot(20,20,true,true,false,5,0,0,0,0,10,0,true,true,true,true,true,10,4,15,0,"paladin",30,10));
+        assert "sleep".equals(n.recommendedAction);
+
+        // 3. Nightfall on Hard without bed when far from shelter and undergeared -> head back to camp.
+        n.evaluate(new Needs.Snapshot(18,18,true,true,false,5,0,0,0,0,10,0,true,true,false,true,false,2,0,28,0,"paladin",30,10));
         assert "camp".equals(n.recommendedAction) && n.safety>=50;
 
-        // 3. Raw meat + furnace + low cooked food -> smelt.
-        n.evaluate(new Needs.Snapshot(20,14,true,false,false,1,3,0,0,2,10,true,true,true,false,4,0,4,0,"paladin",20,10));
+        // 4. Raw meat + furnace + low cooked food -> smelt.
+        n.evaluate(new Needs.Snapshot(20,14,true,false,false,1,3,0,0,2,10,0,true,true,false,true,false,4,0,4,0,"paladin",20,10));
         assert "smelt".equals(n.recommendedAction);
 
-        // 4. Zero edible food & no raw meat -> hunt.
-        n.evaluate(new Needs.Snapshot(20,14,true,false,false,0,0,0,0,0,10,true,true,true,false,4,0,4,0,"paladin",20,10));
+        // 5. Daytime without bed and 3 matching wool -> craft bed!
+        n.evaluate(new Needs.Snapshot(20,20,true,false,false,6,0,0,0,0,10,3,true,true,false,true,false,4,0,4,0,"paladin",20,10));
+        assert "craft".equals(n.recommendedAction) && n.topWant.toLowerCase(Locale.ROOT).contains("bed");
+
+        // 6. Daytime without bed, <3 wool, has weapon & food -> hunt sheep for wool!
+        n.evaluate(new Needs.Snapshot(20,20,true,false,false,6,0,0,0,0,10,1,true,true,false,true,false,4,0,4,0,"paladin",20,10));
+        assert "hunt".equals(n.recommendedAction) && n.topWant.toLowerCase(Locale.ROOT).contains("sheep");
+
+        // 7. Zero edible food & no raw meat -> hunt.
+        n.evaluate(new Needs.Snapshot(20,14,true,false,false,0,0,0,0,0,10,0,true,true,false,true,false,4,0,4,0,"paladin",20,10));
         assert "hunt".equals(n.recommendedAction) && n.sustenance>=50;
 
-        // 5. No weapon -> craft.
-        n.evaluate(new Needs.Snapshot(20,20,true,false,false,6,0,0,0,0,10,true,true,false,false,0,0,4,0,"paladin",20,10));
+        // 8. No weapon -> craft.
+        n.evaluate(new Needs.Snapshot(20,20,true,false,false,6,0,0,0,0,10,0,true,true,false,false,false,0,0,4,0,"paladin",20,10));
         assert "craft".equals(n.recommendedAction);
     }
 

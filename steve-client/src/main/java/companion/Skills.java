@@ -221,6 +221,64 @@ final class Skills {
         }
     }
 
+    /** Walks to Steve's placed bed at sunset/night or thunderstorm and sleeps to skip the night! */
+    static final class SleepSkill implements Skill {
+        private int retries, replans, sleepAttempts;
+        public String id() { return "sleep"; }
+        public String project() { return "Sleep through the night"; }
+        public boolean worldModifying() { return false; }
+        private boolean isSleepTime(SkillContext ctx) {
+            long tod=ctx.c.world.getTimeOfDay()%24000;
+            return tod>=12542 || ctx.c.world.isThundering();
+        }
+        public boolean canRun(SkillContext ctx) {
+            return ctx.hasBed() && ctx.bed!=null && isSleepTime(ctx);
+        }
+        public boolean isSatisfied(SkillContext ctx) {
+            return !isSleepTime(ctx) && !ctx.c.player.isSleeping();
+        }
+        public void onStart(SkillContext ctx) {
+            retries=0; replans=0; sleepAttempts=0;
+            ctx.nav.clear();
+            ctx.intent(project(),"Heading to my bed at "+ctx.bed.toShortString()+" to skip the night.");
+        }
+        public Status tick(SkillContext ctx) {
+            var p=ctx.c.player;
+            if(p.isSleeping()) {
+                ctx.label("Sleeping until morning");
+                return Status.RUNNING;
+            }
+            if(isSatisfied(ctx)) {
+                Journal.say("Memory","Slept through the night — fresh morning at camp!");
+                ctx.b.reward(40);
+                return Status.SUCCEEDED;
+            }
+            if(ctx.bed==null || (ctx.c.world.isChunkLoaded(ctx.bed) && !ctx.c.world.getBlockState(ctx.bed).isIn(BlockTags.BEDS)))
+                return Status.FAILED;
+            if(ctx.nav.active()) {
+                ctx.label("Walking to bed  |  "+ctx.nav.remaining()+" steps");
+                if(ctx.nav.follow(ctx.c,true)==Walk.Navigator.StepResult.STUCK && ++replans>3) return Status.FAILED;
+                return Status.RUNNING;
+            }
+            if(p.getEyePos().distanceTo(ctx.bed.toCenterPos())>3.8) {
+                if(++replans>4 || !ctx.nav.plan(ctx.c.world,p.getBlockPos(),q->q.getSquaredDistance(ctx.bed)<=4,ctx.bed,3500,72))
+                    return Status.FAILED;
+                return Status.RUNNING;
+            }
+            ctx.label("Getting into bed");
+            Walk.face(ctx.c,ctx.bed.toCenterPos());
+            if(ctx.c.crosshairTarget instanceof BlockHitResult hit && ctx.c.world.getBlockState(hit.getBlockPos()).isIn(BlockTags.BEDS)) {
+                ctx.c.interactionManager.interactBlock(p,Hand.MAIN_HAND,hit);
+                p.swingHand(Hand.MAIN_HAND);
+                ctx.waitUntil=ctx.ticks+25;
+                if(++sleepAttempts>5) return Status.FAILED; // e.g., monsters too close to bed
+            } else if(++retries>40) {
+                return Status.FAILED;
+            }
+            return Status.RUNNING;
+        }
+    }
+
     static final class RestSkill implements Skill {
         private int endTick;
         private final int durationTicks;
@@ -377,15 +435,19 @@ final class Skills {
         }
         private AnimalEntity findPrey(SkillContext ctx) {
             var p=ctx.c.player;
+            boolean wantWool=!ctx.hasBed() && ctx.bestWoolCount()<3;
             AnimalEntity best=null;
-            double bestDist=26.0;
+            double bestScore=30.0;
             for(var e:ctx.c.world.getEntities()) {
                 if(!(e instanceof AnimalEntity a) || !a.isAlive() || a.isBaby()) continue;
                 boolean foodMob=a instanceof CowEntity || a instanceof PigEntity || a instanceof SheepEntity ||
                     a instanceof ChickenEntity || a instanceof RabbitEntity;
                 if(!foodMob) continue;
                 double d=p.distanceTo(a);
-                if(d<bestDist && p.canSee(a)) { bestDist=d; best=a; }
+                if(d>28.0 || !p.canSee(a)) continue;
+                // Strongly prefer sheep when Steve still needs 3 wool to craft a bed!
+                double score=d-(wantWool && a instanceof SheepEntity?14.0:0.0);
+                if(score<bestScore) { bestScore=score; best=a; }
             }
             return best;
         }
@@ -810,15 +872,18 @@ final class Skills {
         }
     }
 
-    /** Crafts tools, melee weapons, shield, iron armor, furnace, and torches at the workbench. */
+    /** Crafts tools, melee weapons, shield, bed, iron armor, furnace, and torches at the workbench. */
     static final class CraftGearSkill implements Skill {
         private final Item product;
         private int recipeStart, retries, replans, startCount;
-        private BlockPos placingFurnace;
+        private BlockPos placingFurnace, placingBed;
 
         CraftGearSkill(Item product) { this.product=product; }
         public String id() { return "craft"; }
-        public String project() { return "Craft "+product.getName().getString().toLowerCase(Locale.ROOT); }
+        public String project() {
+            if(product==Items.WHITE_BED) return "Craft and place a bed";
+            return "Craft "+product.getName().getString().toLowerCase(Locale.ROOT);
+        }
         public boolean worldModifying() { return true; }
 
         private boolean canMakeSticks(SkillContext ctx,int needed) {
@@ -830,6 +895,7 @@ final class Skills {
 
         public boolean canRun(SkillContext ctx) {
             if(!ctx.allowWorldModify || !ctx.hasWorkbench()) return false;
+            if(product==Items.WHITE_BED) return !ctx.hasBed() && (ctx.findBedSlot()>=0 || (ctx.matchingWoolForBed()!=null && canHavePlanks(ctx,3)));
             if(product==Items.WOODEN_PICKAXE) return !ctx.hasPickaxe() && canHavePlanks(ctx,3) && canMakeSticks(ctx,2);
             if(product==Items.STONE_PICKAXE) return !ctx.hasStoneTierPickaxe() && ctx.count(Items.COBBLESTONE)>=3 && canMakeSticks(ctx,2);
             if(product==Items.STONE_SWORD) return ctx.count(Items.STONE_SWORD)==0 && ctx.count(Items.IRON_SWORD)==0 && ctx.count(Items.COBBLESTONE)>=2 && canMakeSticks(ctx,1);
@@ -847,20 +913,33 @@ final class Skills {
 
         public boolean isSatisfied(SkillContext ctx) {
             if(product==Items.FURNACE) return ctx.hasFurnace();
+            if(product==Items.WHITE_BED) return ctx.hasBed();
             return ctx.count(product)>startCount;
         }
 
         public void onStart(SkillContext ctx) {
-            recipeStart=0; retries=0; replans=0; placingFurnace=null;
+            recipeStart=0; retries=0; replans=0; placingFurnace=null; placingBed=null;
             startCount=ctx.count(product);
             ctx.nav.clear();
             ctx.pendingBenchProduct=product;
-            ctx.intent(project(),"Heading to the workbench to craft "+product.getName().getString().toLowerCase(Locale.ROOT)+".");
+            ctx.intent(project(),"Heading to the workbench to "+project().toLowerCase(Locale.ROOT)+".");
         }
 
         public Status tick(SkillContext ctx) {
             var p=ctx.c.player;
             var h=p.playerScreenHandler;
+            if(placingBed!=null && ctx.c.world.getBlockState(placingBed).isIn(BlockTags.BEDS)) {
+                ctx.bed=placingBed;
+                ctx.b.memory.setProperty("bed",placingBed.toShortString());
+                ctx.b.remember("I set up a bed at camp ("+placingBed.toShortString()+") to skip Hard nights.");
+                ctx.b.reward(55);
+                // Right-click once to bind respawn point right away!
+                Walk.face(ctx.c,placingBed.toCenterPos());
+                if(ctx.c.crosshairTarget instanceof BlockHitResult hit && ctx.c.world.getBlockState(hit.getBlockPos()).isIn(BlockTags.BEDS)) {
+                    ctx.c.interactionManager.interactBlock(p,Hand.MAIN_HAND,hit);
+                }
+                return Status.SUCCEEDED;
+            }
             if(placingFurnace!=null && ctx.c.world.getBlockState(placingFurnace).isOf(Blocks.FURNACE)) {
                 ctx.furnace=placingFurnace;
                 ctx.b.memory.setProperty("furnace",placingFurnace.toShortString());
@@ -901,7 +980,7 @@ final class Skills {
                 if(logs>=0) { craftInInv(ctx,logs,false); return Status.RUNNING; }
                 return Status.FAILED;
             }
-            int planksNeeded=product==Items.SHIELD?6:product==Items.WOODEN_PICKAXE?3:0;
+            int planksNeeded=product==Items.SHIELD?6:(product==Items.WOODEN_PICKAXE || product==Items.WHITE_BED)?3:0;
             if(planksNeeded>0 && ctx.countTag(ItemTags.PLANKS)<planksNeeded) {
                 int logs=ctx.findTagSlot(ItemTags.LOGS,1);
                 if(logs>=0) { craftInInv(ctx,logs,false); return Status.RUNNING; }
@@ -911,6 +990,34 @@ final class Skills {
             if(ctx.nav.active()) {
                 ctx.label("Walking to workbench  |  "+ctx.nav.remaining()+" steps");
                 if(ctx.nav.follow(ctx.c,true)==Walk.Navigator.StepResult.STUCK && ++replans>4) return Status.FAILED;
+                return Status.RUNNING;
+            }
+
+            // Place crafted bed at a clear 2-block flat spot near camp!
+            if(product==Items.WHITE_BED && ctx.findBedSlot()>=0) {
+                ctx.selectBed();
+                ctx.label("Placing bed at camp");
+                var center=Vec3d.ofBottomCenter(p.getBlockPos());
+                if(center.subtract(p.getPos()).horizontalLength()>0.18) { Walk.moveToward(ctx.c,center,false); return Status.RUNNING; }
+                for(var d:Direction.Type.HORIZONTAL) {
+                    var foot=p.getBlockPos().offset(d);
+                    var head=foot.offset(d);
+                    if(!Walk.safe(ctx.c.world,foot) || !ctx.c.world.isAir(foot) ||
+                       !Walk.safe(ctx.c.world,head) || !ctx.c.world.isAir(head) ||
+                       ctx.rejected.contains(foot) || p.getBoundingBox().intersects(new Box(foot))) continue;
+                    Walk.face(ctx.c,Vec3d.ofBottomCenter(foot));
+                    if(++retries>60) { retries=0; ctx.reject(foot); return Status.RUNNING; }
+                    if(ctx.c.crosshairTarget instanceof BlockHitResult hit && hit.getBlockPos().equals(foot.down()) && hit.getSide()==Direction.UP) {
+                        placingBed=foot;
+                        ctx.c.interactionManager.interactBlock(p,Hand.MAIN_HAND,hit);
+                        p.swingHand(Hand.MAIN_HAND);
+                        ctx.waitUntil=ctx.ticks+15;
+                    }
+                    return Status.RUNNING;
+                }
+                if(++replans>4 || !ctx.nav.plan(ctx.c.world,p.getBlockPos(),
+                    q->q.getSquaredDistance(ctx.table)<16 && !q.equals(p.getBlockPos()),
+                    ctx.table,1500,24)) return Status.FAILED;
                 return Status.RUNNING;
             }
 

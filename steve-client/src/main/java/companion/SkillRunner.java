@@ -44,8 +44,10 @@ final class SkillRunner {
     List<String> availableActions(ClassBrain.Archetype arch,int caution) {
         var actions=new ArrayList<>(List.of("continue","rest","explore"));
         if(ctx.campDistance()>8) actions.add("camp");
+        if(new Skills.SleepSkill().canRun(ctx)) actions.add("sleep");
         if(new Skills.LevelUpSkill(arch,caution).canRun(ctx)) actions.add("levelup");
-        if(Combat.countSafeFood(ctx.c.player)<6 && new Skills.HuntFoodSkill(arch).canRun(ctx)) actions.add("hunt");
+        boolean wantHunt=Combat.countSafeFood(ctx.c.player)<6 || (!ctx.hasBed() && ctx.bestWoolCount()<3);
+        if(wantHunt && new Skills.HuntFoodSkill(arch).canRun(ctx)) actions.add("hunt");
         if(ctx.allowWorldModify && ctx.hasShelter()) {
             Skill craft=nextCraftSkill();
             if(craft!=null && craft.canRun(ctx)) actions.add("craft");
@@ -62,6 +64,7 @@ final class SkillRunner {
         Skill candidate=switch(action) {
             case "rest" -> new Skills.RestSkill(240);
             case "camp" -> new Skills.ReturnToCampSkill();
+            case "sleep" -> new Skills.SleepSkill();
             case "explore" -> new Skills.ExploreAreaSkill();
             case "levelup" -> new Skills.LevelUpSkill(arch,caution);
             case "hunt" -> new Skills.HuntFoodSkill(arch);
@@ -80,7 +83,7 @@ final class SkillRunner {
     private Skill nextCraftSkill() {
         if(!ctx.hasWorkbench()) return null;
         for(var item:List.of(
-            Items.SHIELD, Items.IRON_SWORD, Items.STONE_SWORD,
+            Items.WHITE_BED, Items.SHIELD, Items.IRON_SWORD, Items.STONE_SWORD,
             Items.IRON_PICKAXE, Items.STONE_PICKAXE, Items.WOODEN_PICKAXE,
             Items.FURNACE, Items.TORCH,
             Items.IRON_CHESTPLATE, Items.IRON_LEGGINGS, Items.IRON_HELMET, Items.IRON_BOOTS
@@ -105,6 +108,11 @@ final class SkillRunner {
             if(esc.canRun(ctx) && !isCoolingDown(esc.id())) return esc;
         }
 
+        // 0.4 Sleep at sunset/night if Steve has a bed!
+        if("sleep".equals(needs.recommendedAction)) {
+            var sleep=new Skills.SleepSkill();
+            if(sleep.canRun(ctx) && !isCoolingDown(sleep.id())) return sleep;
+        }
         // 0.5 Safety override on Hard: if Needs urges returning to shelter (night/low HP), do that BEFORE crafting/mining far away!
         if("camp".equals(needs.recommendedAction) && ctx.campDistance()>4) {
             var camp=new Skills.ReturnToCampSkill();

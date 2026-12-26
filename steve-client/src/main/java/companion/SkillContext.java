@@ -25,7 +25,7 @@ final class SkillContext {
     final Set<BlockPos> rejected=new HashSet<>();
     final boolean allowWorldModify;
 
-    BlockPos home, table, furnace;
+    BlockPos home, table, furnace, bed;
     Item pendingBenchProduct=Items.WOODEN_PICKAXE;
     int benchTicks, furnaceTicks;
     int ticks, waitUntil, trips;
@@ -42,6 +42,7 @@ final class SkillContext {
         if(table==null) table=parsePos(b.memory.getProperty("camp"));
         if(home==null) home=parsePos(b.memory.getProperty("shelter"));
         if(furnace==null) furnace=parsePos(b.memory.getProperty("furnace"));
+        if(bed==null) bed=parsePos(b.memory.getProperty("bed"));
     }
 
     static BlockPos parsePos(String raw) {
@@ -57,11 +58,13 @@ final class SkillContext {
     boolean isProtected(BlockPos q) {
         return home!=null && q.getSquaredDistance(home)<17 ||
                table!=null && q.getSquaredDistance(table)<7 ||
-               furnace!=null && q.getSquaredDistance(furnace)<5;
+               furnace!=null && q.getSquaredDistance(furnace)<5 ||
+               bed!=null && q.getSquaredDistance(bed)<6;
     }
 
     boolean hasShelter() { return home!=null || b.memory.containsKey("shelter"); }
     boolean hasFurnace() { return furnace!=null || b.memory.containsKey("furnace"); }
+    boolean hasBed() { return bed!=null || b.memory.containsKey("bed"); }
 
     boolean hasWorkbench() {
         loadLandmarks();
@@ -109,6 +112,37 @@ final class SkillContext {
 
     int countFuel() {
         return count(Items.COAL)+count(Items.CHARCOAL)+countTag(ItemTags.PLANKS)+countTag(ItemTags.LOGS);
+    }
+
+    /** Returns the highest count of any single wool color (beds need 3 matching wool in vanilla). */
+    int bestWoolCount() {
+        var counts=new HashMap<Item,Integer>();
+        for(var s:c.player.getInventory().main)
+            if(s.isIn(ItemTags.WOOL)) counts.merge(s.getItem(),s.getCount(),Integer::sum);
+        int best=0;
+        for(int v:counts.values()) if(v>best) best=v;
+        return best;
+    }
+
+    Item matchingWoolForBed() {
+        var counts=new HashMap<Item,Integer>();
+        for(var s:c.player.getInventory().main)
+            if(s.isIn(ItemTags.WOOL)) counts.merge(s.getItem(),s.getCount(),Integer::sum);
+        for(var e:counts.entrySet()) if(e.getValue()>=3) return e.getKey();
+        return null;
+    }
+
+    int findBedSlot() { return findTagSlot(ItemTags.BEDS,1); }
+
+    boolean selectBed() {
+        int i=findBedSlot();
+        if(i<0) return false;
+        if(i<36) {
+            click(i,7,SlotActionType.SWAP);
+            i=43;
+        }
+        c.player.getInventory().selectedSlot=i-36;
+        return true;
     }
 
     int findSlot(Item item) {
@@ -227,6 +261,9 @@ final class SkillContext {
             else if(pendingBenchProduct==Items.TORCH) {
                 int fuel=findSlot(Items.COAL)>=0?findSlot(Items.COAL):findSlot(Items.CHARCOAL);
                 distribute(fuel,2);
+            } else if(pendingBenchProduct==Items.WHITE_BED) {
+                var wool=matchingWoolForBed();
+                if(wool!=null) distribute(findSlot(wool),4,5,6);
             }
         }
         if(benchTicks==20) {
@@ -238,12 +275,15 @@ final class SkillContext {
                 distribute(findSlot(Items.IRON_INGOT),2);
             else if(pendingBenchProduct==Items.TORCH)
                 distribute(findSlot(Items.STICK),5);
+            else if(pendingBenchProduct==Items.WHITE_BED)
+                distribute(findTagSlot(ItemTags.PLANKS,3),7,8,9);
         }
-        if(benchTicks>=32 && h.getSlot(0).getStack().isOf(pendingBenchProduct)) {
+        if(benchTicks>=32 && (h.getSlot(0).getStack().isOf(pendingBenchProduct) ||
+           (pendingBenchProduct==Items.WHITE_BED && h.getSlot(0).getStack().isIn(ItemTags.BEDS)))) {
+            var craftedName=h.getSlot(0).getStack().getName().getString().toLowerCase(Locale.ROOT);
             click(0,0,SlotActionType.QUICK_MOVE);
-            System.out.println("OUTING crafted "+pendingBenchProduct);
-            if(findSlot(pendingBenchProduct)>=0)
-                Journal.say("Crafted","I made "+pendingBenchProduct.getName().getString().toLowerCase(Locale.ROOT)+".");
+            System.out.println("OUTING crafted "+craftedName);
+            Journal.say("Crafted","I made a "+craftedName+".");
         }
         if(benchTicks>=48) c.player.closeHandledScreen();
     }

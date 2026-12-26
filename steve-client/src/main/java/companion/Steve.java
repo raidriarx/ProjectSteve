@@ -165,6 +165,8 @@ public final class Steve implements ClientModInitializer {
         context.put("campDistance",campDist);
         context.put("shelter",b.memory.getProperty("shelter","none"));
         context.put("hasFurnace",b.memory.containsKey("furnace"));
+        context.put("hasBed",b.memory.containsKey("bed"));
+        context.put("woolCount",skills!=null?skills.ctx.bestWoolCount():0);
         context.put("project",Journal.project);
         context.put("currentStep",Journal.activity);
         context.put("activity",b.act.name().toLowerCase(Locale.ROOT));
@@ -228,7 +230,7 @@ public final class Steve implements ClientModInitializer {
             }
             if(wasAnswering && !idea.speech().isBlank()) b.line=idea.speech();
             switch(idea.action()) {
-                case "mine","camp","craft","hunt","smelt","levelup" -> {
+                case "mine","camp","craft","hunt","smelt","levelup","sleep" -> {
                     if(skills!=null && skills.direct(idea.action(),archetype,needs.caution)) b.choose(SCOUT,16);
                 }
                 case "explore" -> {
@@ -340,6 +342,11 @@ public final class Steve implements ClientModInitializer {
         if(skills!=null && c.currentScreen instanceof net.minecraft.client.gui.screen.ingame.FurnaceScreen) {
             skills.handleFurnaceScreen(); return;
         }
+        if(c.currentScreen instanceof net.minecraft.client.gui.screen.SleepingChatScreen) {
+            Journal.activity="Sleeping until morning";
+            if(ticks++%20==0) Journal.update(b,needs,archetype,0,combat!=null && combat.hasShield(),Combat.totalArmorScore(c.player),c);
+            return;
+        }
         if(c.currentScreen!=null || c.isPaused() || c.player.isSpectator()) return;
 
         // Fast 5Hz combat & hazard polling (or immediate on damage).
@@ -417,12 +424,13 @@ public final class Steve implements ClientModInitializer {
         boolean nightOrSunset="night".equals(phase) || "sunset".equals(phase);
         var tree=ClassBrain.ModBridge.inspectSkillTrees();
         int rawMeat=skills!=null?skills.ctx.countRawMeat():0;
+        int bestWool=skills!=null?skills.ctx.bestWoolCount():0;
         needs.evaluate(new Needs.Snapshot(
             p.getHealth(), p.getHungerManager().getFoodLevel(), hardMode, nightOrSunset, combat.danger(),
             combat.edibleCount(), rawMeat, p.getInventory().count(Items.RAW_IRON), p.getInventory().count(Items.IRON_INGOT),
             p.getInventory().count(Items.COAL)+p.getInventory().count(Items.CHARCOAL),
-            p.getInventory().count(Items.COBBLESTONE),
-            b.memory.containsKey("shelter"), b.memory.containsKey("furnace"),
+            p.getInventory().count(Items.COBBLESTONE), bestWool,
+            b.memory.containsKey("shelter"), b.memory.containsKey("furnace"), b.memory.containsKey("bed"),
             combat.hasWeapon(), combat.hasShield(), combat.armorScore(),
             p.getInventory().count(Items.TORCH),
             skills!=null?skills.campDistance():-1,

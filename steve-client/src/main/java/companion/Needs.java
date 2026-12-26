@@ -10,8 +10,8 @@ final class Needs {
     record Snapshot(
         float health, int food, boolean hardMode, boolean nightOrSunset, boolean danger,
         int edibleCount, int rawMeatCount, int rawIronCount, int ironIngotCount, int coalCount,
-        int cobblestoneCount, boolean hasShelter, boolean hasFurnace, boolean hasWeapon,
-        boolean hasShield, int armorScore, int torches, int campDistance,
+        int cobblestoneCount, int bestWoolCount, boolean hasShelter, boolean hasFurnace, boolean hasBed,
+        boolean hasWeapon, boolean hasShield, int armorScore, int torches, int campDistance,
         int unspentSkillPoints, String archetype, int boredom, int social
     ) {}
 
@@ -94,6 +94,7 @@ final class Needs {
         if(!s.hasShelter) prep+=35;
         if(!s.hasWeapon) prep+=40;
         if(s.hardMode && !s.hasShield) prep+=25;
+        if(s.hardMode && !s.hasBed) prep+=20;
         if(s.hardMode && s.armorScore<8) prep+=20;
         if(s.hasFurnace && s.rawIronCount>0) prep+=25;
         if(s.ironIngotCount>=1 && !s.hasShield) prep+=30;
@@ -118,6 +119,11 @@ final class Needs {
             recommendedAction="levelup";
             return;
         }
+        if(s.nightOrSunset && s.hasBed) {
+            topWant="Nightfall — heading to my bed to sleep until morning";
+            recommendedAction="sleep";
+            return;
+        }
         if(s.nightOrSunset && s.hardMode && s.hasShelter && s.campDistance>8 && (!s.hasShield || s.armorScore<8 || s.health<16)) {
             topWant="Night is dangerous on Hard — heading back to shelter";
             recommendedAction="camp";
@@ -128,8 +134,13 @@ final class Needs {
             recommendedAction="smelt";
             return;
         }
+        if(!s.hasBed && s.bestWoolCount>=3 && s.hasShelter) {
+            topWant="Craft and place a bed at camp so I can skip Hard nights";
+            recommendedAction="craft";
+            return;
+        }
         if(s.edibleCount<3 && sustenance>=50) {
-            topWant="Low on food — hunting animals for supplies";
+            topWant=!s.hasBed?"Low on food & need a bed — hunting sheep and animals":"Low on food — hunting animals for supplies";
             recommendedAction="hunt";
             return;
         }
@@ -145,6 +156,11 @@ final class Needs {
                 :s.ironIngotCount>=2?"Forge iron gear for survivability"
                 :"Craft torches to light up camp against night spawns";
             recommendedAction="craft";
+            return;
+        }
+        if(!s.nightOrSunset && !s.hasBed && s.bestWoolCount<3 && s.hasWeapon) {
+            topWant="Hunt sheep for 3 wool so I can craft a bed before nightfall";
+            recommendedAction="hunt";
             return;
         }
         if(s.hardMode && (!s.hasShield || s.armorScore<8) && s.cobblestoneCount<12) {
