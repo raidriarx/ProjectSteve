@@ -29,6 +29,7 @@ final class WorldSkills {
         private final String mode;
         private Direction heading=Direction.NORTH;
         private int stepsDone, maxSteps, aimTicks, settleTicks, replans;
+        private boolean surfaceDigFallback;
         private BlockPos activeBreak;
         private final Deque<BlockPos> veinQueue=new ArrayDeque<>();
         private final Set<BlockPos> veinSeen=new HashSet<>();
@@ -59,6 +60,7 @@ final class WorldSkills {
 
         public void onStart(SkillContext ctx) {
             stepsDone=0; aimTicks=0; settleTicks=0; replans=0; pickupTicks=0;
+            surfaceDigFallback=false;
             activeBreak=null; veinQueue.clear(); veinSeen.clear();
             ctx.nav.clear();
             var p=ctx.c.player;
@@ -172,14 +174,27 @@ final class WorldSkills {
                     ctx.b.reward(20);
                     return Status.SUCCEEDED;
                 }
-                if(ctx.mineEntrance!=null && !ctx.nav.active()) {
-                    ctx.nav.plan(w,pos,q->w.isSkyVisible(q) || q.getSquaredDistance(ctx.mineEntrance)<=4,ctx.mineEntrance,4500,64);
+                if(!surfaceDigFallback) {
+                    if(!ctx.nav.active()) {
+                        var path=Walk.findPath(w,pos,q->w.isSkyVisible(q),ctx.mineEntrance,ctx.nav.activeBlocked(),4000,64);
+                        if(!path.isEmpty() && w.isSkyVisible(path.get(path.size()-1))) {
+                            ctx.nav.route.addAll(path);
+                        } else {
+                            // Dead end or blocked shaft: immediately carve a safe upward staircase to open sky!
+                            surfaceDigFallback=true;
+                        }
+                    }
+                    if(ctx.nav.active()) {
+                        ctx.label("Returning to surface  |  "+ctx.nav.remaining()+" steps");
+                        var res=ctx.nav.follow(ctx.c,false);
+                        if(res==Walk.Navigator.StepResult.STUCK || (res==Walk.Navigator.StepResult.ARRIVED && !w.isSkyVisible(pos))) {
+                            ctx.nav.clear();
+                            surfaceDigFallback=true;
+                        } else {
+                            return Status.RUNNING;
+                        }
+                    }
                 }
-                if(ctx.nav.active()) {
-                    ctx.label("Returning to surface  |  "+ctx.nav.remaining()+" steps");
-                    if(ctx.nav.follow(ctx.c,false)!=Walk.Navigator.StepResult.STUCK) return Status.RUNNING;
-                }
-                // Fallback: carve upward staircase to open sky safely.
                 return digStep(ctx,1);
             }
 
@@ -254,6 +269,10 @@ final class WorldSkills {
             // Safety check: never step into an unguarded pit or fluid!
             var floor=stepPos.down();
             if(!w.isChunkLoaded(floor) || w.getBlockState(floor).getCollisionShape(w,floor).isEmpty() || Walk.hazard(w.getBlockState(floor))) {
+                // When climbing up in an open cavern where the block ahead is air, step forward flat to reach a wall first!
+                if(dyStep>0 && Walk.safe(w,pos.offset(heading))) {
+                    return digStep(ctx,0);
+                }
                 heading=heading.rotateYClockwise();
                 if(++replans>4) return stepsDone>0?Status.SUCCEEDED:Status.FAILED;
                 return Status.RUNNING;
