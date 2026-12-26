@@ -1,0 +1,36 @@
+# Private local Minecraft instance, configs, and third-party modpacks (DO NOT COMMIT)
+Steve Game/
+mods/
+mods.zip
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Node.js
+node_modules/
+bot/node_modules/
+
+# Java / Gradle / Fabric build outputs
+steve-client/build/
+steve-client/.gradle/
+steve-client/run/
+*.class
+*.jar
+!steve-client/gradle/wrapper/gradle-wrapper.jar
+
+# Runtime logs, recordings, and local session artifacts
+*.log
+*.jsonl
+*.mp4
+stop.live
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.idea/
+*.iml
+.vscode/

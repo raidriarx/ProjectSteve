@@ -1,0 +1,51 @@
+[22:57:15] [Render thread/INFO]: [STDOUT]: DEMO SPAWN (171.49998007238023, 73.0, 138.62999285302382)
+[22:57:27] [Render thread/INFO]: [STDOUT]: OUTING Chopping wood at 167, 70, 159
+[22:57:48] [Render thread/INFO]: [STDOUT]: OUTING result 4 minecraft:oak_planks
+[22:57:49] [Render thread/INFO]: [STDOUT]: OUTING result 4 minecraft:stick
+[22:57:50] [Render thread/INFO]: [STDOUT]: OUTING result 4 minecraft:oak_planks
+[22:57:53] [Render thread/INFO]: [STDOUT]: OUTING Making a wooden pickaxe at 160, 71, 155
+[22:57:55] [Render thread/INFO]: [STDOUT]: OUTING crafted wooden pickaxe
+[22:57:57] [Render thread/INFO]: [STDOUT]: OUTING Mining stone  |  0 / 16 cobblestone at 160, 71, 155
+[22:57:59] [Render thread/INFO]: [System] [CHAT] Steve has made the advancement [Stone Age]
+[22:57:59] [Render thread/INFO]: [STDOUT]: OUTING Mining stone  |  1 / 16 cobblestone at 160, 70, 154
+[22:58:01] [Render thread/INFO]: [STDOUT]: OUTING Mining stone  |  2 / 16 cobblestone at 160, 70, 154
+[22:58:03] [Render thread/INFO]: [STDOUT]: OUTING Mining stone  |  3 / 16 cobblestone at 160, 70, 153
+[22:58:05] [Render thread/INFO]: [STDOUT]: OUTING Mining stone  |  4 / 16 cobblestone at 160, 69, 153
+[22:58:08] [Render thread/INFO]: [STDOUT]: OUTING Mining stone  |  5 / 16 cobblestone at 160, 68, 154
+[22:58:10] [Render thread/INFO]: [STDOUT]: OUTING Mining stone  |  6 / 16 cobblestone at 160, 68, 154
+[22:58:12] [Render thread/INFO]: [STDOUT]: OUTING Mining stone  |  7 / 16 cobblestone at 160, 67, 153
+[22:58:15] [Render thread/INFO]: [STDOUT]: OUTING Mining stone  |  8 / 16 cobblestone at 160, 67, 153
+[22:58:17] [Render thread/INFO]: [STDOUT]: OUTING Mining stone  |  9 / 16 cobblestone at 160, 66, 154
+[22:58:19] [Render thread/INFO]: [STDOUT]: OUTING Mining stone  |  10 / 16 cobblestone at 160, 66, 154
+[22:58:22] [Render thread/INFO]: [STDOUT]: OUTING Mining stone  |  11 / 16 cobblestone at 160, 65, 153
+[22:58:24] [Render thread/INFO]: [STDOUT]: OUTING Mining stone  |  12 / 16 cobblestone at 160, 65, 153
+[22:58:26] [Render thread/INFO]: [STDOUT]: OUTING Mining stone  |  13 / 16 cobblestone at 160, 64, 154
+[22:58:28] [Render thread/INFO]: [STDOUT]: OUTING Mining stone  |  14 / 16 cobblestone at 160, 64, 154
+[22:58:31] [Render thread/INFO]: [STDOUT]: OUTING Mining stone  |  15 / 16 cobblestone at 160, 63, 153
+[22:59:50] [Render thread/INFO]: [STDOUT]: DEMO SPAWN (160.41415552622345, 63.0, 153.7251304512468)
+[22:59:53] [Render thread/INFO]: [STDOUT]: OUTING Climbing out of the quarry at 160, 63, 153
+[22:59:59] [Render thread/INFO]: [STDOUT]: OUTING Mining stone  |  9 / 16 cobblestone at 160, 70, 153
+[23:00:01] [Render thread/INFO]: [STDOUT]: OUTING Mining stone  |  10 / 16 cobblestone at 160, 70, 152
+[23:00:03] [Render thread/INFO]: [STDOUT]: OUTING Mining stone  |  11 / 16 cobblestone at 160, 70, 152
+[23:00:05] [Render thread/INFO]: [STDOUT]: OUTING Mining stone  |  12 / 16 cobblestone at 160, 70, 151
+[23:00:07] [Render thread/INFO]: [STDOUT]: OUTING Mining stone  |  13 / 16 cobblestone at 160, 70, 151
+[23:00:10] [Render thread/INFO]: [STDOUT]: OUTING Mining stone  |  14 / 16 cobblestone at 161, 70, 151
+[23:00:12] [Render thread/INFO]: [STDOUT]: OUTING Mining stone  |  15 / 16 cobblestone at 161, 70, 151
+[23:00:15] [Render thread/INFO]: [STDOUT]: OUTING Building a shelter  |  0 / 16 at 162, 71, 148
+[23:00:16] [Render thread/INFO]: [STDOUT]: OUTING Building a shelter  |  1 / 16 at 162, 71, 148
+[23:00:16] [Render thread/INFO]: [STDOUT]: OUTING Building a shelter  |  2 / 16 at 162, 71, 148
+[23:00:17] [Render thread/INFO]: [STDOUT]: OUTING Building a shelter  |  3 / 16 at 162, 71, 148
+[23:00:18] [Render thread/INFO]: [STDOUT]: OUTING Building a shelter  |  4 / 16 at 162, 71, 148
+[23:00:18] [Render thread/INFO]: [STDOUT]: OUTING Building a shelter  |  5 / 16 at 162, 71, 148
+[23:00:19] [Render thread/INFO]: [STDOUT]: OUTING Building a shelter  |  6 / 16 at 162, 71, 148
+[23:00:19] [Render thread/INFO]: [STDOUT]: OUTING Building a shelter  |  7 / 16 at 162, 71, 148
+[23:00:20] [Render thread/INFO]: [STDOUT]: OUTING Building a shelter  |  8 / 16 at 162, 71, 148
+[23:00:20] [Render thread/INFO]: [STDOUT]: OUTING Building a shelter  |  9 / 16 at 162, 71, 148
+[23:00:21] [Render thread/INFO]: [STDOUT]: OUTING Building a shelter  |  10 / 16 at 162, 71, 148
+[23:00:22] [Render thread/INFO]: [STDOUT]: OUTING Building a shelter  |  11 / 16 at 162, 71, 148
+[23:00:22] [Render thread/INFO]: [STDOUT]: OUTING Building a shelter  |  12 / 16 at 162, 71, 148
+[23:00:23] [Render thread/INFO]: [STDOUT]: OUTING Building a shelter  |  13 / 16 at 162, 71, 148
+[23:00:23] [Render thread/INFO]: [STDOUT]: OUTING Building a shelter  |  14 / 16 at 162, 71, 148
+[23:00:24] [Render thread/INFO]: [STDOUT]: OUTING Building a shelter  |  15 / 16 at 162, 71, 148
+[23:00:25] [Render thread/INFO]: [STDOUT]: OUTING Shelter complete at 162, 71, 148
+[23:00:30] [Render thread/INFO]: [STDOUT]: DEMO 800 (162.51506875516924, 71.0, 149.53579316737878) health 20.0

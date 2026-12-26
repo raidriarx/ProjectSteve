@@ -1,0 +1,40 @@
+{
+  "id": "redstone_bubble_elevator",
+  "name": "Operate Redstone Water Elevator",
+  "description": "Presses floor selection button, waits for piston block swap, and enters elevator column",
+  "category": "redstone_machine",
+  "steps": [
+    {
+      "action_type": "interact_block",
+      "parameters": {
+        "x": "{button_x}",
+        "y": "{button_y}",
+        "z": "{button_z}"
+      },
+      "description": "Press redstone stone button"
+    },
+    {
+      "action_type": "wait_ticks",
+      "parameters": {
+        "ticks": 18
+      },
+      "description": "Wait 18 ticks (0.9s) for double-piston soul sand swap"
+    },
+    {
+      "action_type": "goto",
+      "parameters": {
+        "x": "{column_x}",
+        "y": "{column_y}",
+        "z": "{column_z}"
+      },
+      "description": "Step into bubble column"
+    }
+  ],
+  "postconditions": {
+    "expect_teleport": false
+  },
+  "verified": true,
+  "success_count": 0,
+  "failure_count": 0,
+  "created_via": "manual"
+}

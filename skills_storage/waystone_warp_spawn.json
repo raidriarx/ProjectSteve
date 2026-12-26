@@ -1,0 +1,50 @@
+{
+  "id": "waystone_warp_spawn",
+  "name": "Waystone Teleport to Spawn",
+  "description": "Opens target waystone and selects Spawn destination from modded GUI",
+  "category": "modded_gui",
+  "target_trigger": "waystones:waystone",
+  "preconditions": {
+    "target_block": "waystones:waystone",
+    "min_health": 5.0,
+    "require_window_open": false
+  },
+  "steps": [
+    {
+      "action_type": "interact_block",
+      "parameters": {
+        "x": "{waystone_x}",
+        "y": "{waystone_y}",
+        "z": "{waystone_z}",
+        "sneak": false
+      },
+      "description": "Right click the waystone to open travel menu"
+    },
+    {
+      "action_type": "wait_ticks",
+      "parameters": {
+        "ticks": 5
+      },
+      "description": "Wait for GUI window packet to arrive"
+    },
+    {
+      "action_type": "click_window_slot",
+      "parameters": {
+        "slot_predicate": {
+          "name_contains": "spawn"
+        },
+        "mouse_button": 0
+      },
+      "description": "Click the waypoint button matching 'Spawn'"
+    }
+  ],
+  "postconditions": {
+    "expect_teleport": true,
+    "min_teleport_distance": 25.0,
+    "expect_window_close": true
+  },
+  "verified": true,
+  "success_count": 0,
+  "failure_count": 0,
+  "created_via": "manual"
+}
