@@ -12,19 +12,28 @@ import net.minecraft.entity.mob.HostileEntity;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.entity.projectile.ProjectileEntity;
 import net.minecraft.item.*;
+import net.minecraft.registry.Registries;
+import net.minecraft.screen.slot.SlotActionType;
 import net.minecraft.util.Hand;
 import net.minecraft.util.math.Vec3d;
 
 /**
- * Deterministic tactical reflexes for melee, ranged/modded hostiles, shield blocking,
- * weapon selection, and modded-safe food selection.
+ * Hard-difficulty tactical combat reflexes:
+ * - Multi-threat melee, ranged/modded mob, creeper fuse, and projectile awareness up to 16m
+ * - Class-aware weapon selection (vanilla + modded RPG weapons) & auto armor/offhand shield equip
+ * - Shield timing, strafing/spacing, jump-crits, BetterCombat, Spell Engine casting, and Combat Roll
  */
 final class Combat {
-    record ThreatAssessment(HostileEntity threat,boolean ranged,boolean projectileIncoming,
-                            boolean creeperDanger,boolean hasShield,int weaponSlot,int foodSlot) {
+    record ThreatAssessment(
+        HostileEntity threat, int hostileCount, boolean ranged, boolean projectileIncoming,
+        boolean creeperDanger, boolean hasShield, boolean hasWeapon, int armorScore,
+        int weaponSlot, int foodSlot, int edibleCount
+    ) {
         boolean danger() { return threat!=null || projectileIncoming; }
-        boolean shouldEvade(float health) {
-            return creeperDanger || health<9.0f || (ranged && !hasShield && health<14.0f);
+        boolean shouldEvade(float health,float retreatHp) {
+            return creeperDanger || health<=retreatHp ||
+                (hostileCount>=3 && health<15.0f && armorScore<8) ||
+                (ranged && !hasShield && health<14.0f);
         }
     }
 
@@ -32,25 +41,26 @@ final class Combat {
         return h instanceof RangedAttackMob || h.getMainHandStack().getItem() instanceof RangedWeaponItem;
     }
 
-    /** Evaluates melee/ranged hostiles up to 16m, incoming projectiles, best weapon, and safe food. */
-    static ThreatAssessment assess(MinecraftClient c,boolean recentlyHurt) {
+    /** Evaluates melee/ranged hostiles up to 16m, incoming projectiles, best class weapon, armor, and safe food. */
+    static ThreatAssessment assess(MinecraftClient c,ClassBrain.Archetype arch,boolean recentlyHurt) {
         var p=c.player;
         HostileEntity bestThreat=null;
         double bestScore=Double.POSITIVE_INFINITY;
+        int hostileCount=0;
         boolean ranged=false;
         boolean projectile=false;
 
-        double meleeRadius=recentlyHurt?14.0:8.5;
-        double rangedRadius=16.0;
+        double meleeRadius=recentlyHurt?15.0:10.0;
+        double rangedRadius=16.5;
 
         for(var e:c.world.getEntities()) {
             if(!e.isAlive() || e==p || e.isInvisibleTo(p)) continue;
             double dist=p.distanceTo(e);
-            if(e instanceof ProjectileEntity proj && dist<10.0) {
+            if(e instanceof ProjectileEntity proj && dist<11.0) {
                 var vel=proj.getVelocity();
                 if(vel.lengthSquared()>0.04) {
                     var toPlayer=p.getEyePos().subtract(proj.getPos()).normalize();
-                    if(vel.normalize().dotProduct(toPlayer)>0.72) projectile=true;
+                    if(vel.normalize().dotProduct(toPlayer)>0.70) projectile=true;
                 }
                 continue;
             }
@@ -58,8 +68,8 @@ final class Combat {
             if(!p.canSee(h)) continue;
             boolean isMobRanged=isRanged(h);
             if(!isMobRanged && dist>meleeRadius) continue;
-            // Prioritize creepers and close threats.
-            double score=dist-(h instanceof CreeperEntity?3.0:0.0)-(isMobRanged?1.5:0.0);
+            hostileCount++;
+            double score=dist-(h instanceof CreeperEntity?3.5:0.0)-(isMobRanged?1.5:0.0);
             if(score<bestScore) {
                 bestScore=score;
                 bestThreat=h;
@@ -67,30 +77,104 @@ final class Combat {
             }
         }
 
-        boolean creeperDanger=bestThreat instanceof CreeperEntity && p.distanceTo(bestThreat)<7.5;
-        boolean hasShield=p.getOffHandStack().isOf(Items.SHIELD) || findItem(p,Items.SHIELD)>=0;
-        int weaponSlot=findBestWeapon(p);
+        boolean creeperDanger=false;
+        if(bestThreat instanceof CreeperEntity cr) {
+            double cd=p.distanceTo(cr);
+            creeperDanger=cd<7.5 || cr.isIgnited() || cr.getFuseSpeed()>0;
+        }
+        boolean hasShield=isShield(p.getOffHandStack()) || findShieldSlot(p)>=0;
+        int weaponSlot=findBestWeapon(p,arch);
+        boolean hasWeapon=weaponSlot>=0 && attackDamage(p.getInventory().getStack(weaponSlot))>=4.0;
+        int armorScore=totalArmorScore(p);
         int foodSlot=findSafeFood(p);
-        return new ThreatAssessment(bestThreat,ranged,projectile,creeperDanger,hasShield,weaponSlot,foodSlot);
+        int edibleCount=countSafeFood(p);
+        return new ThreatAssessment(bestThreat,hostileCount,ranged,projectile,creeperDanger,
+            hasShield,hasWeapon,armorScore,weaponSlot,foodSlot,edibleCount);
     }
 
-    static int findItem(PlayerEntity p,Item item) {
-        for(int i=0;i<9;i++) if(p.getInventory().getStack(i).isOf(item)) return i;
+    static boolean isShield(ItemStack stack) {
+        if(stack.isEmpty()) return false;
+        if(stack.isOf(Items.SHIELD) || stack.getItem() instanceof ShieldItem) return true;
+        return Registries.ITEM.getId(stack.getItem()).getPath().contains("shield");
+    }
+
+    static int findShieldSlot(PlayerEntity p) {
+        for(int i=0;i<9;i++) if(isShield(p.getInventory().getStack(i))) return i;
         return -1;
     }
 
-    /** Picks the highest attack-damage hotbar item (works with vanilla & modded RPG weapons). */
-    static int findBestWeapon(PlayerEntity p) {
+    static int totalArmorScore(PlayerEntity p) {
+        int score=0;
+        for(var stack:p.getInventory().armor) {
+            if(stack.getItem() instanceof ArmorItem a) score+=a.getProtection()+(int)a.getToughness();
+            else if(!stack.isEmpty()) score+=2;
+        }
+        return score;
+    }
+
+    /** Auto-equips armor upgrades and offhand shield when player inventory screen handler is active. */
+    static boolean autoEquipGear(MinecraftClient c,ClassBrain.Archetype arch) {
+        var p=c.player;
+        if(p==null || c.currentScreen!=null || p.currentScreenHandler!=p.playerScreenHandler) return false;
+        var h=p.playerScreenHandler;
+        // 1. Equip shield into offhand (slot 45) if offhand is empty.
+        if(p.getOffHandStack().isEmpty()) {
+            for(int i=9;i<=44;i++) {
+                if(isShield(h.getSlot(i).getStack())) {
+                    c.interactionManager.clickSlot(h.syncId,i,0,SlotActionType.PICKUP,p);
+                    c.interactionManager.clickSlot(h.syncId,45,0,SlotActionType.PICKUP,p);
+                    if(!h.getCursorStack().isEmpty()) c.interactionManager.clickSlot(h.syncId,i,0,SlotActionType.PICKUP,p);
+                    return true;
+                }
+            }
+        }
+        // 2. Equip strictly better armor pieces into slots 5(head),6(chest),7(legs),8(feet).
+        for(int i=9;i<=44;i++) {
+            var stack=h.getSlot(i).getStack();
+            if(!(stack.getItem() instanceof ArmorItem armor)) continue;
+            int armorSlot=switch(armor.getSlotType()) {
+                case HEAD -> 5;
+                case CHEST -> 6;
+                case LEGS -> 7;
+                case FEET -> 8;
+                default -> -1;
+            };
+            if(armorSlot<0) continue;
+            var equipped=h.getSlot(armorSlot).getStack();
+            double curVal=armorValue(equipped,arch);
+            double newVal=armorValue(stack,arch);
+            if(newVal>curVal+0.2) {
+                c.interactionManager.clickSlot(h.syncId,i,0,SlotActionType.PICKUP,p);
+                c.interactionManager.clickSlot(h.syncId,armorSlot,0,SlotActionType.PICKUP,p);
+                if(!h.getCursorStack().isEmpty()) c.interactionManager.clickSlot(h.syncId,i,0,SlotActionType.PICKUP,p);
+                Journal.say("Gear","Equipped "+stack.getName().getString()+".");
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static double armorValue(ItemStack stack,ClassBrain.Archetype arch) {
+        if(stack.isEmpty()) return -1.0;
+        double base=stack.getItem() instanceof ArmorItem a?(a.getProtection()+a.getToughness()*0.6):1.0;
+        String id=Registries.ITEM.getId(stack.getItem()).toString();
+        return ClassBrain.scoreEquipment(arch,id,base);
+    }
+
+    /** Picks the highest-scoring weapon on the hotbar (prefers class-affinity weapons + high attack damage). */
+    static int findBestWeapon(PlayerEntity p,ClassBrain.Archetype arch) {
         int best=-1;
-        double bestDmg=1.5; // beat bare fist
+        double bestScore=1.5;
         for(int i=0;i<9;i++) {
             var stack=p.getInventory().getStack(i);
             if(stack.isEmpty()) continue;
             double dmg=attackDamage(stack);
-            // Slightly prefer swords over tools of equal damage for faster attack speed.
-            if(stack.getItem() instanceof SwordItem) dmg+=0.5;
-            if(dmg>bestDmg) {
-                bestDmg=dmg;
+            if(dmg<=1.0) continue;
+            if(stack.getItem() instanceof SwordItem) dmg+=0.6;
+            String id=Registries.ITEM.getId(stack.getItem()).toString();
+            double score=ClassBrain.scoreEquipment(arch,id,dmg);
+            if(score>bestScore) {
+                bestScore=score;
                 best=i;
             }
         }
@@ -114,22 +198,23 @@ final class Combat {
         return dmg;
     }
 
+    static boolean isSafeFood(ItemStack stack) {
+        var food=stack.get(DataComponentTypes.FOOD);
+        if(food==null || food.nutrition()<=0) return false;
+        for(var eff:food.effects()) {
+            if(eff.effect().getEffectType().value().getCategory()==StatusEffectCategory.HARMFUL) return false;
+        }
+        return true;
+    }
+
     /** Picks the highest-nutrition hotbar food without harmful status effects (supports modded buff foods). */
     static int findSafeFood(PlayerEntity p) {
         int best=-1;
         float bestScore=-1f;
         for(int i=0;i<9;i++) {
             var stack=p.getInventory().getStack(i);
+            if(!isSafeFood(stack)) continue;
             var food=stack.get(DataComponentTypes.FOOD);
-            if(food==null || food.nutrition()<=0) continue;
-            boolean harmful=false;
-            for(var eff:food.effects()) {
-                if(eff.effect().getEffectType().value().getCategory()==StatusEffectCategory.HARMFUL) {
-                    harmful=true;
-                    break;
-                }
-            }
-            if(harmful) continue;
             float score=food.nutrition()+food.saturation()*0.5f;
             if(score>bestScore) {
                 bestScore=score;
@@ -139,12 +224,20 @@ final class Combat {
         return best;
     }
 
-    /** Executes one combat tick: shield against projectiles/ranged bursts, or close and strike melee. */
+    static int countSafeFood(PlayerEntity p) {
+        int total=0;
+        for(var stack:p.getInventory().main) {
+            if(isSafeFood(stack)) total+=stack.getCount();
+        }
+        return total;
+    }
+
+    /** Executes one Hard-mode combat tick: dodge-roll, spells, shield timing, strafing, and strike. */
     static void engage(MinecraftClient c,ThreatAssessment t,Walk.Navigator nav,int ticks) {
         var p=c.player;
-        if(t.projectileIncoming && t.hasShield) {
-            raiseShield(c,t.threat);
-            return;
+        if(t.projectileIncoming) {
+            if(t.hasShield) { raiseShield(c,t.threat); return; }
+            if(ClassBrain.ModBridge.tryDodgeRoll(c)) return;
         }
         var target=t.threat;
         if(target==null || !target.isAlive()) return;
@@ -153,23 +246,46 @@ final class Combat {
 
         if(t.weaponSlot>=0) p.getInventory().selectedSlot=t.weaponSlot;
 
-        // If facing a ranged attacker at distance with a shield, pulse shield between advances.
-        if(t.ranged && dist>3.5 && t.hasShield && (ticks%30)<14) {
+        // Cast Spell Engine defensive/offensive spells when available on modded pack.
+        if(ClassBrain.ModBridge.tryCastCombatSpell(c,p.getHealth(),dist)) return;
+
+        // Dodge roll away if suddenly surrounded in melee.
+        if(t.hostileCount>=2 && dist<3.0 && ClassBrain.ModBridge.tryDodgeRoll(c)) return;
+
+        // Shield cadence against ranged attackers while closing distance.
+        if(t.ranged && dist>3.3 && t.hasShield && (ticks%26)<12) {
             raiseShield(c,target);
+            c.options.forwardKey.setPressed(true);
             return;
         }
 
-        if(dist<3.1) {
-            if((c.targetedEntity==target || dist<2.4) && p.getAttackCooldownProgress(0)>=0.95f) {
-                c.interactionManager.attackEntity(p,target);
-                p.swingHand(Hand.MAIN_HAND);
+        // Melee spacing, strafing, and attack cadence (compatible with BetterCombat & vanilla).
+        if(dist<3.2) {
+            // Subtle strafe to dodge zombie/spider lunges.
+            if((ticks/16)%2==0) c.options.leftKey.setPressed(true);
+            else c.options.rightKey.setPressed(true);
+            if(dist<1.8) c.options.backKey.setPressed(true);
+
+            // Shield briefly right after swinging if low-mid health.
+            float cd=p.getAttackCooldownProgress(0);
+            if(t.hasShield && cd<0.45f && p.getHealth()<16.0f && !t.ranged) {
+                raiseShield(c,target);
+                return;
+            }
+            if(cd>=0.95f && (c.targetedEntity==target || dist<2.6)) {
+                if(ClassBrain.ModBridge.hasBetterCombat()) {
+                    c.options.attackKey.setPressed(true);
+                } else {
+                    c.interactionManager.attackEntity(p,target);
+                    p.swingHand(Hand.MAIN_HAND);
+                }
             }
             return;
         }
 
         // Close distance via A* navigator.
-        if(!nav.active() || ticks%12==0) {
-            nav.plan(c.world,p.getBlockPos(),pos->pos.getSquaredDistance(target.getBlockPos())<=4,target.getBlockPos(),260,18);
+        if(!nav.active() || ticks%10==0) {
+            nav.plan(c.world,p.getBlockPos(),pos->pos.getSquaredDistance(target.getBlockPos())<=4,target.getBlockPos(),280,18);
         }
         nav.follow(c,true);
     }
@@ -177,17 +293,32 @@ final class Combat {
     static void raiseShield(MinecraftClient c,Entity lookAt) {
         var p=c.player;
         if(lookAt!=null) Walk.face(c,lookAt.getEyePos());
-        if(!p.getOffHandStack().isOf(Items.SHIELD)) {
-            int slot=findItem(p,Items.SHIELD);
+        if(!isShield(p.getOffHandStack())) {
+            int slot=findShieldSlot(p);
             if(slot>=0) p.getInventory().selectedSlot=slot;
         }
         c.options.useKey.setPressed(true);
     }
 
-    static Vec3d fleeGoal(PlayerEntity p,Entity threat) {
+    static Vec3d fleeGoal(PlayerEntity p,Entity threat,net.minecraft.util.math.BlockPos shelter) {
         var away=p.getPos().subtract(threat.getPos());
         double len=Math.hypot(away.x,away.z);
-        if(len<0.01) return p.getPos().add(10,0,0);
-        return p.getPos().add(away.x/len*12.0,0,away.z/len*12.0);
+        double dx=len<0.01?1.0:away.x/len;
+        double dz=len<0.01?0.0:away.z/len;
+        // If shelter is nearby and not directly behind the threat, bias retreat toward shelter!
+        if(shelter!=null) {
+            var toHome=Vec3d.ofBottomCenter(shelter).subtract(p.getPos());
+            double hLen=Math.hypot(toHome.x,toHome.z);
+            if(hLen>3.0 && hLen<55.0) {
+                double hx=toHome.x/hLen, hz=toHome.z/hLen;
+                if(dx*hx+dz*hz>-0.25) {
+                    dx=dx*0.55+hx*0.45;
+                    dz=dz*0.55+hz*0.45;
+                    double n=Math.hypot(dx,dz);
+                    if(n>0.01) { dx/=n; dz/=n; }
+                }
+            }
+        }
+        return p.getPos().add(dx*14.0,0,dz*14.0);
     }
 }

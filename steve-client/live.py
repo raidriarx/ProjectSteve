@@ -14,11 +14,12 @@ game, loader = prepare_client(
     "guiScale:2\ntutorialStep:none\n",
     include_viewer=True,
 )
+difficulty = os.environ.get("STEVE_DIFFICULTY", "hard")
 prepare_server(
     server,
     f"server-ip=127.0.0.1\nserver-port={PORT}\nonline-mode=false\n"
     "enforce-secure-profile=false\nlevel-type=minecraft:normal\nlevel-seed=1\n"
-    "spawn-protection=0\ndifficulty=peaceful\nview-distance=8\nsimulation-distance=6\n",
+    f"spawn-protection=0\ndifficulty={difficulty}\nview-distance=8\nsimulation-distance=6\n",
 )
 
 jvm_args = ["-Dsteve.demo=true", "-Dsteve.live=true"]

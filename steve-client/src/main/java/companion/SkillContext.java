@@ -9,12 +9,16 @@ import net.minecraft.registry.tag.BlockTags;
 import net.minecraft.registry.tag.ItemTags;
 import net.minecraft.registry.tag.TagKey;
 import net.minecraft.screen.CraftingScreenHandler;
+import net.minecraft.screen.FurnaceScreenHandler;
 import net.minecraft.screen.slot.SlotActionType;
 import net.minecraft.text.Text;
 import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.Direction;
 
-/** Shared verified world/inventory state and low-level motor/crafting helpers for Skills. */
+/** Shared verified world/inventory state and low-level motor/crafting/smelting helpers for Skills. */
 final class SkillContext {
+    static final List<Item> RAW_MEATS=List.of(Items.BEEF,Items.PORKCHOP,Items.MUTTON,Items.CHICKEN,Items.RABBIT);
+
     final MinecraftClient c;
     final Brain b;
     final Walk.Navigator nav=new Walk.Navigator();
@@ -23,7 +27,7 @@ final class SkillContext {
 
     BlockPos home, table, furnace;
     Item pendingBenchProduct=Items.WOODEN_PICKAXE;
-    int benchTicks;
+    int benchTicks, furnaceTicks;
     int ticks, waitUntil, trips;
     String phase="";
 
@@ -97,20 +101,50 @@ final class SkillContext {
         return total;
     }
 
+    int countRawMeat() {
+        int total=0;
+        for(var item:RAW_MEATS) total+=count(item);
+        return total;
+    }
+
+    int countFuel() {
+        return count(Items.COAL)+count(Items.CHARCOAL)+countTag(ItemTags.PLANKS)+countTag(ItemTags.LOGS);
+    }
+
     int findSlot(Item item) {
         var h=c.player.currentScreenHandler;
-        for(int i=h instanceof CraftingScreenHandler?10:9;i<h.slots.size();i++)
+        int start=h instanceof CraftingScreenHandler?10:h instanceof FurnaceScreenHandler?3:9;
+        for(int i=start;i<h.slots.size();i++)
             if(h.getSlot(i).getStack().isOf(item)) return i;
         return -1;
     }
 
     int findTagSlot(TagKey<Item> tag,int minCount) {
         var h=c.player.currentScreenHandler;
-        for(int i=h instanceof CraftingScreenHandler?10:9;i<h.slots.size() && i<=45;i++) {
+        int start=h instanceof CraftingScreenHandler?10:h instanceof FurnaceScreenHandler?3:9;
+        for(int i=start;i<h.slots.size();i++) {
             var stack=h.getSlot(i).getStack();
             if(stack.isIn(tag) && stack.getCount()>=minCount) return i;
         }
         return -1;
+    }
+
+    int findSmeltableSlot() {
+        for(var meat:RAW_MEATS) {
+            int s=findSlot(meat);
+            if(s>=0) return s;
+        }
+        return findSlot(Items.RAW_IRON);
+    }
+
+    int findFuelSlot() {
+        int s=findSlot(Items.COAL);
+        if(s>=0) return s;
+        s=findSlot(Items.CHARCOAL);
+        if(s>=0) return s;
+        s=findTagSlot(ItemTags.PLANKS,1);
+        if(s>=0) return s;
+        return findTagSlot(ItemTags.LOGS,1);
     }
 
     boolean select(Item item) {
@@ -129,6 +163,11 @@ final class SkillContext {
                count(Items.IRON_PICKAXE)>0 || count(Items.STONE_PICKAXE)>0 || count(Items.WOODEN_PICKAXE)>0;
     }
 
+    boolean hasStoneTierPickaxe() {
+        return count(Items.NETHERITE_PICKAXE)>0 || count(Items.DIAMOND_PICKAXE)>0 ||
+               count(Items.IRON_PICKAXE)>0 || count(Items.STONE_PICKAXE)>0;
+    }
+
     boolean selectBestPickaxe() {
         return select(Items.NETHERITE_PICKAXE) || select(Items.DIAMOND_PICKAXE) ||
                select(Items.IRON_PICKAXE) || select(Items.STONE_PICKAXE) || select(Items.WOODEN_PICKAXE);
@@ -136,10 +175,19 @@ final class SkillContext {
 
     boolean isLog(BlockPos p) { return c.world.getBlockState(p).isIn(BlockTags.LOGS); }
 
-    boolean isMineableStone(BlockPos q) {
+    boolean isValuableOre(BlockPos q) {
         if(isProtected(q) || rejected.contains(q)) return false;
+        var st=c.world.getBlockState(q);
+        boolean coal=st.isOf(Blocks.COAL_ORE) || st.isOf(Blocks.DEEPSLATE_COAL_ORE);
+        boolean iron=hasStoneTierPickaxe() && (st.isOf(Blocks.IRON_ORE) || st.isOf(Blocks.DEEPSLATE_IRON_ORE));
+        return (coal || iron) && Walk.safe(c.world,q.up());
+    }
+
+    boolean isMineableBlock(BlockPos q) {
+        if(isProtected(q) || rejected.contains(q)) return false;
+        if(isValuableOre(q)) return true;
         return c.world.getBlockState(q).isOf(Blocks.STONE) && Walk.safe(c.world,q.up()) &&
-            c.world.getBlockState(q.down()).isSideSolidFullSquare(c.world,q.down(),net.minecraft.util.math.Direction.UP);
+            c.world.getBlockState(q.down()).isSideSolidFullSquare(c.world,q.down(),Direction.UP);
     }
 
     boolean isFlat3x3(BlockPos center) {
@@ -160,21 +208,78 @@ final class SkillContext {
         if(!c.player.currentScreenHandler.getCursorStack().isEmpty()) click(source,0,SlotActionType.PICKUP);
     }
 
-    /** Handles 3x3 CraftingScreen interaction for pickaxes and furnace. */
+    /** Handles 3x3 CraftingScreen interaction for tools, weapons, shield, armor, furnace, and torches. */
     void handleCraftingBench() {
         if(!(c.player.currentScreenHandler instanceof CraftingScreenHandler h)) return;
         benchTicks++;
         if(benchTicks==10) {
             if(pendingBenchProduct==Items.FURNACE) distribute(findSlot(Items.COBBLESTONE),1,2,3,4,6,7,8,9);
-            else distribute(pendingBenchProduct==Items.STONE_PICKAXE?findSlot(Items.COBBLESTONE):findTagSlot(ItemTags.PLANKS,3),1,2,3);
+            else if(pendingBenchProduct==Items.STONE_PICKAXE) distribute(findSlot(Items.COBBLESTONE),1,2,3);
+            else if(pendingBenchProduct==Items.IRON_PICKAXE) distribute(findSlot(Items.IRON_INGOT),1,2,3);
+            else if(pendingBenchProduct==Items.WOODEN_PICKAXE) distribute(findTagSlot(ItemTags.PLANKS,3),1,2,3);
+            else if(pendingBenchProduct==Items.STONE_SWORD) distribute(findSlot(Items.COBBLESTONE),2,5);
+            else if(pendingBenchProduct==Items.IRON_SWORD) distribute(findSlot(Items.IRON_INGOT),2,5);
+            else if(pendingBenchProduct==Items.SHIELD) distribute(findTagSlot(ItemTags.PLANKS,6),1,3,4,5,6,8);
+            else if(pendingBenchProduct==Items.IRON_CHESTPLATE) distribute(findSlot(Items.IRON_INGOT),1,3,4,5,6,7,8,9);
+            else if(pendingBenchProduct==Items.IRON_LEGGINGS) distribute(findSlot(Items.IRON_INGOT),1,2,3,4,6,7,9);
+            else if(pendingBenchProduct==Items.IRON_HELMET) distribute(findSlot(Items.IRON_INGOT),1,2,3,4,6);
+            else if(pendingBenchProduct==Items.IRON_BOOTS) distribute(findSlot(Items.IRON_INGOT),4,6,7,9);
+            else if(pendingBenchProduct==Items.TORCH) {
+                int fuel=findSlot(Items.COAL)>=0?findSlot(Items.COAL):findSlot(Items.CHARCOAL);
+                distribute(fuel,2);
+            }
         }
-        if(benchTicks==20 && pendingBenchProduct!=Items.FURNACE) distribute(findSlot(Items.STICK),5,8);
+        if(benchTicks==20) {
+            if(pendingBenchProduct==Items.WOODEN_PICKAXE || pendingBenchProduct==Items.STONE_PICKAXE || pendingBenchProduct==Items.IRON_PICKAXE)
+                distribute(findSlot(Items.STICK),5,8);
+            else if(pendingBenchProduct==Items.STONE_SWORD || pendingBenchProduct==Items.IRON_SWORD)
+                distribute(findSlot(Items.STICK),8);
+            else if(pendingBenchProduct==Items.SHIELD)
+                distribute(findSlot(Items.IRON_INGOT),2);
+            else if(pendingBenchProduct==Items.TORCH)
+                distribute(findSlot(Items.STICK),5);
+        }
         if(benchTicks>=32 && h.getSlot(0).getStack().isOf(pendingBenchProduct)) {
             click(0,0,SlotActionType.QUICK_MOVE);
             System.out.println("OUTING crafted "+pendingBenchProduct);
             if(findSlot(pendingBenchProduct)>=0)
-                Journal.say("Crafted","I made a "+pendingBenchProduct.getName().getString().toLowerCase(Locale.ROOT)+".");
+                Journal.say("Crafted","I made "+pendingBenchProduct.getName().getString().toLowerCase(Locale.ROOT)+".");
         }
         if(benchTicks>=48) c.player.closeHandledScreen();
+    }
+
+    /** Handles FurnaceScreen interaction: loads smeltable + fuel and harvests cooked outputs. */
+    void handleFurnaceScreen() {
+        if(!(c.player.currentScreenHandler instanceof FurnaceScreenHandler h)) return;
+        furnaceTicks++;
+        if(furnaceTicks==8 && !h.getSlot(2).getStack().isEmpty()) {
+            var out=h.getSlot(2).getStack().getName().getString();
+            click(2,0,SlotActionType.QUICK_MOVE);
+            Journal.say("Smelted","Collected "+out+" from the furnace.");
+        }
+        if(furnaceTicks==16 && h.getSlot(0).getStack().isEmpty()) {
+            int raw=findSmeltableSlot();
+            if(raw>=0) click(raw,0,SlotActionType.QUICK_MOVE);
+        }
+        if(furnaceTicks==24 && h.getSlot(1).getStack().isEmpty()) {
+            int fuel=findFuelSlot();
+            if(fuel>=0) {
+                click(fuel,0,SlotActionType.PICKUP);
+                click(1,1,SlotActionType.PICKUP);
+                click(1,1,SlotActionType.PICKUP);
+                if(!h.getCursorStack().isEmpty()) click(fuel,0,SlotActionType.PICKUP);
+            }
+        }
+        // Wait briefly for smelting progress or collect if ready, then close so Steve isn't stuck in UI.
+        if(furnaceTicks>30 && !h.getSlot(2).getStack().isEmpty()) {
+            var out=h.getSlot(2).getStack().getName().getString();
+            click(2,0,SlotActionType.QUICK_MOVE);
+            Journal.say("Smelted","Smelted "+out+" at camp.");
+            c.player.closeHandledScreen();
+            return;
+        }
+        if(furnaceTicks>=260 || (furnaceTicks>36 && !h.isBurning() && h.getSlot(2).getStack().isEmpty())) {
+            c.player.closeHandledScreen();
+        }
     }
 }

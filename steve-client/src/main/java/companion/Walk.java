@@ -49,11 +49,31 @@ final class Walk {
         return !hazard(b) && b.getCollisionShape(w,p).isEmpty();
     }
 
-    static AStar.Grid worldGrid(ClientWorld w) {
+    static boolean waterSurface(ClientWorld w,BlockPos p) {
+        if(!w.isChunkLoaded(p) || !w.getWorldBorder().contains(p)) return false;
+        var cur=w.getBlockState(p);
+        var below=w.getBlockState(p.down());
+        var above=w.getBlockState(p.up());
+        boolean isWater=cur.isOf(Blocks.WATER) || below.isOf(Blocks.WATER);
+        return isWater && !cur.isOf(Blocks.LAVA) && !below.isOf(Blocks.LAVA) &&
+            cur.getCollisionShape(w,p).isEmpty() && above.getCollisionShape(w,p.up()).isEmpty() &&
+            !above.isOf(Blocks.WATER);
+    }
+
+    static AStar.Grid worldGrid(ClientWorld w,boolean allowWater) {
         return new AStar.Grid() {
-            public boolean isSafe(int x,int y,int z) { return safe(w,new BlockPos(x,y,z)); }
-            public boolean isClear(int x,int y,int z) { return clear(w,new BlockPos(x,y,z)); }
+            public boolean isSafe(int x,int y,int z) {
+                var p=new BlockPos(x,y,z);
+                return safe(w,p) || (allowWater && waterSurface(w,p));
+            }
+            public boolean isClear(int x,int y,int z) {
+                var p=new BlockPos(x,y,z);
+                if(clear(w,p)) return true;
+                return allowWater && w.isChunkLoaded(p) && w.getBlockState(p).isOf(Blocks.WATER);
+            }
             public double penalty(int x,int y,int z) {
+                var p=new BlockPos(x,y,z);
+                if(allowWater && !safe(w,p) && waterSurface(w,p)) return 4.5;
                 double pen=0.0;
                 for(int i=0;i<4;i++) {
                     var adj=new BlockPos(x+AStar.DX[i],y-1,z+AStar.DZ[i]);
@@ -73,6 +93,11 @@ final class Walk {
 
     static List<BlockPos> findPath(ClientWorld w,BlockPos start,Predicate<BlockPos> goalTest,
                                    BlockPos target,Set<BlockPos> blocked,int maxNodes,int maxRadius) {
+        return findPath(w,start,goalTest,target,blocked,maxNodes,maxRadius,false);
+    }
+
+    static List<BlockPos> findPath(ClientWorld w,BlockPos start,Predicate<BlockPos> goalTest,
+                                   BlockPos target,Set<BlockPos> blocked,int maxNodes,int maxRadius,boolean allowWater) {
         Set<AStar.Cell> blockedCells=null;
         if(blocked!=null && !blocked.isEmpty()) {
             blockedCells=new HashSet<>(blocked.size()*2);
@@ -81,10 +106,38 @@ final class Walk {
         Predicate<AStar.Cell> cellGoal=goalTest==null?null:cell->goalTest.test(new BlockPos(cell.x(),cell.y(),cell.z()));
         AStar.Cell targetCell=target==null?null:new AStar.Cell(target.getX(),target.getY(),target.getZ());
         var startCell=new AStar.Cell(start.getX(),start.getY(),start.getZ());
-        var cells=AStar.findPath(worldGrid(w),startCell,cellGoal,targetCell,blockedCells,maxNodes,maxRadius);
+        var cells=AStar.findPath(worldGrid(w,allowWater),startCell,cellGoal,targetCell,blockedCells,maxNodes,maxRadius);
         var result=new ArrayList<BlockPos>(cells.size());
         for(var c:cells) result.add(new BlockPos(c.x(),c.y(),c.z()));
         return result;
+    }
+
+    /** BFS through water/air to find the nearest dry Walk.safe() shore block when knocked into water. */
+    static BlockPos findShore(ClientWorld w,BlockPos start,int maxRadius) {
+        var queue=new ArrayDeque<BlockPos>();
+        var seen=new HashSet<BlockPos>();
+        queue.add(start);
+        seen.add(start);
+        int rSq=maxRadius*maxRadius;
+        while(!queue.isEmpty() && seen.size()<500) {
+            var cur=queue.remove();
+            if(safe(w,cur)) return cur;
+            for(int i=0;i<4;i++) {
+                int nx=cur.getX()+AStar.DX[i], nz=cur.getZ()+AStar.DZ[i];
+                int dx=nx-start.getX(), dz=nz-start.getZ();
+                if(dx*dx+dz*dz>rSq) continue;
+                for(int dy:new int[]{0,1,-1}) {
+                    var next=new BlockPos(nx,cur.getY()+dy,nz);
+                    if(!seen.add(next) || !w.isChunkLoaded(next)) continue;
+                    var st=w.getBlockState(next);
+                    if(safe(w,next)) return next;
+                    if(!st.getFluidState().isEmpty() || st.getCollisionShape(w,next).isEmpty()) {
+                        queue.add(next);
+                    }
+                }
+            }
+        }
+        return null;
     }
 
     static BlockPos step(ClientWorld w,BlockPos start,Vec3d goal) {
@@ -124,7 +177,24 @@ final class Walk {
 
         boolean plan(ClientWorld w,BlockPos start,Predicate<BlockPos> goalTest,BlockPos target,int maxNodes,int maxRadius) {
             clear();
-            var path=findPath(w,start,goalTest,target,activeBlocked(),maxNodes,maxRadius);
+            boolean inWater=!w.getFluidState(start).isEmpty() || !w.getFluidState(start.down()).isEmpty();
+            var path=findPath(w,start,goalTest,target,activeBlocked(),maxNodes,maxRadius,inWater);
+            boolean trapped=!inWater && (path.isEmpty() ||
+                (target!=null && path.size()<6 && path.get(path.size()-1).getSquaredDistance(target)>64) ||
+                (target==null && path.size()<5));
+            if(trapped) {
+                var swimPath=findPath(w,start,goalTest,target,activeBlocked(),maxNodes,maxRadius,true);
+                if(swimPath.size()>path.size()) path=swimPath;
+            }
+            if(path.isEmpty() && inWater) {
+                // Prefer swimming to an open-sky shore rather than a dead-end cave ledge!
+                var skyPath=findPath(w,start,p->safe(w,p) && w.isSkyVisible(p),null,activeBlocked(),3000,40,true);
+                if(!skyPath.isEmpty()) path=skyPath;
+                else {
+                    var shore=findShore(w,start,14);
+                    if(shore!=null) { route.add(shore); return true; }
+                }
+            }
             route.addAll(path);
             return !route.isEmpty();
         }
@@ -134,36 +204,45 @@ final class Walk {
         StepResult follow(MinecraftClient c,boolean allowSprint) {
             tickCount++;
             var p=c.player;
-            if(p.isTouchingWater()) c.options.jumpKey.setPressed(true);
-            if(route.isEmpty()) return StepResult.ARRIVED;
+            if(route.isEmpty()) {
+                if(p.isTouchingWater() && p.isSubmergedInWater()) c.options.jumpKey.setPressed(true);
+                return StepResult.ARRIVED;
+            }
+
+            var next=route.peek();
+            // In water: only hold jump when submerged or climbing up to a higher block (avoids pinning head on low cave ceilings).
+            if(p.isTouchingWater() && (p.isSubmergedInWater() || p.getY()<next.getY()-0.05 || p.horizontalCollision)) {
+                c.options.jumpKey.setPressed(true);
+            }
 
             if(recoverTicks>0) {
                 recoverTicks--;
                 c.options.forwardKey.setPressed(true);
                 if(strafeSign>0) c.options.rightKey.setPressed(true);
                 else c.options.leftKey.setPressed(true);
-                if(p.isOnGround()) c.options.jumpKey.setPressed(true);
+                if(p.isOnGround() || p.isTouchingWater()) c.options.jumpKey.setPressed(true);
                 return StepResult.MOVING;
             }
 
-            var next=route.peek();
             var target=Vec3d.ofBottomCenter(next);
             double horiz=Math.hypot(target.x-p.getX(),target.z-p.getZ());
-            if(horiz<0.52 && Math.abs(target.y-p.getY())<1.25) {
+            if(horiz<0.62 && Math.abs(target.y-p.getY())<1.45) {
                 route.removeFirst();
                 stuckTicks=0;
                 lastProgressPos=p.getPos();
                 return route.isEmpty()?StepResult.ARRIVED:StepResult.MOVING;
             }
 
-            if(!safe(c.world,next)) {
+            if(!safe(c.world,next) && !waterSurface(c.world,next)) {
                 markBlocked(next,200);
                 clear();
                 return StepResult.STUCK;
             }
 
             if(lastProgressPos==null) lastProgressPos=p.getPos();
-            if(p.getPos().distanceTo(lastProgressPos)>0.22) {
+            double hProgress=Math.hypot(p.getX()-lastProgressPos.x,p.getZ()-lastProgressPos.z);
+            int yDelta=Math.abs(p.getBlockY()-(int)Math.floor(lastProgressPos.y));
+            if(hProgress>0.30 || (yDelta>=1 && !p.isTouchingWater())) {
                 lastProgressPos=p.getPos();
                 stuckTicks=0;
             } else {

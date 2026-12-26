@@ -9,6 +9,8 @@ public class BrainTest {
         testBrainAndMemory();
         testMindParsingAndDeduplication();
         testAStarPathfinding();
+        testNeedsAndAdaptation();
+        testClassBrainScoring();
         System.out.println("Companion tests passed");
     }
 
@@ -27,7 +29,6 @@ public class BrainTest {
         }
         assert explored;
 
-        // High joy + low boredom must never drive boredom negative.
         b.joy=90; b.boredom=5; b.until=0;
         b.tick(solo);
         assert b.boredom>=0 : "Boredom went negative on high joy: "+b.boredom;
@@ -55,25 +56,23 @@ public class BrainTest {
         var bad=Mind.parse("{\"action\":\"op\",\"speech\":\"/kill\",\"journal\":\"ok\"}");
         assert bad.action().equals("continue") && bad.speech().isEmpty() && bad.journal().equals("ok");
 
-        var thought=Mind.parse("<think>internal reasoning</think>\n{\"action\":\"camp\",\"speech\":\"\",\"journal\":\"Heading back to camp before dusk.\"}");
-        assert thought.action().equals("camp") && thought.journal().equals("Heading back to camp before dusk.");
+        var thought=Mind.parse("<think>internal reasoning</think>\n{\"action\":\"levelup\",\"speech\":\"\",\"journal\":\"Spending a skill point on Paladin.\"}");
+        assert thought.action().equals("levelup") && thought.journal().contains("Paladin");
 
         assert Mind.similar("Scout's eye on camp.", "Scout\u2019s eye on camp.");
         assert Mind.similar("Heading back to shelter at camp now.", "Heading back to shelter at camp.");
         assert !Mind.similar("Heading back to shelter before sunset.", "Mining cobblestone near the workbench.");
 
         assert Mind.loopbackEndpoint("http://evil.example.com:11434").getHost().equals("127.0.0.1");
-        var req=Mind.request(Map.of("available",List.of("continue","rest")),null);
+        var req=Mind.request(Map.of("available",List.of("continue","rest","hunt","smelt","levelup")),null);
         assert req.uri().getPath().equals("/api/chat");
 
-        // Coordinate parser edge cases (pure Java, no MC classes required).
         var pos=AStar.Cell.parse("162, 71, 148");
         assert pos!=null && pos.x()==162 && pos.y()==71 && pos.z()==148;
         assert AStar.Cell.parse("bad")==null;
     }
 
     private static void testAStarPathfinding() {
-        // 1. Wall detour: flat plane y=64 with a wall at x=3, z=-2..2.
         AStar.Grid walled=new AStar.Grid() {
             public boolean isSafe(int x,int y,int z) {
                 if(y!=64) return false;
@@ -86,27 +85,25 @@ public class BrainTest {
         var start=new AStar.Cell(0,64,0);
         var goal=new AStar.Cell(6,64,0);
         var path=AStar.findPath(walled,start,c->c.equals(goal),goal,null,500,20);
-        assert !path.isEmpty() && path.get(path.size()-1).equals(goal) : "A* failed to route around wall";
-        for(var step:path) assert !(step.x()==3 && step.z()>=-2 && step.z()<=2) : "Path clipped through wall";
+        assert !path.isEmpty() && path.get(path.size()-1).equals(goal);
+        for(var step:path) assert !(step.x()==3 && step.z()>=-2 && step.z()<=2);
 
-        // 2. Safe 2-block drop allowed (Terralith/Tectonic hills), unsafe 3-block cliff rejected.
         AStar.Grid hill=new AStar.Grid() {
             public boolean isSafe(int x,int y,int z) {
                 if(z!=0) return false;
                 if(x<=1) return y==70;
-                if(x==2) return y==68; // 2-block drop
-                if(x==3) return y==65; // 3-block drop (too steep!)
+                if(x==2) return y==68;
+                if(x==3) return y==65;
                 return false;
             }
             public boolean isClear(int x,int y,int z) { return y>68 || (x>=3 && y>65); }
         };
         var drop2=AStar.findPath(hill,new AStar.Cell(0,70,0),c->c.equals(new AStar.Cell(2,68,0)),new AStar.Cell(2,68,0),null,200,10);
-        assert !drop2.isEmpty() && drop2.get(drop2.size()-1).equals(new AStar.Cell(2,68,0)) : "A* should allow safe 2-block drop";
+        assert !drop2.isEmpty() && drop2.get(drop2.size()-1).equals(new AStar.Cell(2,68,0));
 
         var drop3=AStar.findPath(hill,new AStar.Cell(0,70,0),c->c.equals(new AStar.Cell(3,65,0)),new AStar.Cell(3,65,0),null,200,10);
-        assert drop3.isEmpty() || !drop3.get(drop3.size()-1).equals(new AStar.Cell(3,65,0)) : "A* must reject 3-block drop";
+        assert drop3.isEmpty() || !drop3.get(drop3.size()-1).equals(new AStar.Cell(3,65,0));
 
-        // 3. Blocked-cell recovery: blocking the direct corridor forces detour.
         var blocked=Set.of(new AStar.Cell(1,64,0));
         AStar.Grid open=new AStar.Grid() {
             public boolean isSafe(int x,int y,int z) { return y==64; }
@@ -114,6 +111,60 @@ public class BrainTest {
         };
         var rerouted=AStar.findPath(open,new AStar.Cell(0,64,0),c->c.equals(new AStar.Cell(3,64,0)),new AStar.Cell(3,64,0),blocked,200,10);
         assert !rerouted.isEmpty() && rerouted.get(rerouted.size()-1).equals(new AStar.Cell(3,64,0));
-        assert !rerouted.contains(new AStar.Cell(1,64,0)) : "A* entered blocked cell";
+        assert !rerouted.contains(new AStar.Cell(1,64,0));
+    }
+
+    private static void testNeedsAndAdaptation() {
+        Needs n=new Needs();
+        float baseRetreat=n.retreatHealthThreshold(true,false,0);
+        n.onDeath();
+        float afterDeath=n.retreatHealthThreshold(true,false,0);
+        assert afterDeath>baseRetreat : "Caution after death should raise retreat HP threshold";
+        n.onKill();
+        assert n.kills==1 && n.deaths==1;
+
+        // 1. Unspent skill points take top priority out of combat.
+        n.evaluate(new Needs.Snapshot(20,20,true,false,false,5,0,0,0,0,10,true,true,true,true,10,4,5,2,"paladin",30,10));
+        assert "levelup".equals(n.recommendedAction);
+
+        // 2. Nightfall on Hard when far from shelter and undergeared -> head back to camp.
+        n.evaluate(new Needs.Snapshot(18,18,true,true,false,5,0,0,0,0,10,true,true,true,false,2,0,28,0,"paladin",30,10));
+        assert "camp".equals(n.recommendedAction) && n.safety>=50;
+
+        // 3. Raw meat + furnace + low cooked food -> smelt.
+        n.evaluate(new Needs.Snapshot(20,14,true,false,false,1,3,0,0,2,10,true,true,true,false,4,0,4,0,"paladin",20,10));
+        assert "smelt".equals(n.recommendedAction);
+
+        // 4. Zero edible food & no raw meat -> hunt.
+        n.evaluate(new Needs.Snapshot(20,14,true,false,false,0,0,0,0,0,10,true,true,true,false,4,0,4,0,"paladin",20,10));
+        assert "hunt".equals(n.recommendedAction) && n.sustenance>=50;
+
+        // 5. No weapon -> craft.
+        n.evaluate(new Needs.Snapshot(20,20,true,false,false,6,0,0,0,0,10,true,true,false,false,0,0,4,0,"paladin",20,10));
+        assert "craft".equals(n.recommendedAction);
+    }
+
+    private static void testClassBrainScoring() {
+        assert ClassBrain.Archetype.parse("mage")==ClassBrain.Archetype.WIZARD;
+        assert ClassBrain.Archetype.parse("paladin")==ClassBrain.Archetype.PALADIN;
+        assert ClassBrain.Archetype.parse("ranger")==ClassBrain.Archetype.ARCHER;
+
+        var paladinNode=new ClassBrain.SkillNodeCandidate("skill_tree_rpgs:paladin","Paladin","holy_shield","Holy Shield","Increases armor and shield protection",1);
+        var fireNode=new ClassBrain.SkillNodeCandidate("skill_tree_rpgs:fire","Fire Wizard","fire_nova","Fire Nova","Increases fire spell power and burn damage",1);
+        var rogueNode=new ClassBrain.SkillNodeCandidate("skill_tree_rpgs:rogue","Rogue","shadow_blade","Shadow Blade","Boosts dagger crit and stealth",1);
+        var nodes=List.of(paladinNode,fireNode,rogueNode);
+
+        assert ClassBrain.pickBestNode(ClassBrain.Archetype.PALADIN,nodes,40).equals(paladinNode);
+        assert ClassBrain.pickBestNode(ClassBrain.Archetype.WIZARD,nodes,20).equals(fireNode);
+        assert ClassBrain.pickBestNode(ClassBrain.Archetype.ROGUE,nodes,20).equals(rogueNode);
+
+        // Equipment scoring should prefer archetype-matched modded weapons.
+        double hammerForPaladin=ClassBrain.scoreEquipment(ClassBrain.Archetype.PALADIN,"paladins:iron_hammer",6.0);
+        double daggerForPaladin=ClassBrain.scoreEquipment(ClassBrain.Archetype.PALADIN,"rogues:iron_dagger",6.0);
+        assert hammerForPaladin>daggerForPaladin;
+
+        double staffForWizard=ClassBrain.scoreEquipment(ClassBrain.Archetype.WIZARD,"wizards:staff_fire",5.0);
+        double axeForWizard=ClassBrain.scoreEquipment(ClassBrain.Archetype.WIZARD,"minecraft:iron_axe",5.0);
+        assert staffForWizard>axeForWizard;
     }
 }

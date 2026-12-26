@@ -3,6 +3,7 @@ package companion;
 import java.util.*;
 import net.minecraft.block.Blocks;
 import net.minecraft.entity.ItemEntity;
+import net.minecraft.entity.passive.*;
 import net.minecraft.item.Item;
 import net.minecraft.item.Items;
 import net.minecraft.registry.tag.BlockTags;
@@ -13,14 +14,212 @@ import net.minecraft.util.hit.BlockHitResult;
 import net.minecraft.util.math.*;
 
 /**
- * Concrete reusable skills with explicit preconditions, bounded retries, A* navigation,
- * and world/inventory postcondition verification.
+ * Concrete reusable survival, progression, combat-prep, and RPG classbuilding skills.
+ * Every skill has explicit preconditions (canRun), bounded execution, and verified postconditions (isSatisfied).
  */
 final class Skills {
 
     // -------------------------------------------------------------------------
-    // 1. Safe (Non-world-modifying) Skills
+    // 1. Safe (Non-world-modifying) Skills — runnable on any server
     // -------------------------------------------------------------------------
+
+    /**
+     * Escapes flooded caves, ravines, or enclosed pits to open sky.
+     * Phase 1: Swim-capable A* to an actual open-sky surface cell.
+     * Phase 2 (when truly sealed & allowWorldModify): carves an ascending 1x2 staircase upward until sky-visible!
+     */
+    static final class EscapeToSurfaceSkill implements Skill {
+        private int replans, digTicks;
+        private boolean diggingOut;
+        private Direction stairDir=Direction.EAST;
+        private BlockPos digTarget, stepGoal;
+        public String id() { return "escape"; }
+        public String project() { return "Escape to surface"; }
+        public boolean worldModifying() { return false; }
+        /** True if pos is connected to genuine open surface terrain (>=15 sky-visible dry blocks), not a narrow trench or pit. */
+        static boolean onOpenSurface(net.minecraft.client.world.ClientWorld w,BlockPos start) {
+            if(!Walk.safe(w,start) || !w.isSkyVisible(start)) return false;
+            var q=new ArrayDeque<BlockPos>();
+            var seen=new HashSet<BlockPos>();
+            int openSky=0;
+            q.add(start);
+            seen.add(start);
+            while(!q.isEmpty() && seen.size()<60) {
+                var cur=q.remove();
+                if(w.isSkyVisible(cur) && cur.getY()>=start.getY()-1) {
+                    if(++openSky>=16) return true;
+                }
+                for(var d:Direction.Type.HORIZONTAL) {
+                    var adj=cur.offset(d);
+                    for(int dy:new int[]{0,1,-1}) {
+                        var n=adj.up(dy);
+                        if(seen.contains(n) || !Walk.safe(w,n)) continue;
+                        if(dy==1 && !Walk.clear(w,cur.up(2))) continue;
+                        if(dy==-1 && !Walk.clear(w,adj.up(1))) continue;
+                        seen.add(n);
+                        q.add(n);
+                        break;
+                    }
+                }
+            }
+            return false;
+        }
+
+        public boolean canRun(SkillContext ctx) {
+            var pos=ctx.c.player.getBlockPos();
+            return ctx.c.player.isTouchingWater() || !onOpenSurface(ctx.c.world,pos);
+        }
+        public boolean isSatisfied(SkillContext ctx) {
+            var pos=ctx.c.player.getBlockPos();
+            return !ctx.c.player.isTouchingWater() && onOpenSurface(ctx.c.world,pos);
+        }
+        public void onStart(SkillContext ctx) {
+            replans=0; digTicks=0; diggingOut=false; digTarget=null; stepGoal=null;
+            ctx.nav.clear();
+            // Pick staircase direction toward camp if known.
+            if(ctx.home!=null) {
+                int dx=ctx.home.getX()-ctx.c.player.getBlockX();
+                int dz=ctx.home.getZ()-ctx.c.player.getBlockZ();
+                stairDir=Math.abs(dx)>=Math.abs(dz)?(dx>=0?Direction.EAST:Direction.WEST):(dz>=0?Direction.SOUTH:Direction.NORTH);
+            }
+            ctx.intent(project(),"Finding a way out to open sky.");
+            planExit(ctx);
+        }
+        public void onStop(SkillContext ctx) { ctx.c.options.attackKey.setPressed(false); }
+
+        private boolean planExit(SkillContext ctx) {
+            var w=ctx.c.world;
+            var start=ctx.c.player.getBlockPos();
+            var path=Walk.findPath(w,start,p->onOpenSurface(w,p),null,ctx.nav.activeBlocked(),3500,40,true);
+            // Only accept the walk/swim path if it actually reaches open surface terrain!
+            if(!path.isEmpty() && onOpenSurface(w,path.get(path.size()-1))) {
+                ctx.nav.route.clear();
+                ctx.nav.route.addAll(path);
+                return true;
+            }
+            // Otherwise we are sealed inside a cave/trench/pit: carve an ascending staircase until we reach open surface!
+            if(ctx.allowWorldModify) {
+                diggingOut=true;
+                ctx.nav.clear();
+                // If already partway up a dry staircase, walk to the highest reachable dry block first so we keep climbing!
+                var drySteps=Walk.findPath(w,start,p->false,null,ctx.nav.activeBlocked(),200,16,false);
+                BlockPos highest=start;
+                for(var bp:drySteps) if(bp.getY()>highest.getY()) highest=bp;
+                final BlockPos top=highest;
+                if(top.getY()>start.getY()) {
+                    var upPath=Walk.findPath(w,start,p->p.equals(top),top,ctx.nav.activeBlocked(),300,18,false);
+                    ctx.nav.route.addAll(upPath);
+                } else if(ctx.c.player.isTouchingWater()) {
+                    var shore=Walk.findShore(w,start,10);
+                    if(shore!=null) ctx.nav.route.add(shore);
+                }
+                Journal.say("Plan","Boxed in at Y="+start.getY()+" — carving stairs up to open terrain.");
+                return true;
+            }
+            return false;
+        }
+
+        private boolean clearable(SkillContext ctx,BlockPos q) {
+            var w=ctx.c.world;
+            if(!w.isChunkLoaded(q)) return false;
+            var st=w.getBlockState(q);
+            return !st.isAir() && !st.getCollisionShape(w,q).isEmpty() &&
+                st.getHardness(w,q)>=0 && !Walk.hazard(st) && !ctx.isProtected(q);
+        }
+
+        public Status tick(SkillContext ctx) {
+            if(isSatisfied(ctx)) {
+                Journal.say("Memory","Made it back up to open sky at "+ctx.c.player.getBlockPos().toShortString()+".");
+                return Status.SUCCEEDED;
+            }
+            if(!diggingOut) {
+                if(!ctx.nav.active()) {
+                    if(++replans>2 || !planExit(ctx)) return Status.FAILED;
+                    if(diggingOut) return Status.RUNNING;
+                }
+                ctx.label("Escaping to surface  |  "+ctx.nav.remaining()+" steps");
+                var res=ctx.nav.follow(ctx.c,true);
+                if(res==Walk.Navigator.StepResult.STUCK) {
+                    if(++replans>2 || !planExit(ctx)) return Status.FAILED;
+                } else if(res==Walk.Navigator.StepResult.ARRIVED) {
+                    if(isSatisfied(ctx)) return Status.SUCCEEDED;
+                    if(!planExit(ctx)) return Status.FAILED;
+                }
+                return Status.RUNNING;
+            }
+
+            // Staircase digging phase!
+            var p=ctx.c.player;
+            var w=ctx.c.world;
+            if(ctx.nav.active()) {
+                ctx.label("Moving to dry ledge to dig out");
+                ctx.nav.follow(ctx.c,false);
+                return Status.RUNNING;
+            }
+            var cur=p.getBlockPos();
+            if(stepGoal!=null) {
+                if(cur.equals(stepGoal) || p.getPos().distanceTo(Vec3d.ofBottomCenter(stepGoal))<0.55) {
+                    stepGoal=null;
+                    digTicks=0;
+                    if(isSatisfied(ctx)) return Status.SUCCEEDED;
+                } else if(++digTicks<50) {
+                    ctx.label("Climbing escape stairs");
+                    Walk.moveToward(ctx.c,Vec3d.ofBottomCenter(stepGoal),false);
+                    if(p.isOnGround() && stepGoal.getY()>cur.getY()) ctx.c.options.jumpKey.setPressed(true);
+                    return Status.RUNNING;
+                } else {
+                    stepGoal=null;
+                    digTicks=0;
+                }
+            }
+
+            // Pick a safe staircase direction (rotate if fluid is ahead).
+            for(int attempt=0;attempt<4;attempt++) {
+                var ahead=cur.offset(stairDir);
+                boolean wet=Walk.hazard(w.getBlockState(ahead.up(1))) || Walk.hazard(w.getBlockState(ahead.up(2))) ||
+                    Walk.hazard(w.getBlockState(ahead.up(3))) || Walk.hazard(w.getBlockState(cur.up(2)));
+                if(!wet) break;
+                stairDir=stairDir.rotateYClockwise();
+            }
+
+            var ahead=cur.offset(stairDir);
+            // Carve in order: overhead headroom (cur+2y), ahead+1y, ahead+2y, and if ahead+0y is air/empty walk forward instead!
+            BlockPos nextBlock=null;
+            if(clearable(ctx,cur.up(2))) nextBlock=cur.up(2);
+            else if(clearable(ctx,ahead.up(1))) nextBlock=ahead.up(1);
+            else if(clearable(ctx,ahead.up(2))) nextBlock=ahead.up(2);
+            else if(Walk.safe(w,ahead.up(1))) {
+                stepGoal=ahead.up(1);
+                digTicks=0;
+                return Status.RUNNING;
+            } else if(Walk.safe(w,ahead)) {
+                stepGoal=ahead;
+                digTicks=0;
+                return Status.RUNNING;
+            } else if(clearable(ctx,ahead)) {
+                nextBlock=ahead;
+            } else {
+                // Dead-end (e.g. pit drop ahead): rotate staircase direction.
+                stairDir=stairDir.rotateYClockwise();
+                if(++replans>8) return Status.FAILED;
+                return Status.RUNNING;
+            }
+
+            ctx.label("Digging stairs to surface (Y="+cur.getY()+")");
+            ctx.selectBestPickaxe();
+            if(!nextBlock.equals(digTarget)) { digTarget=nextBlock; digTicks=0; }
+            Walk.face(ctx.c,digTarget.toCenterPos());
+            if(ctx.c.crosshairTarget instanceof BlockHitResult hit && hit.getBlockPos().equals(digTarget)) {
+                ctx.c.options.attackKey.setPressed(true);
+                digTicks=0;
+            } else if(++digTicks>45) {
+                // Step slightly toward center of current block for clean line-of-sight.
+                Walk.moveToward(ctx.c,Vec3d.ofBottomCenter(cur),false);
+                if(digTicks>90) { stairDir=stairDir.rotateYClockwise(); digTarget=null; digTicks=0; if(++replans>12) return Status.FAILED; }
+            }
+            return Status.RUNNING;
+        }
+    }
 
     static final class RestSkill implements Skill {
         private int endTick;
@@ -34,7 +233,7 @@ final class Skills {
         public void onStart(SkillContext ctx) {
             ctx.nav.clear();
             endTick=ctx.ticks+durationTicks;
-            ctx.intent(project(),"Pausing for a moment to take in the surroundings.");
+            ctx.intent(project(),"Catching my breath and keeping watch.");
             ctx.label("Resting");
         }
         public Status tick(SkillContext ctx) {
@@ -48,24 +247,22 @@ final class Skills {
         public String id() { return "camp"; }
         public String project() { return "Return to camp"; }
         public boolean worldModifying() { return false; }
-        public boolean canRun(SkillContext ctx) {
-            return ctx.campDistance()>6;
-        }
+        public boolean canRun(SkillContext ctx) { return ctx.campDistance()>3; }
         public boolean isSatisfied(SkillContext ctx) {
             int d=ctx.campDistance();
-            return d>=0 && d<=5;
+            return d>=0 && d<=2;
         }
         public void onStart(SkillContext ctx) {
             replans=0;
             ctx.nav.clear();
             BlockPos anchor=ctx.home!=null?ctx.home:ctx.table;
-            ctx.intent(project(),"Time to head back. My camp is at "+anchor.toShortString()+".");
+            ctx.intent(project(),"Heading back into camp at "+anchor.toShortString()+".");
             planHome(ctx);
         }
         private boolean planHome(SkillContext ctx) {
-            BlockPos anchor=ctx.home!=null?ctx.home.south(3):ctx.table;
+            BlockPos anchor=ctx.home!=null?ctx.home:ctx.table;
             return ctx.nav.plan(ctx.c.world,ctx.c.player.getBlockPos(),
-                q->q.getSquaredDistance(anchor)<=5,anchor,3500,72);
+                q->q.getSquaredDistance(anchor)<=3,anchor,3500,72);
         }
         public Status tick(SkillContext ctx) {
             if(isSatisfied(ctx)) return Status.SUCCEEDED;
@@ -85,8 +282,7 @@ final class Skills {
     }
 
     static final class ExploreAreaSkill implements Skill {
-        private BlockPos target;
-        private BlockPos startPos;
+        private BlockPos target, startPos;
         private int replans;
         public String id() { return "explore"; }
         public String project() { return "Explore area"; }
@@ -105,9 +301,9 @@ final class Skills {
             target=origin.add((int)(Math.cos(angle)*radius),0,(int)(Math.sin(angle)*radius));
             ctx.trips++;
             ctx.intent("Explore near camp",switch(ctx.trips%3) {
-                case 1 -> "I'll head toward "+target.toShortString()+" and look for wildlife.";
-                case 2 -> "I want to see what's on the "+(target.getX()<origin.getX()?"west":"east")+" side.";
-                default -> "I'm going to scout around "+target.toShortString()+".";
+                case 1 -> "Scouting toward "+target.toShortString()+" for ore and wildlife.";
+                case 2 -> "Checking the "+(target.getX()<origin.getX()?"west":"east")+" side of camp.";
+                default -> "Exploring around "+target.toShortString()+".";
             });
             planScout(ctx);
         }
@@ -133,8 +329,106 @@ final class Skills {
         }
     }
 
+    /** Spends Puffish Skills / RPG Series class skill points autonomously for Steve's chosen archetype. */
+    static final class LevelUpSkill implements Skill {
+        private final ClassBrain.Archetype arch;
+        private final int caution;
+        private boolean done;
+        LevelUpSkill(ClassBrain.Archetype arch,int caution) { this.arch=arch; this.caution=caution; }
+        public String id() { return "levelup"; }
+        public String project() { return "Upgrade "+arch.id+" build"; }
+        public boolean worldModifying() { return false; }
+        public boolean canRun(SkillContext ctx) {
+            var tree=ClassBrain.ModBridge.inspectSkillTrees();
+            return tree.totalPointsLeft()>0 && !tree.affordable().isEmpty();
+        }
+        public boolean isSatisfied(SkillContext ctx) { return done; }
+        public void onStart(SkillContext ctx) { done=false; ctx.nav.clear(); }
+        public Status tick(SkillContext ctx) {
+            var tree=ClassBrain.ModBridge.inspectSkillTrees();
+            var pick=ClassBrain.pickBestNode(arch,tree.affordable(),caution);
+            if(pick==null) return Status.FAILED;
+            if(ClassBrain.ModBridge.unlockSkillNode(pick.categoryId(),pick.skillId())) {
+                done=true;
+                String msg="Unlocked "+pick.title()+" ("+pick.categoryTitle()+") for my "+arch.id+" build.";
+                ctx.b.remember(msg);
+                Journal.say("Build",msg);
+                ctx.b.reward(35);
+                return Status.SUCCEEDED;
+            }
+            return Status.FAILED;
+        }
+    }
+
+    /** Hunts a nearby passive food animal when Steve needs food and collects its drops. */
+    static final class HuntFoodSkill implements Skill {
+        private final ClassBrain.Archetype arch;
+        private AnimalEntity prey;
+        private int startMeat, chaseTicks, pickupTicks;
+        HuntFoodSkill(ClassBrain.Archetype arch) { this.arch=arch; }
+        public String id() { return "hunt"; }
+        public String project() { return "Hunt for food"; }
+        public boolean worldModifying() { return false; }
+        public boolean canRun(SkillContext ctx) {
+            return findPrey(ctx)!=null;
+        }
+        public boolean isSatisfied(SkillContext ctx) {
+            return ctx.countRawMeat()>startMeat && pickupTicks>12;
+        }
+        private AnimalEntity findPrey(SkillContext ctx) {
+            var p=ctx.c.player;
+            AnimalEntity best=null;
+            double bestDist=26.0;
+            for(var e:ctx.c.world.getEntities()) {
+                if(!(e instanceof AnimalEntity a) || !a.isAlive() || a.isBaby()) continue;
+                boolean foodMob=a instanceof CowEntity || a instanceof PigEntity || a instanceof SheepEntity ||
+                    a instanceof ChickenEntity || a instanceof RabbitEntity;
+                if(!foodMob) continue;
+                double d=p.distanceTo(a);
+                if(d<bestDist && p.canSee(a)) { bestDist=d; best=a; }
+            }
+            return best;
+        }
+        public void onStart(SkillContext ctx) {
+            prey=findPrey(ctx);
+            startMeat=ctx.countRawMeat();
+            chaseTicks=0; pickupTicks=0;
+            ctx.nav.clear();
+            ctx.intent(project(),"Low on food — hunting nearby wildlife for meat.");
+        }
+        public Status tick(SkillContext ctx) {
+            var p=ctx.c.player;
+            if(prey==null || !prey.isAlive()) {
+                // Collect dropped meat/leather/wool.
+                pickupTicks++;
+                for(var item:ctx.c.world.getEntitiesByClass(ItemEntity.class,p.getBoundingBox().expand(6),e->true)) {
+                    if(item.distanceTo(p)>0.6) Walk.moveToward(ctx.c,item.getPos(),true);
+                    return Status.RUNNING;
+                }
+                return ctx.countRawMeat()>startMeat?Status.SUCCEEDED:Status.FAILED;
+            }
+            if(++chaseTicks>320) return Status.FAILED;
+            ctx.label("Hunting "+prey.getType().getName().getString().toLowerCase(Locale.ROOT));
+            int w=Combat.findBestWeapon(p,arch);
+            if(w>=0) p.getInventory().selectedSlot=w;
+            Walk.face(ctx.c,prey.getEyePos());
+            if(p.distanceTo(prey)<3.1) {
+                if(p.getAttackCooldownProgress(0)>=0.95f) {
+                    ctx.c.interactionManager.attackEntity(p,prey);
+                    p.swingHand(Hand.MAIN_HAND);
+                }
+                return Status.RUNNING;
+            }
+            if(!ctx.nav.active() || chaseTicks%12==0) {
+                ctx.nav.plan(ctx.c.world,p.getBlockPos(),pos->pos.getSquaredDistance(prey.getBlockPos())<=4,prey.getBlockPos(),450,28);
+            }
+            ctx.nav.follow(ctx.c,true);
+            return Status.RUNNING;
+        }
+    }
+
     // -------------------------------------------------------------------------
-    // 2. World-Modifying Survival Skills (gated by ctx.allowWorldModify)
+    // 2. World-Modifying Survival & Thriving Skills (gated by ctx.allowWorldModify)
     // -------------------------------------------------------------------------
 
     static final class HarvestWoodSkill implements Skill {
@@ -144,9 +438,7 @@ final class Skills {
         public String project() { return "Gather timber"; }
         public boolean worldModifying() { return true; }
         public boolean canRun(SkillContext ctx) { return ctx.allowWorldModify; }
-        public boolean isSatisfied(SkillContext ctx) {
-            return ctx.countTag(ItemTags.LOGS)>startLogs && trunk==null;
-        }
+        public boolean isSatisfied(SkillContext ctx) { return ctx.countTag(ItemTags.LOGS)>startLogs && trunk==null; }
         public void onStart(SkillContext ctx) {
             trunk=null; aimTicks=0; replans=0;
             startLogs=ctx.countTag(ItemTags.LOGS);
@@ -154,11 +446,9 @@ final class Skills {
             ctx.intent(project(),"Looking for a nearby tree to chop.");
         }
         public void onStop(SkillContext ctx) { ctx.c.options.attackKey.setPressed(false); }
-
         private boolean searchTree(SkillContext ctx) {
             var p=ctx.c.player.getBlockPos();
             var w=ctx.c.world;
-            // Find nearest reachable standing position adjacent to a 2-high log column.
             final BlockPos[] foundTrunk={null};
             boolean ok=ctx.nav.plan(w,p,pos->{
                 for(var d:Direction.Type.HORIZONTAL) {
@@ -171,12 +461,9 @@ final class Skills {
                 return false;
             },null,6500,64);
             trunk=foundTrunk[0];
-            if(trunk==null) {
-                while(ctx.nav.route.size()>26) ctx.nav.route.removeLast();
-            }
+            if(trunk==null) while(ctx.nav.route.size()>26) ctx.nav.route.removeLast();
             return ok;
         }
-
         public Status tick(SkillContext ctx) {
             if(isSatisfied(ctx)) { ctx.b.reward(25); return Status.SUCCEEDED; }
             var p=ctx.c.player;
@@ -194,11 +481,7 @@ final class Skills {
                 aimTicks=0;
                 return Status.RUNNING;
             }
-            if(++aimTicks>600) {
-                ctx.reject(trunk);
-                trunk=null;
-                return Status.FAILED;
-            }
+            if(++aimTicks>600) { ctx.reject(trunk); trunk=null; return Status.FAILED; }
             for(int dy:new int[]{1,0,2,3,4,5}) {
                 var q=trunk.up(dy);
                 if(!ctx.isLog(q) || p.getEyePos().distanceTo(q.toCenterPos())>4.45) continue;
@@ -215,11 +498,7 @@ final class Skills {
                 if(item.distanceTo(p)>0.55) Walk.moveToward(ctx.c,item.getPos(),false);
                 return Status.RUNNING;
             }
-            if(ctx.countTag(ItemTags.LOGS)>startLogs) {
-                trunk=null;
-                ctx.b.reward(25);
-                return Status.SUCCEEDED;
-            }
+            if(ctx.countTag(ItemTags.LOGS)>startLogs) { trunk=null; ctx.b.reward(25); return Status.SUCCEEDED; }
             if(p.getPos().distanceTo(Vec3d.ofBottomCenter(trunk))>0.7) Walk.moveToward(ctx.c,Vec3d.ofBottomCenter(trunk),false);
             else trunk=null;
             return Status.RUNNING;
@@ -236,9 +515,7 @@ final class Skills {
             return ctx.allowWorldModify && !ctx.hasWorkbench() &&
                 (ctx.count(Items.CRAFTING_TABLE)>0 || ctx.countTag(ItemTags.PLANKS)>=4 || ctx.countTag(ItemTags.LOGS)>=1);
         }
-        public boolean isSatisfied(SkillContext ctx) {
-            return ctx.hasWorkbench() && ctx.b.memory.containsKey("camp");
-        }
+        public boolean isSatisfied(SkillContext ctx) { return ctx.hasWorkbench() && ctx.b.memory.containsKey("camp"); }
         public void onStart(SkillContext ctx) {
             recipeStart=0; placeRetries=0; craftingTable=false;
             ctx.nav.clear();
@@ -293,15 +570,9 @@ final class Skills {
                 return Status.FAILED;
             }
             int planks=ctx.findTagSlot(ItemTags.PLANKS,4);
-            if(planks>=0) {
-                startInventoryCraft(ctx,planks,true);
-                return Status.RUNNING;
-            }
+            if(planks>=0) { startInventoryCraft(ctx,planks,true); return Status.RUNNING; }
             int wood=ctx.findTagSlot(ItemTags.LOGS,1);
-            if(wood>=0) {
-                startInventoryCraft(ctx,wood,false);
-                return Status.RUNNING;
-            }
+            if(wood>=0) { startInventoryCraft(ctx,wood,false); return Status.RUNNING; }
             return Status.FAILED;
         }
         private void startInventoryCraft(SkillContext ctx,int source,boolean bench) {
@@ -319,10 +590,10 @@ final class Skills {
     static final class MineStoneSkill implements Skill {
         private final int targetQuota;
         private BlockPos ore, pillar;
-        private int miningTicks, replans;
+        private int miningTicks, replans, minedBlocks;
         MineStoneSkill(int targetQuota) { this.targetQuota=targetQuota; }
         public String id() { return "mine"; }
-        public String project() { return "Mine cobblestone"; }
+        public String project() { return "Mine stone and ore"; }
         public boolean worldModifying() { return true; }
         public boolean canRun(SkillContext ctx) {
             return ctx.allowWorldModify && ctx.hasPickaxe() && ctx.count(Items.COBBLESTONE)<targetQuota;
@@ -331,9 +602,9 @@ final class Skills {
             return pillar==null && ctx.count(Items.COBBLESTONE)>=targetQuota;
         }
         public void onStart(SkillContext ctx) {
-            ore=null; pillar=null; miningTicks=0; replans=0;
+            ore=null; pillar=null; miningTicks=0; replans=0; minedBlocks=0;
             ctx.nav.clear();
-            ctx.intent(project(),"Mining cobblestone ("+ctx.count(Items.COBBLESTONE)+" / "+targetQuota+").");
+            ctx.intent(project(),"Prospecting for stone, coal, and iron ("+ctx.count(Items.COBBLESTONE)+" / "+targetQuota+").");
         }
         public void onStop(SkillContext ctx) { ctx.c.options.attackKey.setPressed(false); }
 
@@ -342,23 +613,15 @@ final class Skills {
             int count=ctx.count(Items.COBBLESTONE);
             int refY=ctx.table!=null?ctx.table.getY():(ctx.home!=null?ctx.home.getY():p.getBlockY());
 
-            // Always climb out of quarry before finishing or continuing.
             if(pillar!=null || p.getBlockY()<refY-1 && count>0) {
                 ctx.label("Climbing out of the quarry");
                 if(pillar==null) {
                     if(!p.isOnGround()) return Status.RUNNING;
                     pillar=p.getBlockPos();
                 }
-                if(!ctx.c.world.isAir(pillar)) {
-                    pillar=null;
-                    ctx.waitUntil=ctx.ticks+12;
-                    return Status.RUNNING;
-                }
+                if(!ctx.c.world.isAir(pillar)) { pillar=null; ctx.waitUntil=ctx.ticks+12; return Status.RUNNING; }
                 Vec3d base=Vec3d.ofBottomCenter(pillar);
-                if(p.getPos().subtract(base).horizontalLength()>0.21) {
-                    Walk.moveToward(ctx.c,base,false);
-                    return Status.RUNNING;
-                }
+                if(p.getPos().subtract(base).horizontalLength()>0.21) { Walk.moveToward(ctx.c,base,false); return Status.RUNNING; }
                 if(!ctx.select(Items.COBBLESTONE)) { pillar=null; return Status.FAILED; }
                 Walk.face(ctx.c,base);
                 if(ctx.c.crosshairTarget instanceof BlockHitResult hit && hit.getBlockPos().equals(pillar.down()) && hit.getSide()==Direction.UP) {
@@ -371,36 +634,45 @@ final class Skills {
                 return Status.RUNNING;
             }
 
-            if(isSatisfied(ctx)) return Status.SUCCEEDED;
+            if(isSatisfied(ctx) || minedBlocks>=12) return Status.SUCCEEDED;
             if(!ctx.selectBestPickaxe()) return Status.FAILED;
 
             if(ctx.nav.active()) {
-                ctx.label("Prospecting for stone  |  "+ctx.nav.remaining()+" steps");
+                ctx.label("Prospecting for stone/ore  |  "+ctx.nav.remaining()+" steps");
                 if(ctx.nav.follow(ctx.c,true)==Walk.Navigator.StepResult.STUCK) {
                     if(++replans>4) return Status.FAILED;
                 }
                 return Status.RUNNING;
             }
 
-            ctx.label("Mining stone  |  "+count+" / "+targetQuota+" cobblestone");
-            if(ore!=null && !ctx.c.world.getBlockState(ore).isOf(Blocks.STONE)) {
+            ctx.label("Mining  |  "+count+" / "+targetQuota+" cobble");
+            if(ore!=null && ctx.c.world.isAir(ore)) {
                 if(++miningTicks<8) return Status.RUNNING;
-                if(Walk.safe(ctx.c.world,ore) && p.getPos().distanceTo(Vec3d.ofBottomCenter(ore))>0.6 && miningTicks<40) {
+                if(Walk.safe(ctx.c.world,ore) && p.getPos().distanceTo(Vec3d.ofBottomCenter(ore))>0.6 && miningTicks<36) {
                     Walk.moveToward(ctx.c,Vec3d.ofBottomCenter(ore),false);
                     return Status.RUNNING;
                 }
+                minedBlocks++;
                 ore=null; miningTicks=0;
             }
             if(ore==null) {
+                // Prioritize adjacent coal/iron ore first, then stone.
                 for(var d:Direction.Type.HORIZONTAL) {
                     var q=p.getBlockPos().offset(d);
-                    if(ctx.isMineableStone(q)) { ore=q; break; }
-                    if(q.getY()>=refY && ctx.isMineableStone(q.down())) { ore=q.down(); break; }
+                    if(ctx.isValuableOre(q)) { ore=q; break; }
+                    if(ctx.isValuableOre(q.up())) { ore=q.up(); break; }
+                }
+                if(ore==null) {
+                    for(var d:Direction.Type.HORIZONTAL) {
+                        var q=p.getBlockPos().offset(d);
+                        if(ctx.isMineableBlock(q)) { ore=q; break; }
+                        if(q.getY()>=refY && ctx.isMineableBlock(q.down())) { ore=q.down(); break; }
+                    }
                 }
                 if(ore==null) {
                     boolean found=ctx.nav.plan(ctx.c.world,p.getBlockPos(),pos->{
                         for(var d:Direction.Type.HORIZONTAL)
-                            if(ctx.isMineableStone(pos.offset(d)) || pos.getY()>=refY && ctx.isMineableStone(pos.offset(d).down()))
+                            if(ctx.isMineableBlock(pos.offset(d)) || pos.getY()>=refY && ctx.isMineableBlock(pos.offset(d).down()))
                                 return true;
                         return false;
                     },null,4500,48);
@@ -429,9 +701,7 @@ final class Skills {
         public boolean canRun(SkillContext ctx) {
             return ctx.allowWorldModify && !ctx.hasShelter() && ctx.count(Items.COBBLESTONE)>=16;
         }
-        public boolean isSatisfied(SkillContext ctx) {
-            return ctx.hasShelter();
-        }
+        public boolean isSatisfied(SkillContext ctx) { return ctx.hasShelter(); }
         public void onStart(SkillContext ctx) {
             site=null; retries=0; replans=0;
             ctx.nav.clear();
@@ -456,10 +726,7 @@ final class Skills {
                 site=p.getBlockPos();
             }
             Vec3d center=Vec3d.ofBottomCenter(site);
-            if(p.getPos().subtract(center).horizontalLength()>0.19) {
-                Walk.moveToward(ctx.c,center,false);
-                return Status.RUNNING;
-            }
+            if(p.getPos().subtract(center).horizontalLength()>0.19) { Walk.moveToward(ctx.c,center,false); return Status.RUNNING; }
             List<BlockPos> shell=new ArrayList<>(16);
             for(int y=0;y<2;y++) {
                 for(int x:new int[]{-1,1}) for(int z:new int[]{-1,1}) shell.add(site.add(x,y,z));
@@ -495,47 +762,100 @@ final class Skills {
         }
     }
 
-    static final class CraftToolSkill implements Skill {
+    /** Cooks raw meat or smelts raw iron at the camp furnace. */
+    static final class SmeltSkill implements Skill {
+        private int retries, replans, startOutputs;
+        public String id() { return "smelt"; }
+        public String project() { return "Smelt at furnace"; }
+        public boolean worldModifying() { return true; }
+        public boolean canRun(SkillContext ctx) {
+            return ctx.allowWorldModify && ctx.hasFurnace() && ctx.furnace!=null &&
+                (ctx.countRawMeat()>0 || ctx.count(Items.RAW_IRON)>0) && ctx.countFuel()>0;
+        }
+        public boolean isSatisfied(SkillContext ctx) { return currentOutputs(ctx)>startOutputs; }
+        private int currentOutputs(SkillContext ctx) {
+            return ctx.count(Items.IRON_INGOT)+Combat.countSafeFood(ctx.c.player);
+        }
+        public void onStart(SkillContext ctx) {
+            retries=0; replans=0;
+            startOutputs=currentOutputs(ctx);
+            ctx.nav.clear();
+            ctx.intent(project(),"Heading to the furnace to cook food and smelt iron.");
+        }
+        public Status tick(SkillContext ctx) {
+            if(isSatisfied(ctx)) { ctx.b.reward(30); return Status.SUCCEEDED; }
+            var p=ctx.c.player;
+            if(ctx.furnace==null || (ctx.c.world.isChunkLoaded(ctx.furnace) && !ctx.c.world.getBlockState(ctx.furnace).isOf(Blocks.FURNACE)))
+                return Status.FAILED;
+            if(ctx.nav.active()) {
+                ctx.label("Walking to furnace  |  "+ctx.nav.remaining()+" steps");
+                if(ctx.nav.follow(ctx.c,true)==Walk.Navigator.StepResult.STUCK && ++replans>3) return Status.FAILED;
+                return Status.RUNNING;
+            }
+            if(p.getEyePos().distanceTo(ctx.furnace.toCenterPos())>3.8) {
+                if(++replans>4 || !ctx.nav.plan(ctx.c.world,p.getBlockPos(),q->q.getSquaredDistance(ctx.furnace)<=4,ctx.furnace,3000,64))
+                    return Status.FAILED;
+                return Status.RUNNING;
+            }
+            ctx.label("Using the furnace");
+            Walk.face(ctx.c,ctx.furnace.toCenterPos());
+            if(ctx.c.crosshairTarget instanceof BlockHitResult hit && hit.getBlockPos().equals(ctx.furnace)) {
+                ctx.furnaceTicks=0;
+                ctx.c.interactionManager.interactBlock(p,Hand.MAIN_HAND,hit);
+                ctx.waitUntil=ctx.ticks+15;
+            } else if(++retries>40) {
+                return Status.FAILED;
+            }
+            return Status.RUNNING;
+        }
+    }
+
+    /** Crafts tools, melee weapons, shield, iron armor, furnace, and torches at the workbench. */
+    static final class CraftGearSkill implements Skill {
         private final Item product;
-        private int recipeStart, retries, replans;
+        private int recipeStart, retries, replans, startCount;
         private BlockPos placingFurnace;
 
-        CraftToolSkill(Item product) { this.product=product; }
+        CraftGearSkill(Item product) { this.product=product; }
         public String id() { return "craft"; }
-        public String project() {
-            if(product==Items.WOODEN_PICKAXE) return "Craft a wooden pickaxe";
-            if(product==Items.STONE_PICKAXE) return "Craft a stone pickaxe";
-            return "Set up a furnace";
-        }
+        public String project() { return "Craft "+product.getName().getString().toLowerCase(Locale.ROOT); }
         public boolean worldModifying() { return true; }
+
+        private boolean canMakeSticks(SkillContext ctx,int needed) {
+            return ctx.count(Items.STICK)>=needed || ctx.countTag(ItemTags.PLANKS)>=2 || ctx.countTag(ItemTags.LOGS)>=1;
+        }
+        private boolean canHavePlanks(SkillContext ctx,int needed) {
+            return ctx.countTag(ItemTags.PLANKS)>=needed || ctx.countTag(ItemTags.PLANKS)+ctx.countTag(ItemTags.LOGS)*4>=needed;
+        }
 
         public boolean canRun(SkillContext ctx) {
             if(!ctx.allowWorldModify || !ctx.hasWorkbench()) return false;
-            if(product==Items.WOODEN_PICKAXE) {
-                return !ctx.hasPickaxe() &&
-                    (ctx.countTag(ItemTags.PLANKS)>=5 || ctx.countTag(ItemTags.PLANKS)>=3 && ctx.count(Items.STICK)>=2 ||
-                     ctx.countTag(ItemTags.LOGS)>=1 && (ctx.countTag(ItemTags.PLANKS)>=1 || ctx.count(Items.STICK)>=2));
-            }
-            if(product==Items.STONE_PICKAXE) {
-                return ctx.count(Items.STONE_PICKAXE)==0 && ctx.count(Items.COBBLESTONE)>=3 &&
-                    (ctx.count(Items.STICK)>=2 || ctx.countTag(ItemTags.PLANKS)>=2 || ctx.countTag(ItemTags.LOGS)>=1);
-            }
-            if(product==Items.FURNACE) {
-                return !ctx.hasFurnace() && (ctx.count(Items.FURNACE)>0 || ctx.count(Items.COBBLESTONE)>=8);
-            }
+            if(product==Items.WOODEN_PICKAXE) return !ctx.hasPickaxe() && canHavePlanks(ctx,3) && canMakeSticks(ctx,2);
+            if(product==Items.STONE_PICKAXE) return !ctx.hasStoneTierPickaxe() && ctx.count(Items.COBBLESTONE)>=3 && canMakeSticks(ctx,2);
+            if(product==Items.STONE_SWORD) return ctx.count(Items.STONE_SWORD)==0 && ctx.count(Items.IRON_SWORD)==0 && ctx.count(Items.COBBLESTONE)>=2 && canMakeSticks(ctx,1);
+            if(product==Items.IRON_SWORD) return ctx.count(Items.IRON_SWORD)==0 && ctx.count(Items.IRON_INGOT)>=2 && canMakeSticks(ctx,1);
+            if(product==Items.IRON_PICKAXE) return ctx.count(Items.IRON_PICKAXE)==0 && ctx.count(Items.IRON_INGOT)>=3 && canMakeSticks(ctx,2);
+            if(product==Items.SHIELD) return !Combat.isShield(ctx.c.player.getOffHandStack()) && ctx.count(Items.SHIELD)==0 && ctx.count(Items.IRON_INGOT)>=1 && canHavePlanks(ctx,6);
+            if(product==Items.FURNACE) return !ctx.hasFurnace() && (ctx.count(Items.FURNACE)>0 || ctx.count(Items.COBBLESTONE)>=8);
+            if(product==Items.TORCH) return ctx.count(Items.TORCH)<4 && (ctx.count(Items.COAL)>0 || ctx.count(Items.CHARCOAL)>0) && canMakeSticks(ctx,1);
+            if(product==Items.IRON_CHESTPLATE) return ctx.count(Items.IRON_INGOT)>=8 && !ctx.c.player.getInventory().getArmorStack(2).isOf(Items.IRON_CHESTPLATE);
+            if(product==Items.IRON_LEGGINGS) return ctx.count(Items.IRON_INGOT)>=7 && !ctx.c.player.getInventory().getArmorStack(1).isOf(Items.IRON_LEGGINGS);
+            if(product==Items.IRON_HELMET) return ctx.count(Items.IRON_INGOT)>=5 && !ctx.c.player.getInventory().getArmorStack(3).isOf(Items.IRON_HELMET);
+            if(product==Items.IRON_BOOTS) return ctx.count(Items.IRON_INGOT)>=4 && !ctx.c.player.getInventory().getArmorStack(0).isOf(Items.IRON_BOOTS);
             return false;
         }
 
         public boolean isSatisfied(SkillContext ctx) {
             if(product==Items.FURNACE) return ctx.hasFurnace();
-            return ctx.count(product)>0;
+            return ctx.count(product)>startCount;
         }
 
         public void onStart(SkillContext ctx) {
             recipeStart=0; retries=0; replans=0; placingFurnace=null;
+            startCount=ctx.count(product);
             ctx.nav.clear();
             ctx.pendingBenchProduct=product;
-            ctx.intent(project(),"Heading to my workbench at "+ctx.table.toShortString()+".");
+            ctx.intent(project(),"Heading to the workbench to craft "+product.getName().getString().toLowerCase(Locale.ROOT)+".");
         }
 
         public Status tick(SkillContext ctx) {
@@ -548,9 +868,11 @@ final class Skills {
                 ctx.b.reward(45);
                 return Status.SUCCEEDED;
             }
-            if(isSatisfied(ctx)) return Status.SUCCEEDED;
+            if(isSatisfied(ctx)) {
+                ctx.b.reward(25);
+                return Status.SUCCEEDED;
+            }
 
-            // Handle in-inventory stick/plank prerequisite crafting before bench.
             if(recipeStart>0) {
                 ctx.label("Crafting materials");
                 if(ctx.ticks-recipeStart<10) return Status.RUNNING;
@@ -569,14 +891,18 @@ final class Skills {
                 return Status.RUNNING;
             }
 
-            if(product!=Items.FURNACE && ctx.count(Items.STICK)<2) {
+            // Prepare sticks/planks in player inventory before opening bench.
+            int sticksNeeded=(product==Items.WOODEN_PICKAXE || product==Items.STONE_PICKAXE || product==Items.IRON_PICKAXE)?2
+                :(product==Items.STONE_SWORD || product==Items.IRON_SWORD || product==Items.TORCH)?1:0;
+            if(sticksNeeded>0 && ctx.count(Items.STICK)<sticksNeeded) {
                 int planks=ctx.findTagSlot(ItemTags.PLANKS,2);
                 if(planks>=0) { craftInInv(ctx,planks,true); return Status.RUNNING; }
                 int logs=ctx.findTagSlot(ItemTags.LOGS,1);
                 if(logs>=0) { craftInInv(ctx,logs,false); return Status.RUNNING; }
                 return Status.FAILED;
             }
-            if(product==Items.WOODEN_PICKAXE && ctx.countTag(ItemTags.PLANKS)<3) {
+            int planksNeeded=product==Items.SHIELD?6:product==Items.WOODEN_PICKAXE?3:0;
+            if(planksNeeded>0 && ctx.countTag(ItemTags.PLANKS)<planksNeeded) {
                 int logs=ctx.findTagSlot(ItemTags.LOGS,1);
                 if(logs>=0) { craftInInv(ctx,logs,false); return Status.RUNNING; }
                 return Status.FAILED;
@@ -584,33 +910,22 @@ final class Skills {
 
             if(ctx.nav.active()) {
                 ctx.label("Walking to workbench  |  "+ctx.nav.remaining()+" steps");
-                if(ctx.nav.follow(ctx.c,true)==Walk.Navigator.StepResult.STUCK) {
-                    if(++replans>4) return Status.FAILED;
-                }
+                if(ctx.nav.follow(ctx.c,true)==Walk.Navigator.StepResult.STUCK && ++replans>4) return Status.FAILED;
                 return Status.RUNNING;
             }
 
-            // Place crafted furnace near workbench.
             if(product==Items.FURNACE && ctx.count(Items.FURNACE)>0) {
                 ctx.select(Items.FURNACE);
                 ctx.label("Placing furnace");
                 var center=Vec3d.ofBottomCenter(p.getBlockPos());
-                if(center.subtract(p.getPos()).horizontalLength()>0.17) {
-                    Walk.moveToward(ctx.c,center,false);
-                    return Status.RUNNING;
-                }
+                if(center.subtract(p.getPos()).horizontalLength()>0.17) { Walk.moveToward(ctx.c,center,false); return Status.RUNNING; }
                 for(var d:Direction.Type.HORIZONTAL) {
                     var q=p.getBlockPos().offset(d);
                     if(!Walk.safe(ctx.c.world,q) || !ctx.c.world.isAir(q) ||
                        ctx.home!=null && q.getSquaredDistance(ctx.home)<6 ||
                        ctx.rejected.contains(q) || p.getBoundingBox().intersects(new Box(q))) continue;
                     Walk.face(ctx.c,Vec3d.ofBottomCenter(q));
-                    if(++retries>60) {
-                        retries=0;
-                        ctx.reject(q);
-                        Journal.say("Setback","I can't place it here. I'll try another spot.");
-                        return Status.RUNNING;
-                    }
+                    if(++retries>60) { retries=0; ctx.reject(q); return Status.RUNNING; }
                     if(ctx.c.crosshairTarget instanceof BlockHitResult hit && hit.getBlockPos().equals(q.down()) && hit.getSide()==Direction.UP) {
                         placingFurnace=q;
                         ctx.c.interactionManager.interactBlock(p,Hand.MAIN_HAND,hit);
@@ -621,9 +936,7 @@ final class Skills {
                 }
                 if(++replans>4 || !ctx.nav.plan(ctx.c.world,p.getBlockPos(),
                     q->q.getSquaredDistance(ctx.table)<7 && (ctx.home==null || q.getSquaredDistance(ctx.home)>12) && !q.equals(p.getBlockPos()),
-                    ctx.table,1500,24)) {
-                    return Status.FAILED;
-                }
+                    ctx.table,1500,24)) return Status.FAILED;
                 return Status.RUNNING;
             }
 
@@ -633,12 +946,11 @@ final class Skills {
                 return Status.RUNNING;
             }
 
-            ctx.label("Using the workbench");
+            ctx.label("Crafting "+product.getName().getString().toLowerCase(Locale.ROOT));
             ctx.pendingBenchProduct=product;
             Walk.face(ctx.c,ctx.table.toCenterPos());
             if(ctx.c.crosshairTarget instanceof BlockHitResult hit && hit.getBlockPos().equals(ctx.table)) {
-                ctx.benchTicks=0;
-                retries=0;
+                ctx.benchTicks=0; retries=0;
                 ctx.c.interactionManager.interactBlock(p,Hand.MAIN_HAND,hit);
                 ctx.waitUntil=ctx.ticks+12;
             } else if(++retries>30) {

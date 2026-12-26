@@ -26,7 +26,7 @@ public class Probe implements ClientModInitializer {
             Runtime.getRuntime().addShutdownHook(new Thread(()->http.stop(0)));
         } catch(Exception ex) { throw new RuntimeException(ex); }
     }
-    int ticks;
+    int ticks, deadTicks, rearmTick;
     long started;
     Process encoder;
     byte[] rgba;
@@ -56,8 +56,24 @@ public class Probe implements ClientModInitializer {
                 return;
             }
             if(Boolean.getBoolean("steve.demo")) {
-                if(c.world==null || c.player==null || (!live && c.currentScreen!=null)) return;
+                if(c.world==null || c.player==null) return;
+                if(live && c.currentScreen instanceof net.minecraft.client.gui.screen.DeathScreen) {
+                    if(++deadTicks==60) {
+                        System.out.println("DEMO RESPAWNING Steve after Hard-mode death");
+                        c.player.requestRespawn();
+                        deadTicks=0;
+                        rearmTick=ticks+50;
+                    }
+                    return;
+                }
+                deadTicks=0;
+                if(!live && c.currentScreen!=null) return;
                 ticks++;
+                if(live && rearmTick>0 && ticks==rearmTick) {
+                    rearmTick=0;
+                    c.options.setPerspective(net.minecraft.client.option.Perspective.THIRD_PERSON_BACK);
+                    KeyBinding.onKeyPressed(InputUtil.Type.KEYSYM.createFromCode(297));
+                }
                 if(live && ticks%4==0) {
                     try(var shot=net.minecraft.client.util.ScreenshotRecorder.takeScreenshot(c.getFramebuffer())) {
                         picture=shot.getBytes();
