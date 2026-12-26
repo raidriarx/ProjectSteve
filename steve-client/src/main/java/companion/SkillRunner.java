@@ -40,9 +40,16 @@ final class SkillRunner {
         return ctx.ticks<cooldownUntil.getOrDefault(id,0);
     }
 
+    String activeSkillId() { return active==null?"idle":active.id(); }
+    boolean isIdleExpected() {
+        return active instanceof Skills.RestSkill || active instanceof Skills.SleepSkill ||
+               active instanceof Skills.SmeltSkill || active instanceof Skills.CraftGearSkill ||
+               active instanceof Skills.DynamicCraftSkill;
+    }
+
     /** Returns only actions whose real-world preconditions are currently satisfiable. */
     List<String> availableActions(ClassBrain.Archetype arch,int caution) {
-        var actions=new ArrayList<>(List.of("continue","rest","explore"));
+        var actions=new ArrayList<>(List.of("continue","rest","explore","head"));
         if(ctx.campDistance()>8) actions.add("camp");
         if(new Skills.SleepSkill().canRun(ctx)) actions.add("sleep");
         if(new Skills.LevelUpSkill(arch,caution).canRun(ctx)) actions.add("levelup");
@@ -50,18 +57,19 @@ final class SkillRunner {
         if(wantHunt && new Skills.HuntFoodSkill(arch).canRun(ctx)) actions.add("hunt");
         if(ctx.allowWorldModify && ctx.hasShelter()) {
             Skill craft=nextCraftSkill();
-            if(craft!=null && craft.canRun(ctx)) actions.add("craft");
+            if(craft!=null && craft.canRun(ctx) || !RecipeEngine.craftableNow(ctx.c,1).isEmpty()) actions.add("craft");
             if(new Skills.SmeltSkill().canRun(ctx)) actions.add("smelt");
             if(ctx.hasPickaxe() && ctx.count(Items.COBBLESTONE)<16) actions.add("mine");
         }
         return actions;
     }
 
-    /** Routes a validated model choice into a Skill if its preconditions hold. */
-    boolean direct(String action,ClassBrain.Archetype arch,int caution) {
-        // Never interrupt an active cave/pit escape with a routine explore/rest choice!
-        if(active instanceof Skills.EscapeToSurfaceSkill) return false;
+    /** Routes a validated model choice (with optional target!) into a Skill if its preconditions hold. */
+    boolean direct(String action,String target,ClassBrain.Archetype arch,int caution,boolean forceBreakLoop) {
+        // Protect cave/water escape from routine explore, UNLESS Qwen explicitly breaks a loop with "head" or "rest"!
+        if(active instanceof Skills.EscapeToSurfaceSkill && !forceBreakLoop && !"head".equals(action)) return false;
         Skill candidate=switch(action) {
+            case "head" -> new Skills.HeadDirectionSkill(target);
             case "rest" -> new Skills.RestSkill(240);
             case "camp" -> new Skills.ReturnToCampSkill();
             case "sleep" -> new Skills.SleepSkill();
@@ -70,7 +78,14 @@ final class SkillRunner {
             case "hunt" -> new Skills.HuntFoodSkill(arch);
             case "smelt" -> new Skills.SmeltSkill();
             case "mine" -> new Skills.MineStoneSkill(Math.max(8,ctx.count(Items.COBBLESTONE)+8));
-            case "craft" -> nextCraftSkill();
+            case "craft" -> {
+                if(target!=null && !target.isBlank()) {
+                    var item=RecipeEngine.resolveItem(target);
+                    var plan=RecipeEngine.findCraftableRecipe(ctx.c,item);
+                    if(plan!=null) yield new Skills.DynamicCraftSkill(plan);
+                }
+                yield nextCraftSkill();
+            }
             default -> null;
         };
         if(candidate==null || !candidate.canRun(ctx)) return false;
@@ -188,12 +203,11 @@ final class SkillRunner {
         return new Skills.RestSkill(160);
     }
 
-    void tick(Needs needs,ClassBrain.Archetype arch) {
+    void tick(Needs needs,ClassBrain.Archetype arch,LoopWatch loopWatch,int seconds) {
         ctx.ticks++;
         ctx.c.options.attackKey.setPressed(false);
         if(ctx.c.player.currentScreenHandler!=ctx.c.player.playerScreenHandler) return;
         ctx.loadLandmarks();
-        // Periodically auto-equip better armor & offhand shield.
         if(ctx.ticks%40==0 && Combat.autoEquipGear(ctx.c,arch)) {
             ctx.waitUntil=ctx.ticks+8;
             return;
@@ -205,8 +219,10 @@ final class SkillRunner {
 
         if(active==null) {
             active=pickNextSkill(needs,arch);
-            if(active!=null) active.onStart(ctx);
-            else return;
+            if(active!=null) {
+                loopWatch.recordAction(seconds,active.id());
+                active.onStart(ctx);
+            } else return;
         }
 
         var status=active.tick(ctx);
@@ -216,12 +232,15 @@ final class SkillRunner {
             active=null;
             ctx.waitUntil=ctx.ticks+25;
         } else if(status==Skill.Status.FAILED) {
-            int count=failures.merge(active.id(),1,Integer::sum);
+            String failedId=active.id();
+            String failedProj=active.project().toLowerCase(Locale.ROOT);
+            int count=failures.merge(failedId,1,Integer::sum);
             int backoff=Math.min(600,120*(1<<Math.min(2,count-1)));
-            cooldownUntil.put(active.id(),ctx.ticks+backoff);
+            cooldownUntil.put(failedId,ctx.ticks+backoff);
+            loopWatch.recordFailure(seconds,failedId,failedProj);
             if(ctx.ticks-lastSetbackLog>=300) {
                 lastSetbackLog=ctx.ticks;
-                Journal.say("Setback","Couldn't finish "+active.project().toLowerCase(Locale.ROOT)+". Adapting plan.");
+                Journal.say("Setback","Couldn't finish "+failedProj+". Adapting plan.");
             }
             active.onStop(ctx);
             active=null;

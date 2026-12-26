@@ -1,6 +1,8 @@
 """Continuous third-person gameplay with read-only local viewer for this Windows development machine."""
 import os
 import subprocess
+import threading
+import time
 from _launcher import JAVAW, ROOT, SERVER_JAR, client_cmd, prepare_client, prepare_server, wait_for_server
 
 PORT = 25893
@@ -28,7 +30,24 @@ if os.environ.get("STEVE_VISION", "").lower() in ("1", "true", "yes"):
 if os.environ.get("STEVE_MODEL"):
     jvm_args.append(f"-Dsteve.model={os.environ['STEVE_MODEL']}")
 
+def watch_server_commands(srv: subprocess.Popen, cmd_file):
+    while srv.poll() is None:
+        if cmd_file.is_file():
+            try:
+                lines = cmd_file.read_text(encoding="utf-8-sig").splitlines()
+                cmd_file.unlink(missing_ok=True)
+                for line in lines:
+                    line = line.strip()
+                    if line and srv.stdin:
+                        srv.stdin.write((line + "\n").encode("utf-8"))
+                        srv.stdin.flush()
+            except OSError:
+                pass
+        time.sleep(0.5)
+
+
 server_log = server / "live-console.txt"
+cmd_file = server / "cmd.live"
 with server_log.open("w") as log:
     srv = subprocess.Popen(
         [JAVAW, "-Xmx2G", "-jar", SERVER_JAR, "nogui"],
@@ -36,6 +55,7 @@ with server_log.open("w") as log:
     )
     try:
         wait_for_server(srv, server_log)
+        threading.Thread(target=watch_server_commands, args=(srv, cmd_file), daemon=True).start()
         with (client / "live-console.txt").open("w") as out:
             run = subprocess.run(
                 client_cmd(JAVAW, "3G", jvm_args, game, loader, client, "Steve", 1280, 720, PORT),

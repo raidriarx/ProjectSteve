@@ -27,6 +27,7 @@ final class SkillContext {
 
     BlockPos home, table, furnace, bed;
     Item pendingBenchProduct=Items.WOODEN_PICKAXE;
+    RecipeEngine.RecipePlan pendingDynamicRecipe;
     int benchTicks, furnaceTicks;
     int ticks, waitUntil, trips;
     String phase="";
@@ -242,10 +243,24 @@ final class SkillContext {
         if(!c.player.currentScreenHandler.getCursorStack().isEmpty()) click(source,0,SlotActionType.PICKUP);
     }
 
-    /** Handles 3x3 CraftingScreen interaction for tools, weapons, shield, armor, furnace, and torches. */
+    /** Handles 3x3 CraftingScreen interaction (dynamic RecipeManager plan OR built-in survival recipes). */
     void handleCraftingBench() {
         if(!(c.player.currentScreenHandler instanceof CraftingScreenHandler h)) return;
         benchTicks++;
+        if(pendingDynamicRecipe!=null) {
+            if(benchTicks==10) RecipeEngine.fillCraftingGrid(this,pendingDynamicRecipe);
+            if(benchTicks>=28 && !h.getSlot(0).getStack().isEmpty()) {
+                var craftedName=h.getSlot(0).getStack().getName().getString().toLowerCase(Locale.ROOT);
+                click(0,0,SlotActionType.QUICK_MOVE);
+                System.out.println("OUTING crafted (dynamic) "+craftedName);
+                Journal.say("Crafted","I crafted "+craftedName+" using the recipe book.");
+                pendingDynamicRecipe=null;
+                c.player.closeHandledScreen();
+                return;
+            }
+            if(benchTicks>=48) { pendingDynamicRecipe=null; c.player.closeHandledScreen(); }
+            return;
+        }
         if(benchTicks==10) {
             if(pendingBenchProduct==Items.FURNACE) distribute(findSlot(Items.COBBLESTONE),1,2,3,4,6,7,8,9);
             else if(pendingBenchProduct==Items.STONE_PICKAXE) distribute(findSlot(Items.COBBLESTONE),1,2,3);

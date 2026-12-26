@@ -29,6 +29,7 @@ public final class Steve implements ClientModInitializer {
     private final MinecraftClient c=MinecraftClient.getInstance();
     private Brain b;
     private Needs needs=new Needs();
+    private LoopWatch loopWatch=new LoopWatch();
     private ClassBrain.Archetype archetype=ClassBrain.Archetype.PALADIN;
     private SkillRunner skills;
     private final Walk.Navigator tacticalNav=new Walk.Navigator();
@@ -47,7 +48,7 @@ public final class Steve implements ClientModInitializer {
     private final Deque<String> recentCaptions=new ArrayDeque<>();
     private final List<String> nearbyEntities=new ArrayList<>();
     private String sight="";
-    private boolean answering;
+    private boolean answering, breakingLoop;
     private int nextIdea=3;
     private String memory="";
     private KeyBinding toggle;
@@ -138,10 +139,28 @@ public final class Steve implements ClientModInitializer {
         return List.copyOf(found);
     }
 
+    private String terrainKind() {
+        var p=c.player;
+        var pos=p.getBlockPos();
+        if(p.isTouchingWater() && c.world.isSkyVisible(pos)) return "open_water";
+        if(!c.world.isSkyVisible(pos)) return "underground_or_roofed";
+        if(Skills.EscapeToSurfaceSkill.onOpenSurface(c.world,pos)) return "open_land";
+        return "narrow_ledge_or_pit";
+    }
+
+    private String campDirection() {
+        BlockPos anchor=skills!=null?(skills.ctx.home!=null?skills.ctx.home:skills.ctx.table):null;
+        if(anchor==null) return "unknown";
+        var p=c.player.getBlockPos();
+        return LoopWatch.bearingTo(p.getX(),p.getZ(),anchor.getX(),anchor.getZ());
+    }
+
     boolean think(String msg) {
         if(thought!=null) return false;
-        answering=!msg.isEmpty();
-        if(!msg.isEmpty()) log("rxdr: "+msg);
+        boolean isLoop=msg.startsWith("LOOP_ALERT:");
+        answering=!msg.isEmpty() && !isLoop;
+        breakingLoop=isLoop;
+        if(answering) log("rxdr: "+msg);
         var p=c.player;
         var pos=p.getBlockPos();
         String biome=c.world.getBiome(pos).getKey().map(k->k.getValue().getPath()).orElse("unknown");
@@ -155,14 +174,19 @@ public final class Steve implements ClientModInitializer {
         var context=new LinkedHashMap<String,Object>();
         context.put("addressed",answering);
         context.put("event",msg.isEmpty()?"autonomous_check":msg);
+        if(!loopWatch.activeAlert.isEmpty()) context.put("loopAlert",loopWatch.activeAlert);
+        var fails=loopWatch.recentFailureSummary();
+        if(!fails.isEmpty()) context.put("recentFailures",fails);
         if(!conversation.isEmpty()) context.put("chat",List.copyOf(conversation));
         context.put("worldMode",c.world.getDifficulty().getName());
         context.put("day",c.world.getTimeOfDay()/24000+1);
         context.put("dayPhase",dayPhase(c.world.getTimeOfDay()));
         context.put("weather",weather);
         context.put("biome",biome);
+        context.put("terrain",terrainKind());
         context.put("position",pos.toShortString());
         context.put("campDistance",campDist);
+        context.put("campDirection",campDirection());
         context.put("shelter",b.memory.getProperty("shelter","none"));
         context.put("hasFurnace",b.memory.containsKey("furnace"));
         context.put("hasBed",b.memory.containsKey("bed"));
@@ -179,6 +203,8 @@ public final class Steve implements ClientModInitializer {
         context.put("needs",needs.toMap());
         context.put("classBuild",archetype.id);
         context.put("skillPoints",tree.totalPointsLeft());
+        var craftable=RecipeEngine.craftableNow(c,10);
+        if(!craftable.isEmpty()) context.put("craftableNow",craftable);
         if(!tree.affordable().isEmpty()) {
             context.put("affordableNodes",tree.affordable().stream().limit(4).map(ClassBrain.SkillNodeCandidate::summary).toList());
         }
@@ -217,28 +243,32 @@ public final class Steve implements ClientModInitializer {
     void finishThought() {
         if(thought==null || !thought.isDone()) return;
         boolean wasAnswering=answering;
+        boolean wasLoopBreak=breakingLoop;
         answering=false;
+        breakingLoop=false;
         try {
             var idea=thought.join();
             Journal.model="Online";
             boolean danger=combat!=null && combat.danger();
-            if(danger || b.tagging || b.seconds<b.quietUntil || b.act==EAT) return;
+            if(danger && !wasLoopBreak || b.tagging || b.seconds<b.quietUntil || b.act==EAT) return;
             if(!idea.journal().isBlank() && !isDuplicateCaption(idea.journal())) {
                 recentCaptions.addLast(idea.journal());
                 while(recentCaptions.size()>4) recentCaptions.removeFirst();
                 Journal.say("Qwen3-VL 4B",idea.journal());
             }
             if(wasAnswering && !idea.speech().isBlank()) b.line=idea.speech();
+            if(wasLoopBreak) loopWatch.clearAlert();
             switch(idea.action()) {
-                case "mine","camp","craft","hunt","smelt","levelup","sleep" -> {
-                    if(skills!=null && skills.direct(idea.action(),archetype,needs.caution)) b.choose(SCOUT,16);
+                case "head","mine","camp","craft","hunt","smelt","levelup","sleep" -> {
+                    if(skills!=null && skills.direct(idea.action(),idea.target(),archetype,needs.caution,wasLoopBreak))
+                        b.choose(SCOUT,18);
                 }
                 case "explore" -> {
-                    if(skills!=null) skills.direct("explore",archetype,needs.caution);
+                    if(skills!=null) skills.direct("explore",idea.target(),archetype,needs.caution,wasLoopBreak);
                     b.choose(SCOUT,14);
                 }
                 case "rest" -> {
-                    if(skills!=null) skills.direct("rest",archetype,needs.caution);
+                    if(skills!=null) skills.direct("rest","",archetype,needs.caution,wasLoopBreak);
                     b.choose(REST,12);
                 }
                 case "visit" -> { if(friend!=null) { if(skills!=null) skills.stopActive(); b.choose(VISIT,8); } }
@@ -299,6 +329,7 @@ public final class Steve implements ClientModInitializer {
             b=new Brain(FabricLoader.getInstance().getConfigDir().resolve("steve/"+name+"-"+Integer.toHexString(server.hashCode())+".properties"));
             needs=new Needs();
             needs.load(b.memory);
+            loopWatch=new LoopWatch();
             archetype=ClassBrain.Archetype.parse(b.memory.getProperty("archetype","paladin"));
             Journal.start(); nextIdea=3; lastHealth=c.player.getHealth();
             memory=b.memory.getProperty("last","");
@@ -386,7 +417,7 @@ public final class Steve implements ClientModInitializer {
             ((skills.ctx.allowWorldModify && !skills.ctx.hasShelter()) ||
              b.act==SCOUT ||
              ((skills.hasActiveSkill() || skills.isResting()) && b.act==REST));
-        if(useSkills) skills.tick(needs,archetype);
+        if(useSkills) skills.tick(needs,archetype,loopWatch,b.seconds);
         else act();
     }
 
@@ -445,8 +476,20 @@ public final class Steve implements ClientModInitializer {
         if(combat.danger() && shouldEvade) evadeUntil=Math.max(evadeUntil,ticks+80);
         b.tick(new Brain.Scene(d,combat.danger(),shouldEvade,
             hungryOrHeal,combat.foodSlot()>=0,sight,d<8,animal!=null && p.distanceTo(animal)<5));
+
+        // Self-monitoring: sample position & state into LoopWatch every second; immediately wake Qwen if stuck in a loop!
+        boolean idleExpected=b.act==REST || b.act==EAT || p.isSleeping() || (skills!=null && skills.isIdleExpected());
+        loopWatch.recordPosition(b.seconds,p.getX(),p.getY(),p.getZ(),p.isTouchingWater(),idleExpected);
+        if(b.act==EVADE || b.act==DEFEND) loopWatch.recordAction(b.seconds,b.act.name().toLowerCase(Locale.ROOT));
+        String alert=loopWatch.check(b.seconds,terrainKind(),campDirection());
+
         finishThought();
-        if(b.seconds>=nextIdea && !combat.danger() && !b.tagging && b.seconds>=b.quietUntil) think("");
+        if(!alert.isEmpty() && thought==null && !b.tagging && b.seconds>=b.quietUntil) {
+            Journal.say("Self-Check","Loop detected — asking Qwen to pick a new approach.");
+            think("LOOP_ALERT: "+alert);
+        } else if(b.seconds>=nextIdea && !combat.danger() && !b.tagging && b.seconds>=b.quietUntil) {
+            think("");
+        }
 
         String latest=b.memory.getProperty("last","");
         if(!memory.equals(latest)) { Journal.say("Memory",latest); memory=latest; }

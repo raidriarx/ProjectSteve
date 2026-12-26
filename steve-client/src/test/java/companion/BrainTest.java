@@ -11,6 +11,7 @@ public class BrainTest {
         testAStarPathfinding();
         testNeedsAndAdaptation();
         testClassBrainScoring();
+        testLoopWatchSelfDetection();
         System.out.println("Companion tests passed");
     }
 
@@ -56,8 +57,8 @@ public class BrainTest {
         var bad=Mind.parse("{\"action\":\"op\",\"speech\":\"/kill\",\"journal\":\"ok\"}");
         assert bad.action().equals("continue") && bad.speech().isEmpty() && bad.journal().equals("ok");
 
-        var thought=Mind.parse("<think>internal reasoning</think>\n{\"action\":\"levelup\",\"speech\":\"\",\"journal\":\"Spending a skill point on Paladin.\"}");
-        assert thought.action().equals("levelup") && thought.journal().contains("Paladin");
+        var thought=Mind.parse("<think>internal reasoning</think>\n{\"action\":\"head\",\"target\":\"land\",\"speech\":\"\",\"journal\":\"Swimming east toward shore to break out of the ocean.\"}");
+        assert thought.action().equals("head") && thought.target().equals("land") && thought.journal().contains("shore");
 
         assert Mind.similar("Scout's eye on camp.", "Scout\u2019s eye on camp.");
         assert Mind.similar("Heading back to shelter at camp now.", "Heading back to shelter at camp.");
@@ -178,5 +179,37 @@ public class BrainTest {
         double staffForWizard=ClassBrain.scoreEquipment(ClassBrain.Archetype.WIZARD,"wizards:staff_fire",5.0);
         double axeForWizard=ClassBrain.scoreEquipment(ClassBrain.Archetype.WIZARD,"minecraft:iron_axe",5.0);
         assert staffForWizard>axeForWizard;
+    }
+
+    private static void testLoopWatchSelfDetection() {
+        // 1. Ocean drift detection.
+        LoopWatch lw=new LoopWatch();
+        String alert="";
+        for(int s=1;s<=14;s++) {
+            lw.recordPosition(s,-20-s,62,230,true,false);
+            alert=lw.check(s,"open_water","east (200m)");
+            if(!alert.isEmpty()) break;
+        }
+        assert alert.contains("ADRIFT_IN_OCEAN") : "Expected ADRIFT_IN_OCEAN alert, got: "+alert;
+
+        // 2. ABAB state ping-pong detection.
+        LoopWatch lw2=new LoopWatch();
+        lw2.recordAction(1,"evade");
+        lw2.recordAction(4,"camp");
+        lw2.recordAction(7,"evade");
+        lw2.recordAction(10,"camp");
+        String ping=lw2.check(12,"open_land","east (40m)");
+        assert ping.contains("STATE_PINGPONG") : "Expected STATE_PINGPONG alert, got: "+ping;
+
+        // 3. Repeated failure detection.
+        LoopWatch lw3=new LoopWatch();
+        lw3.recordFailure(5,"escape","no path");
+        lw3.recordFailure(15,"escape","no path");
+        String rep=lw3.check(16,"narrow_ledge_or_pit","north (30m)");
+        assert rep.contains("REPEATED_FAILURE") : "Expected REPEATED_FAILURE alert, got: "+rep;
+
+        // 4. Compass bearing helper.
+        assert LoopWatch.bearingTo(0,0,100,0).startsWith("east");
+        assert LoopWatch.bearingTo(0,0,0,-80).startsWith("north");
     }
 }

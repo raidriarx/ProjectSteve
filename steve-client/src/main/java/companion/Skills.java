@@ -24,13 +24,129 @@ final class Skills {
     // -------------------------------------------------------------------------
 
     /**
+     * Universal directional travel & open-ocean swim recovery skill.
+     * Supports targets: "land", "camp", "north", "south", "east", "west", "ne", "nw", "se", "sw".
+     * Works across arbitrarily wide oceans (no 48-block A* limit!) and smoothly steps ashore onto dry land.
+     */
+    static final class HeadDirectionSkill implements Skill {
+        private final String targetDir;
+        private int travelTicks;
+        private Vec3d heading;
+        private BlockPos landSpot;
+        HeadDirectionSkill(String targetDir) {
+            this.targetDir=(targetDir==null || targetDir.isBlank())?"land":targetDir.toLowerCase(Locale.ROOT).strip();
+        }
+        public String id() { return "head"; }
+        public String project() { return "Head toward "+targetDir; }
+        public boolean worldModifying() { return false; }
+        public boolean canRun(SkillContext ctx) { return true; }
+        public boolean isSatisfied(SkillContext ctx) {
+            var p=ctx.c.player;
+            if("land".equals(targetDir)) return !p.isTouchingWater() && EscapeToSurfaceSkill.onOpenSurface(ctx.c.world,p.getBlockPos());
+            if("camp".equals(targetDir)) return ctx.campDistance()>=0 && ctx.campDistance()<=6;
+            return travelTicks>=260;
+        }
+
+        /** Scans 8 compass rays up to 72 blocks to find the nearest dry Walk.safe() shore block. */
+        static BlockPos scanNearestLand(net.minecraft.client.world.ClientWorld w,BlockPos origin) {
+            double[][] dirs={{1,0},{-1,0},{0,1},{0,-1},{0.707,0.707},{-0.707,0.707},{0.707,-0.707},{-0.707,-0.707}};
+            BlockPos best=null;
+            double bestDist=Double.POSITIVE_INFINITY;
+            for(double[] d:dirs) {
+                for(int r=4;r<=72;r+=3) {
+                    int x=origin.getX()+(int)Math.round(d[0]*r);
+                    int z=origin.getZ()+(int)Math.round(d[1]*r);
+                    if(!w.isChunkLoaded(new BlockPos(x,64,z))) break;
+                    int topY=w.getTopY(net.minecraft.world.Heightmap.Type.MOTION_BLOCKING_NO_LEAVES,x,z);
+                    var cand=new BlockPos(x,topY,z);
+                    if(Walk.safe(w,cand) && !w.getBlockState(cand.down()).isOf(Blocks.WATER)) {
+                        double dist=origin.getSquaredDistance(cand);
+                        if(dist<bestDist) { bestDist=dist; best=cand; }
+                        break;
+                    }
+                }
+            }
+            return best;
+        }
+
+        public void onStart(SkillContext ctx) {
+            travelTicks=0; landSpot=null;
+            ctx.nav.clear();
+            var p=ctx.c.player.getBlockPos();
+            if("land".equals(targetDir)) {
+                landSpot=scanNearestLand(ctx.c.world,p);
+            }
+            if(landSpot!=null) {
+                heading=Vec3d.ofBottomCenter(landSpot).subtract(ctx.c.player.getPos()).normalize();
+            } else if("camp".equals(targetDir) || ("land".equals(targetDir) && (ctx.home!=null || ctx.table!=null))) {
+                BlockPos anchor=ctx.home!=null?ctx.home:ctx.table;
+                if(anchor!=null) heading=Vec3d.ofBottomCenter(anchor).subtract(ctx.c.player.getPos()).normalize();
+            }
+            if(heading==null) {
+                heading=switch(targetDir) {
+                    case "north","n" -> new Vec3d(0,0,-1);
+                    case "south","s" -> new Vec3d(0,0,1);
+                    case "east","e" -> new Vec3d(1,0,0);
+                    case "west","w" -> new Vec3d(-1,0,0);
+                    case "ne","northeast" -> new Vec3d(0.707,0,-0.707);
+                    case "nw","northwest" -> new Vec3d(-0.707,0,-0.707);
+                    case "se","southeast" -> new Vec3d(0.707,0,0.707);
+                    case "sw","southwest" -> new Vec3d(-0.707,0,0.707);
+                    default -> new Vec3d(1,0,0);
+                };
+            }
+            ctx.intent(project(),"Heading "+targetDir+(landSpot!=null?" (spotted dry land at "+landSpot.toShortString()+")":"")+".");
+        }
+
+        public Status tick(SkillContext ctx) {
+            if(isSatisfied(ctx)) return Status.SUCCEEDED;
+            if(++travelTicks>480) return Status.SUCCEEDED;
+            var p=ctx.c.player;
+            // While in open water, periodically check if dry shore came into range!
+            if(p.isTouchingWater()) {
+                if(travelTicks%30==0) {
+                    var spotted=scanNearestLand(ctx.c.world,p.getBlockPos());
+                    if(spotted!=null) {
+                        landSpot=spotted;
+                        heading=Vec3d.ofBottomCenter(landSpot).subtract(p.getPos()).normalize();
+                    }
+                }
+                Vec3d steerTarget=landSpot!=null?Vec3d.ofBottomCenter(landSpot):p.getPos().add(heading.x*24,0,heading.z*24);
+                ctx.label("Swimming toward "+(landSpot!=null?"shore ("+Math.round(p.getPos().distanceTo(steerTarget))+"m)":targetDir));
+                Walk.moveToward(ctx.c,steerTarget,true);
+                // Keep afloat smoothly on ocean surface!
+                ctx.c.options.jumpKey.setPressed(true);
+                return Status.RUNNING;
+            }
+            // On dry land: use A* along our chosen heading!
+            if(!ctx.nav.active()) {
+                BlockPos goalPos=landSpot!=null?landSpot:
+                    ("camp".equals(targetDir) && (ctx.home!=null || ctx.table!=null))?(ctx.home!=null?ctx.home:ctx.table):
+                    p.getBlockPos().add((int)Math.round(heading.x*26),0,(int)Math.round(heading.z*26));
+                if(!ctx.nav.plan(ctx.c.world,p.getBlockPos(),q->q.getSquaredDistance(goalPos)<=16,goalPos,2200,48)) {
+                    return Status.FAILED;
+                }
+            }
+            ctx.label("Heading "+targetDir+"  |  "+ctx.nav.remaining()+" steps");
+            var res=ctx.nav.follow(ctx.c,true);
+            if(res==Walk.Navigator.StepResult.STUCK) return Status.FAILED;
+            if(res==Walk.Navigator.StepResult.ARRIVED) {
+                landSpot=null;
+                if(isSatisfied(ctx)) return Status.SUCCEEDED;
+            }
+            return Status.RUNNING;
+        }
+    }
+
+    /**
      * Escapes flooded caves, ravines, or enclosed pits to open sky.
-     * Phase 1: Swim-capable A* to an actual open-sky surface cell.
-     * Phase 2 (when truly sealed & allowWorldModify): carves an ascending 1x2 staircase upward until sky-visible!
+     * - If in OPEN WATER (sky visible): NEVER digs! Delegates cleanly to open-ocean swim-to-shore.
+     * - If underground/trench: swim-capable A* to open surface, or carves 1x2 staircase upward.
      */
     static final class EscapeToSurfaceSkill implements Skill {
         private int replans, digTicks;
-        private boolean diggingOut;
+        private boolean diggingOut, openWaterSwim;
+        private HeadDirectionSkill swimHelper;
         private Direction stairDir=Direction.EAST;
         private BlockPos digTarget, stepGoal;
         public String id() { return "escape"; }
@@ -74,15 +190,14 @@ final class Skills {
             return !ctx.c.player.isTouchingWater() && onOpenSurface(ctx.c.world,pos);
         }
         public void onStart(SkillContext ctx) {
-            replans=0; digTicks=0; diggingOut=false; digTarget=null; stepGoal=null;
+            replans=0; digTicks=0; diggingOut=false; openWaterSwim=false; swimHelper=null; digTarget=null; stepGoal=null;
             ctx.nav.clear();
-            // Pick staircase direction toward camp if known.
             if(ctx.home!=null) {
                 int dx=ctx.home.getX()-ctx.c.player.getBlockX();
                 int dz=ctx.home.getZ()-ctx.c.player.getBlockZ();
                 stairDir=Math.abs(dx)>=Math.abs(dz)?(dx>=0?Direction.EAST:Direction.WEST):(dz>=0?Direction.SOUTH:Direction.NORTH);
             }
-            ctx.intent(project(),"Finding a way out to open sky.");
+            ctx.intent(project(),"Finding a way out to open land.");
             planExit(ctx);
         }
         public void onStop(SkillContext ctx) { ctx.c.options.attackKey.setPressed(false); }
@@ -90,18 +205,23 @@ final class Skills {
         private boolean planExit(SkillContext ctx) {
             var w=ctx.c.world;
             var start=ctx.c.player.getBlockPos();
+            // CRITICAL: In open sky water (ocean/river/lake), NEVER dig stairs — swim straight to nearest dry land/camp!
+            if(ctx.c.player.isTouchingWater() && w.isSkyVisible(start)) {
+                openWaterSwim=true;
+                swimHelper=new HeadDirectionSkill("land");
+                swimHelper.onStart(ctx);
+                return true;
+            }
             var path=Walk.findPath(w,start,p->onOpenSurface(w,p),null,ctx.nav.activeBlocked(),3500,40,true);
-            // Only accept the walk/swim path if it actually reaches open surface terrain!
             if(!path.isEmpty() && onOpenSurface(w,path.get(path.size()-1))) {
                 ctx.nav.route.clear();
                 ctx.nav.route.addAll(path);
                 return true;
             }
-            // Otherwise we are sealed inside a cave/trench/pit: carve an ascending staircase until we reach open surface!
+            // Truly sealed inside an underground cave/trench/pit: carve ascending stairs to open terrain!
             if(ctx.allowWorldModify) {
                 diggingOut=true;
                 ctx.nav.clear();
-                // If already partway up a dry staircase, walk to the highest reachable dry block first so we keep climbing!
                 var drySteps=Walk.findPath(w,start,p->false,null,ctx.nav.activeBlocked(),200,16,false);
                 BlockPos highest=start;
                 for(var bp:drySteps) if(bp.getY()>highest.getY()) highest=bp;
@@ -129,8 +249,11 @@ final class Skills {
 
         public Status tick(SkillContext ctx) {
             if(isSatisfied(ctx)) {
-                Journal.say("Memory","Made it back up to open sky at "+ctx.c.player.getBlockPos().toShortString()+".");
+                Journal.say("Memory","Reached open ground at "+ctx.c.player.getBlockPos().toShortString()+".");
                 return Status.SUCCEEDED;
+            }
+            if(openWaterSwim && swimHelper!=null) {
+                return swimHelper.tick(ctx);
             }
             if(!diggingOut) {
                 if(!ctx.nav.active()) {
@@ -866,6 +989,52 @@ final class Skills {
                 ctx.c.interactionManager.interactBlock(p,Hand.MAIN_HAND,hit);
                 ctx.waitUntil=ctx.ticks+15;
             } else if(++retries>40) {
+                return Status.FAILED;
+            }
+            return Status.RUNNING;
+        }
+    }
+
+    /** Universal dynamic crafting skill: crafts ANY vanilla or modded RecipeManager item requested by Qwen! */
+    static final class DynamicCraftSkill implements Skill {
+        private final RecipeEngine.RecipePlan plan;
+        private int startCount, retries, replans;
+        DynamicCraftSkill(RecipeEngine.RecipePlan plan) { this.plan=plan; }
+        public String id() { return "craft"; }
+        public String project() { return "Craft "+plan.output().getName().getString().toLowerCase(Locale.ROOT); }
+        public boolean worldModifying() { return true; }
+        public boolean canRun(SkillContext ctx) {
+            return ctx.allowWorldModify && ctx.hasWorkbench() && RecipeEngine.hasAllIngredients(ctx.c,plan);
+        }
+        public boolean isSatisfied(SkillContext ctx) { return ctx.count(plan.output())>startCount; }
+        public void onStart(SkillContext ctx) {
+            retries=0; replans=0;
+            startCount=ctx.count(plan.output());
+            ctx.nav.clear();
+            ctx.pendingDynamicRecipe=plan;
+            ctx.intent(project(),"Heading to the workbench to craft "+plan.output().getName().getString().toLowerCase(Locale.ROOT)+".");
+        }
+        public Status tick(SkillContext ctx) {
+            if(isSatisfied(ctx)) { ctx.b.reward(30); return Status.SUCCEEDED; }
+            var p=ctx.c.player;
+            if(ctx.nav.active()) {
+                ctx.label("Walking to workbench  |  "+ctx.nav.remaining()+" steps");
+                if(ctx.nav.follow(ctx.c,true)==Walk.Navigator.StepResult.STUCK && ++replans>4) return Status.FAILED;
+                return Status.RUNNING;
+            }
+            if(p.getEyePos().distanceTo(ctx.table.toCenterPos())>3.7) {
+                if(++replans>4 || !ctx.nav.plan(ctx.c.world,p.getBlockPos(),q->q.getSquaredDistance(ctx.table)<=3,ctx.table,3500,64))
+                    return Status.FAILED;
+                return Status.RUNNING;
+            }
+            ctx.label("Crafting "+plan.output().getName().getString().toLowerCase(Locale.ROOT));
+            ctx.pendingDynamicRecipe=plan;
+            Walk.face(ctx.c,ctx.table.toCenterPos());
+            if(ctx.c.crosshairTarget instanceof BlockHitResult hit && hit.getBlockPos().equals(ctx.table)) {
+                ctx.benchTicks=0; retries=0;
+                ctx.c.interactionManager.interactBlock(p,Hand.MAIN_HAND,hit);
+                ctx.waitUntil=ctx.ticks+12;
+            } else if(++retries>35) {
                 return Status.FAILED;
             }
             return Status.RUNNING;

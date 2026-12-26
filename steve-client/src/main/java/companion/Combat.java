@@ -305,15 +305,16 @@ final class Combat {
         double len=Math.hypot(away.x,away.z);
         double dx=len<0.01?1.0:away.x/len;
         double dz=len<0.01?0.0:away.z/len;
-        // If shelter is nearby and not directly behind the threat, bias retreat toward shelter!
+        // Bias retreat toward shelter/land at ANY distance (prevents fleeing deeper out into open ocean!).
         if(shelter!=null) {
             var toHome=Vec3d.ofBottomCenter(shelter).subtract(p.getPos());
             double hLen=Math.hypot(toHome.x,toHome.z);
-            if(hLen>3.0 && hLen<55.0) {
+            if(hLen>3.0) {
                 double hx=toHome.x/hLen, hz=toHome.z/hLen;
-                if(dx*hx+dz*hz>-0.25) {
-                    dx=dx*0.55+hx*0.45;
-                    dz=dz*0.55+hz*0.45;
+                double weight=p.isTouchingWater()?0.75:0.45;
+                if(dx*hx+dz*hz>-0.35 || p.isTouchingWater()) {
+                    dx=dx*(1.0-weight)+hx*weight;
+                    dz=dz*(1.0-weight)+hz*weight;
                     double n=Math.hypot(dx,dz);
                     if(n>0.01) { dx/=n; dz/=n; }
                 }
