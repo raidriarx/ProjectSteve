@@ -63,7 +63,7 @@ def main():
     messages=[{"role":"user","content":"Say hello in one short sentence."},
               {"role":"assistant","content":"<think>\n\n</think>\n\n"}]
     body={"model":MODEL,"think":False,"stream":False,"messages":messages,
-          "options":{"num_ctx":4096,"num_predict":256}}
+          "options":{"num_ctx":2048,"num_predict":128}}
     with http.open(urllib.request.Request(BASE+"/api/chat",json.dumps(body).encode(),
                    {"Content-Type":"application/json"}),timeout=150) as r:
         if not json.load(r).get("message",{}).get("content","").strip():

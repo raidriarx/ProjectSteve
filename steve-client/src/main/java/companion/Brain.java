@@ -10,6 +10,7 @@ final class Brain {
                  boolean food, String sight, boolean together, boolean nearSight) {}
     final Properties memory = new Properties();
     final Path file;
+    final Deque<String> recent = new ArrayDeque<>();
     Act act = Act.REST;
     int boredom = 42, social = 20, joy, seconds, until, inviteUntil, nextInvite = 12;
     int quietUntil, tagStart, lastFind = -100, lastEncounter = -100;
@@ -19,11 +20,19 @@ final class Brain {
         this.file = file;
         if (Files.exists(file)) try (var in = Files.newInputStream(file)) {
             memory.load(in);
+            String prev = memory.getProperty("previous", "");
+            String last = memory.getProperty("last", "");
+            if (!prev.isBlank()) recent.addLast(prev);
+            if (!last.isBlank() && !last.equals(prev)) recent.addLast(last);
         } catch (IOException e) { System.err.println(e); }
     }
     void remember(String moment) {
         memory.setProperty("previous", memory.getProperty("last", ""));
         memory.setProperty("last", moment);
+        if (!moment.isBlank() && (recent.isEmpty() || !recent.peekLast().equals(moment))) {
+            recent.addLast(moment);
+            while (recent.size() > 5) recent.removeFirst();
+        }
         try {
             Files.createDirectories(file.getParent());
             try (var out = Files.newOutputStream(file)) { memory.store(out, "Shared outings"); }
@@ -114,7 +123,7 @@ final class Brain {
         if (seconds<until) return;
         if (social>=65 && w.distance<10 && w.distance>4 && Math.random()<0.25) choose(Act.VISIT,5);
         else if (!w.sight.isEmpty() && !w.sight.equals(focus)) { focus=w.sight; choose(Act.INSPECT,8); }
-        else if (boredom>=45 || joy>40) { choose(Act.SCOUT,9); boredom-=20; }
+        else if (boredom>=45 || joy>40) { choose(Act.SCOUT,9); boredom=Math.max(0,boredom-20); }
         else choose(Act.REST,4);
     }
 }

@@ -16,7 +16,7 @@ public class Probe implements ClientModInitializer {
                     boolean journal=exchange.getRequestURI().getPath().equals("/journal.json");
                     byte[] data=frame?picture:journal?Journal.snapshot:java.nio.file.Files.readAllBytes(java.nio.file.Path.of("viewer.html"));
                     if(data==null || !exchange.getRequestMethod().equals("GET")) { exchange.sendResponseHeaders(404,-1);return; }
-                    exchange.getResponseHeaders().set("Content-Type",frame?"image/png":journal?"application/json":"text/html; charset=utf-8");
+                    exchange.getResponseHeaders().set("Content-Type",frame?"image/png":journal?"application/json; charset=utf-8":"text/html; charset=utf-8");
                     exchange.getResponseHeaders().set("Cache-Control","no-store");
                     exchange.sendResponseHeaders(200,data.length);
                     exchange.getResponseBody().write(data);
@@ -58,10 +58,10 @@ public class Probe implements ClientModInitializer {
             if(Boolean.getBoolean("steve.demo")) {
                 if(c.world==null || c.player==null || (!live && c.currentScreen!=null)) return;
                 ticks++;
-                if(live && ticks%2==0) {
+                if(live && ticks%4==0) {
                     try(var shot=net.minecraft.client.util.ScreenshotRecorder.takeScreenshot(c.getFramebuffer())) {
                         picture=shot.getBytes();
-                        Mind.gameFrame=picture;
+                        if(Mind.VISION) Mind.gameFrame=picture;
                     } catch(java.io.IOException ex) { throw new RuntimeException(ex); }
                 }
                 frame(c);

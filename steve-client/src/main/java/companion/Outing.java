@@ -27,11 +27,31 @@ final class Outing {
     String request="";
     Item product=Items.WOODEN_PICKAXE;
     int quota=16;
-    int retries, trips;
+    int retries, trips, restUntil;
     BlockPos furnace;
     boolean working() { return !route.isEmpty() || !request.isEmpty() || ore!=null || pillar!=null; }
+    boolean resting() { return ticks<restUntil; }
     void request(String action) {
         if(request.isEmpty()) request=action;
+    }
+    void direct(String action) {
+        if(ore!=null || pillar!=null) return;
+        switch(action) {
+            case "rest" -> {
+                route.clear(); request=""; restUntil=ticks+240;
+                intent("Take a breather","Pausing for a moment to take in the surroundings.");
+                label("Resting");
+            }
+            case "camp" -> {
+                route.clear(); request=""; returning=true; restUntil=0; nextSearch=0;
+            }
+            case "explore" -> {
+                route.clear(); request=""; returning=false; restUntil=0; nextSearch=0;
+            }
+            case "mine", "craft" -> {
+                route.clear(); request=action; restUntil=0; nextSearch=0;
+            }
+        }
     }
     void intent(String task,String caption) {
         if(!Journal.project.equals(task)) {
@@ -176,8 +196,7 @@ final class Outing {
     }
     void quarry(Brain b) {
         var p=c.player;
-        int slot=find(Items.COBBLESTONE);
-        int count=slot<0?0:p.playerScreenHandler.getSlot(slot).getStack().getCount();
+        int count=p.getInventory().count(Items.COBBLESTONE);
         if(pillar!=null || p.getBlockY()<table.getY()-1 && count>0) {
             label("Climbing out of the quarry");
             if(pillar==null) {
@@ -248,8 +267,7 @@ final class Outing {
         product=upgrade?Items.STONE_PICKAXE:Items.FURNACE;
         quota=upgrade?3:8;
         var p=c.player;
-        int i=find(Items.COBBLESTONE);
-        int count=i<0?0:p.playerScreenHandler.getSlot(i).getStack().getCount();
+        int count=p.getInventory().count(Items.COBBLESTONE);
         if(find(product)<0 && (count<quota || pillar!=null)) {
             if(!(select(Items.STONE_PICKAXE) || select(Items.WOODEN_PICKAXE))) {request="";return false;}
             request="mine";
@@ -402,6 +420,7 @@ final class Outing {
                 String[] xyz=b.memory.getProperty("shelter").split(", ");
                 home=new BlockPos(Integer.parseInt(xyz[0]),Integer.parseInt(xyz[1]),Integer.parseInt(xyz[2]));
             }
+            if(ticks<restUntil) { label("Resting"); return; }
             if(ticks<nextSearch) return;
             if(improve(b)) return;
             if(returning) {
