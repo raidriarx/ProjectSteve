@@ -32,6 +32,8 @@ final class Combat {
         boolean danger() { return threat!=null || projectileIncoming; }
         boolean shouldEvade(float health,float retreatHp) {
             return creeperDanger || health<=retreatHp ||
+                !hasWeapon ||
+                (hostileCount>=2 && armorScore<6) ||
                 (hostileCount>=3 && health<15.0f && armorScore<8) ||
                 (ranged && !hasShield && health<14.0f);
         }

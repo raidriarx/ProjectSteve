@@ -56,6 +56,7 @@ public final class Steve implements ClientModInitializer {
     private boolean answering, breakingLoop;
     private int nextIdea=3, lastThoughtSec=-10;
     private String memory="";
+    private final AdaptiveMemory planner=new AdaptiveMemory();
     private String currentGoal="";
     private int goalSetSec, lastProgressSec, lastProgressHash;
     private KeyBinding toggle;
@@ -151,7 +152,10 @@ public final class Steve implements ClientModInitializer {
     private Map<String,Integer> compactInventory(int maxEntries) {
         var counts=new LinkedHashMap<String,Integer>();
         for(var s:c.player.getInventory().main) {
-            if(!s.isEmpty()) counts.merge(Registries.ITEM.getId(s.getItem()).getPath(),s.getCount(),Integer::sum);
+            if(!s.isEmpty()) {
+                var id=Registries.ITEM.getId(s.getItem());
+                counts.merge(id.getNamespace().equals("minecraft")?id.getPath():id.toString(),s.getCount(),Integer::sum);
+            }
         }
         if(counts.size()<=maxEntries) return counts;
         var out=new LinkedHashMap<String,Integer>();
@@ -224,6 +228,12 @@ public final class Steve implements ClientModInitializer {
             :List.of("move:explore","rest"));
         if(friend!=null) allowed.addAll(List.of("visit","invite"));
         if(animal!=null && allowed.size()<18) allowed.add("inspect");
+        context.put("area",c.world.getRegistryKey().getValue()+"/"+(pos.getX()>>4)+"/"+(pos.getY()>>4)+"/"+(pos.getZ()>>4));
+        var visible=context.put("inv",compactInventory(Integer.MAX_VALUE));
+        if(skills!=null) skills.planner=planner;
+        planner.observe(context,allowed,b.memory,b.seconds);
+        context.put("inv",visible);
+        System.out.println("Steve adaptive "+context.get("strategy"));
         context.put("available",allowed);
 
         thought=Mind.ask(context);
@@ -269,8 +279,14 @@ public final class Steve implements ClientModInitializer {
             if(wasLoopBreak) loopWatch.clearAlert();
             switch(idea.action()) {
                 case "gather","mine","craft","place","smelt","farm","breed","hunt","store","interact","move","shelter","levelup" -> {
-                    if(skills!=null && skills.direct(idea.action(),idea.target(),archetype,needs.caution,loopWatch,b.seconds,wasLoopBreak))
+                    if(!wasLoopBreak && planner.underway(idea.rawAction()) && skills!=null && !skills.activeSkillId().equals("idle")) return;
+                    if(skills!=null && skills.direct(idea.action(),idea.target(),archetype,needs.caution,loopWatch,b.seconds,wasLoopBreak)) {
+                        planner.chosen(idea.rawAction());
                         b.choose(SCOUT,20);
+                    } else if(skills!=null && skills.activeSkillId().equals("idle")) {
+                        planner.chosen(idea.rawAction());
+                        planner.completed(false);
+                    }
                 }
                 case "rest" -> {
                     if(skills!=null) skills.direct("rest","",archetype,needs.caution,loopWatch,b.seconds,wasLoopBreak);

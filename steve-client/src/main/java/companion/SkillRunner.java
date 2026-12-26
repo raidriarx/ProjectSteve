@@ -13,11 +13,13 @@ import net.minecraft.registry.tag.BlockTags;
 final class SkillRunner {
     final SkillContext ctx;
     private Skill active;
+    private String activeKey="";
     private final Map<String,Integer> cooldownUntil=new HashMap<>();
     private final Map<String,Integer> failures=new HashMap<>();
     final Deque<String> recentTrace=new ArrayDeque<>();
     private int lastSetbackLog=-400;
     boolean readyForNextDecision;
+    AdaptiveMemory planner;
     String lastOutcome="";
 
     SkillRunner(MinecraftClient client,Brain brain,boolean allowWorldModify) {
@@ -57,6 +59,7 @@ final class SkillRunner {
             active.onStop(ctx);
             active=null;
         }
+        activeKey="";
         ctx.nav.clear();
         ctx.c.options.attackKey.setPressed(false);
     }
@@ -209,6 +212,8 @@ final class SkillRunner {
         };
         if(candidate==null) return false;
         String label=target.isEmpty()?action:action+":"+target;
+        // Do not restart an already-running identical skill when a delayed decision lands!
+        if(!forceOverride && active!=null && label.equals(activeKey)) return true;
         if(!candidate.canRun(ctx)) {
             String reason=explainCannotRun(action,target);
             lastOutcome=label+" -> FAIL:"+reason;
@@ -219,6 +224,7 @@ final class SkillRunner {
         }
         if(active!=null) active.onStop(ctx);
         active=candidate;
+        activeKey=label;
         readyForNextDecision=false;
         loopWatch.recordAction(seconds,action);
         active.onStart(ctx);
@@ -308,10 +314,12 @@ final class SkillRunner {
         if(status==Skill.Status.SUCCEEDED) {
             String doneProj=active.project();
             failures.remove(active.id());
+            if(planner!=null) planner.completed(true);
             lastOutcome=doneProj+" -> OK";
             recordTrace(lastOutcome);
             active.onStop(ctx);
             active=null;
+            activeKey="";
             readyForNextDecision=true;
             ctx.waitUntil=ctx.ticks+12;
         } else if(status==Skill.Status.FAILED) {
@@ -320,6 +328,7 @@ final class SkillRunner {
             int count=failures.merge(failedId,1,Integer::sum);
             int backoff=Math.min(400,100*(1<<Math.min(2,count-1)));
             cooldownUntil.put(failedId,ctx.ticks+backoff);
+            if(planner!=null) planner.completed(false);
             lastOutcome=failedProj+" -> FAIL";
             recordTrace(lastOutcome);
             loopWatch.recordFailure(seconds,failedId,failedProj);
@@ -329,6 +338,7 @@ final class SkillRunner {
             }
             active.onStop(ctx);
             active=null;
+            activeKey="";
             readyForNextDecision=true;
             ctx.waitUntil=ctx.ticks+12;
         }
