@@ -744,8 +744,13 @@ final class Skills {
             return ctx.c.player.isTouchingWater() || !onOpenSurface(ctx.c.world,pos);
         }
         public boolean isSatisfied(SkillContext ctx) {
-            var pos=ctx.c.player.getBlockPos();
-            return !ctx.c.player.isTouchingWater() && onOpenSurface(ctx.c.world,pos);
+            var p=ctx.c.player;
+            var w=ctx.c.world;
+            var pos=p.getBlockPos();
+            if(p.isTouchingWater()) return false;
+            if(onOpenSurface(w,pos) || w.isSkyVisible(pos)) return true;
+            for(var d:Direction.Type.HORIZONTAL) if(w.isSkyVisible(pos.offset(d))) return true;
+            return false;
         }
         public void onStart(SkillContext ctx) {
             replans=0; digTicks=0; diggingOut=false; openWaterSwim=false; swimHelper=null; digTarget=null; stepGoal=null;

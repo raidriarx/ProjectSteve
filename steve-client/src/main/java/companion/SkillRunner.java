@@ -282,16 +282,20 @@ final class SkillRunner {
             return;
         }
 
-        // Physical safety reflex: escape water OR accidental underground cave traps (ignore forest canopy on surface!).
+        // Physical safety reflex: escape deep water OR genuine underground enclosures (never fire under surface tree canopies!).
         var p=ctx.c.player;
+        var w=ctx.c.world;
         var pos=p.getBlockPos();
-        boolean sky=ctx.c.world.isSkyVisible(pos);
-        if(sky && Skills.EscapeSkill.onOpenSurface(ctx.c.world,pos)) ctx.deliberateUnderground=false;
+        boolean sky=w.isSkyVisible(pos);
+        boolean nearSky=sky || w.isSkyVisible(pos.north(2)) || w.isSkyVisible(pos.south(2)) ||
+            w.isSkyVisible(pos.east(2)) || w.isSkyVisible(pos.west(2));
+        if(sky && Skills.EscapeSkill.onOpenSurface(w,pos)) ctx.deliberateUnderground=false;
         boolean insideShelter=ctx.home!=null && pos.getSquaredDistance(ctx.home)<=9;
-        boolean undergroundEmergency=!sky && (!ctx.hasPickaxe() || p.getHealth()<=6.0f);
-        boolean trappedUnderground=!sky && !ctx.deliberateUnderground && !Skills.EscapeSkill.onOpenSurface(ctx.c.world,pos);
+        boolean deepWater=p.isTouchingWater() && (p.isSubmergedInWater() || !Walk.safe(w,pos));
+        boolean undergroundEmergency=!nearSky && (!ctx.hasPickaxe() || p.getHealth()<=6.0f);
+        boolean trappedUnderground=!nearSky && !ctx.deliberateUnderground && !Skills.EscapeSkill.onOpenSurface(w,pos);
         boolean shouldAutoEscape=active==null && !insideShelter &&
-            (p.isTouchingWater() || trappedUnderground || undergroundEmergency);
+            (deepWater || trappedUnderground || undergroundEmergency);
         if(shouldAutoEscape) {
             var esc=new Skills.EscapeSkill();
             if(esc.canRun(ctx) && !isCoolingDown("escape")) {
