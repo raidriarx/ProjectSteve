@@ -117,15 +117,19 @@ final class WorldSkills {
         }
 
         /** Universal 5-neighbor fluid/magma hazard check before breaking any underground block! */
-        static boolean hasAdjacentFluidHazard(SkillContext ctx,BlockPos q) {
+        static boolean hasAdjacentFluidHazard(SkillContext ctx,BlockPos q,boolean lavaOnly) {
             var w=ctx.c.world;
             BlockPos[] checks={q,q.up(),q.down(),q.north(),q.south(),q.east(),q.west()};
             for(var nb:checks) {
                 if(!w.isChunkLoaded(nb)) return true;
                 var st=w.getBlockState(nb);
-                if(!st.getFluidState().isEmpty() || st.isOf(Blocks.MAGMA_BLOCK)) return true;
+                if(st.isOf(Blocks.LAVA) || st.isOf(Blocks.MAGMA_BLOCK)) return true;
+                if(!lavaOnly && !st.getFluidState().isEmpty()) return true;
             }
             return false;
+        }
+        static boolean hasAdjacentFluidHazard(SkillContext ctx,BlockPos q) {
+            return hasAdjacentFluidHazard(ctx,q,false);
         }
 
         private boolean tryPlaceTorch(SkillContext ctx) {
@@ -274,7 +278,7 @@ final class WorldSkills {
                     return digStep(ctx,0);
                 }
                 heading=heading.rotateYClockwise();
-                if(++replans>4) return stepsDone>0?Status.SUCCEEDED:Status.FAILED;
+                if(++replans>12) return stepsDone>0?Status.SUCCEEDED:Status.FAILED;
                 return Status.RUNNING;
             }
 
@@ -289,9 +293,10 @@ final class WorldSkills {
             for(var q:toClear) {
                 var st=w.getBlockState(q);
                 if(st.isAir() || st.isReplaceable()) continue;
-                if(st.getHardness(w,q)<0 || ctx.isProtected(q) || hasAdjacentFluidHazard(ctx,q)) {
+                // When carving up to surface at sea level, allow breaking near water (only block lava/magma!).
+                if(st.getHardness(w,q)<0 || ctx.isProtected(q) || hasAdjacentFluidHazard(ctx,q,dyStep>0)) {
                     heading=heading.rotateYClockwise();
-                    if(++replans>4) return stepsDone>0?Status.SUCCEEDED:Status.FAILED;
+                    if(++replans>12) return stepsDone>0?Status.SUCCEEDED:Status.FAILED;
                     return Status.RUNNING;
                 }
                 return breakBlock(ctx,q,"Mining "+mode+" Y="+pos.getY()+" ("+stepsDone+"/"+maxSteps+")");

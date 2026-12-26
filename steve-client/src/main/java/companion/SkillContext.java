@@ -110,47 +110,56 @@ final class SkillContext {
 
     // ----------------- Locality-Aware Station Checks -----------------
 
+    private boolean isLocallyAccessible(BlockPos station,int radius) {
+        if(station==null || c.player==null || c.world==null) return false;
+        var p=c.player.getBlockPos();
+        if(p.getSquaredDistance(station)>(long)radius*radius) return false;
+        // A station 6+ blocks vertically above/below while underground is not locally reachable without climbing!
+        if(!c.world.isSkyVisible(p) && Math.abs(station.getY()-p.getY())>5) return false;
+        return true;
+    }
+
     boolean hasLocalWorkbench() { return hasWorkbenchWithin(64); }
     boolean hasWorkbenchWithin(int radius) {
         loadLandmarks();
-        if(table!=null && c.player!=null && c.world!=null && c.player.getBlockPos().getSquaredDistance(table)<=(long)radius*radius) {
+        if(isLocallyAccessible(table,radius)) {
             if(!c.world.isChunkLoaded(table) || c.world.getBlockState(table).isOf(Blocks.CRAFTING_TABLE)) return true;
         }
         var found=findNearestBlock(st->st.isOf(Blocks.CRAFTING_TABLE),Math.min(28,radius));
-        if(found!=null) { table=found; return true; }
+        if(found!=null && isLocallyAccessible(found,radius)) { table=found; return true; }
         return false;
     }
 
     boolean hasLocalFurnace() { return hasFurnaceWithin(64); }
     boolean hasFurnaceWithin(int radius) {
         loadLandmarks();
-        if(furnace!=null && c.player!=null && c.world!=null && c.player.getBlockPos().getSquaredDistance(furnace)<=(long)radius*radius) {
+        if(isLocallyAccessible(furnace,radius)) {
             if(!c.world.isChunkLoaded(furnace) || c.world.getBlockState(furnace).isOf(Blocks.FURNACE)) return true;
         }
         var found=findNearestBlock(st->st.isOf(Blocks.FURNACE),Math.min(28,radius));
-        if(found!=null) { furnace=found; return true; }
+        if(found!=null && isLocallyAccessible(found,radius)) { furnace=found; return true; }
         return false;
     }
 
     boolean hasLocalBed() { return hasBedWithin(85); }
     boolean hasBedWithin(int radius) {
         loadLandmarks();
-        if(bed!=null && c.player!=null && c.world!=null && c.player.getBlockPos().getSquaredDistance(bed)<=(long)radius*radius) {
+        if(isLocallyAccessible(bed,radius)) {
             if(!c.world.isChunkLoaded(bed) || c.world.getBlockState(bed).isIn(BlockTags.BEDS)) return true;
         }
         var found=findNearestBlock(st->st.isIn(BlockTags.BEDS),Math.min(28,radius));
-        if(found!=null) { bed=found; return true; }
+        if(found!=null && isLocallyAccessible(found,radius)) { bed=found; return true; }
         return false;
     }
 
     boolean hasLocalChest() { return hasChestWithin(64); }
     boolean hasChestWithin(int radius) {
         loadLandmarks();
-        if(chest!=null && c.player!=null && c.world!=null && c.player.getBlockPos().getSquaredDistance(chest)<=(long)radius*radius) {
+        if(isLocallyAccessible(chest,radius)) {
             if(!c.world.isChunkLoaded(chest) || isStorageBlock(c.world.getBlockState(chest))) return true;
         }
         var found=findNearestBlock(SkillContext::isStorageBlock,Math.min(28,radius));
-        if(found!=null) { chest=found; return true; }
+        if(found!=null && isLocallyAccessible(found,radius)) { chest=found; return true; }
         return false;
     }
 

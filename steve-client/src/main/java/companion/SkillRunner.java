@@ -167,12 +167,13 @@ final class SkillRunner {
             if(sky && ctx.count(Items.COBBLESTONE)>=16 && !ctx.hasLocalShelter()) choices.add("shelter");
         }
 
-        // 11. Grounded movement & rest
+        // 11. Grounded movement & rest (only offer rest at night in shelter or as last-resort fallback — resting doesn't restore hunger!)
         if(p!=null && p.isTouchingWater()) choices.add("move:land");
         if(!nightOrSunset && ctx.hasRecentDeathLoot()) choices.add("move:death_loot");
         if(ctx.campDistance()>12) choices.add("move:camp");
         if(sky) choices.add("move:explore");
-        choices.add("rest");
+        if((nightOrSunset && ctx.hasLocalShelter() && !lastOutcome.startsWith("Take a breather")) || choices.isEmpty())
+            choices.add("rest");
 
         var list=new ArrayList<>(choices);
         list.removeIf(a->{
@@ -180,11 +181,10 @@ final class SkillRunner {
             return !"continue".equals(a) && !"rest".equals(a) && !"move:explore".equals(a) && !"mine:surface".equals(a) &&
                 (loopWatch.isBanned(seconds,a) || loopWatch.isBanned(seconds,verb));
         });
+        if(list.isEmpty()) list.add("rest");
         // Hard cap <= 18 entries to keep qwen3-vl:4b grammar decoding fast (<850ms).
         if(list.size()>18) {
-            var trimmed=new ArrayList<>(list.subList(0,17));
-            if(!trimmed.contains("rest")) trimmed.add("rest");
-            return trimmed;
+            return new ArrayList<>(list.subList(0,18));
         }
         return list;
     }
