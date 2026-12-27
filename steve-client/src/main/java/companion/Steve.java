@@ -575,6 +575,8 @@ public final class Steve implements ClientModInitializer {
         if(b.act==EAT && combat!=null && combat.foodSlot()>=0) {
             if(previous<0) previous=p.getInventory().selectedSlot;
             p.getInventory().selectedSlot=combat.foodSlot();
+            // Tilt pitch upward slightly so right-clicking food never opens a crafting table/furnace/chest/bed in front of Steve!
+            if(p.getPitch()>-35f) p.setPitch(-45f);
             if(p.getMainHandStack().contains(DataComponentTypes.FOOD)) c.options.useKey.setPressed(true);
             return;
         }
