@@ -829,7 +829,7 @@ final class Skills {
             var w=ctx.c.world;
             if(!w.isChunkLoaded(q)) return false;
             var st=w.getBlockState(q);
-            return !st.isAir() && !st.getCollisionShape(w,q).isEmpty() && st.getHardness(w,q)>=0 && !Walk.hazard(st) && !ctx.isProtected(q);
+            return !st.isAir() && !st.getCollisionShape(w,q).isEmpty() && st.getHardness(w,q)>=0 && !Walk.hazard(st) && !SkillContext.isStationBlock(st);
         }
         public Status tick(SkillContext ctx) {
             if(isSatisfied(ctx)) return Status.SUCCEEDED;

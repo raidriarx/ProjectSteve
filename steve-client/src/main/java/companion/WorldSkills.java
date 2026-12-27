@@ -317,8 +317,9 @@ final class WorldSkills {
             for(var q:toClear) {
                 var st=w.getBlockState(q);
                 if(st.isAir() || st.isReplaceable()) continue;
-                // When carving up to surface at sea level, allow breaking near water (only block lava/magma!).
-                if(st.getHardness(w,q)<0 || ctx.isProtected(q) || hasAdjacentFluidHazard(ctx,q,dyStep>0)) {
+                // When carving up to surface, never let shelter walls trap Steve forever — only protect functional stations!
+                boolean protectedBlock=dyStep>0?SkillContext.isStationBlock(st):ctx.isProtected(q);
+                if(st.getHardness(w,q)<0 || protectedBlock || hasAdjacentFluidHazard(ctx,q,dyStep>0)) {
                     heading=heading.rotateYClockwise();
                     if(++replans>12) return stepsDone>0?Status.SUCCEEDED:Status.FAILED;
                     return Status.RUNNING;

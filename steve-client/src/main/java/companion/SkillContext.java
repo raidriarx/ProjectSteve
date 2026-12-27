@@ -117,6 +117,13 @@ final class SkillContext {
         return true;
     }
 
+    static boolean isStationBlock(BlockState st) {
+        if(st==null) return false;
+        return st.isOf(Blocks.CRAFTING_TABLE) || st.isOf(Blocks.FURNACE) || st.isOf(Blocks.BLAST_FURNACE) ||
+               st.isOf(Blocks.SMOKER) || st.isOf(Blocks.ANVIL) || st.isOf(Blocks.ENCHANTING_TABLE) ||
+               st.isOf(Blocks.SMITHING_TABLE) || st.isIn(BlockTags.BEDS) || isStorageBlock(st);
+    }
+
     boolean isProtected(BlockPos q) {
         return home!=null && q.getSquaredDistance(home)<17 ||
                table!=null && q.getSquaredDistance(table)<7 ||
