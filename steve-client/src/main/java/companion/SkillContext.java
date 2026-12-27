@@ -756,7 +756,7 @@ final class SkillContext {
         return false;
     }
 
-    /** Universal keep-loadout invariant: keep tools, weapons, shield, food, torches, seeds, and 1 stack of cobble/dirt. */
+    /** Universal keep-loadout invariant: keep tools, weapons, shield, food, torches, seeds, active crafting/smelting materials, and 1 stack of cobble. */
     private boolean shouldKeepInLoadout(ItemStack stack,int slotIdx,int containerSlots,GenericContainerScreenHandler h) {
         Item item=stack.getItem();
         if(item instanceof PickaxeItem || item instanceof SwordItem || item instanceof AxeItem ||
@@ -764,6 +764,17 @@ final class SkillContext {
            item instanceof BowItem || item instanceof CrossbowItem || item instanceof ArmorItem) return true;
         if(item==Items.TORCH || item==Items.WATER_BUCKET || item==Items.BUCKET || item==Items.ARROW) return true;
         if(stack.contains(DataComponentTypes.FOOD) || isCropSeed(stack)) return true;
+        // Keep active crafting & gear-progression materials so deposit never ping-pongs with withdraw or hides ingots before crafting!
+        String path=Registries.ITEM.getId(item).getPath();
+        if(item==Items.COAL || item==Items.CHARCOAL || item==Items.STICK || item==Items.WHEAT ||
+           item==Items.DIAMOND || item==Items.EMERALD || item==Items.IRON_INGOT || item==Items.RAW_IRON ||
+           stack.isIn(ItemTags.LOGS) || stack.isIn(ItemTags.PLANKS) || stack.isIn(ItemTags.WOOL) ||
+           (path.contains("ingot") && RecipeEngine.isUsefulOreResource(c,path.replace("_ingot","_ore")))) {
+            // Keep first stack of each progression material; deposit surplus stacks beyond 1 stack!
+            for(int i=containerSlots;i<slotIdx;i++)
+                if(h.getSlot(i).getStack().isOf(item)) return false;
+            return true;
+        }
         // Keep 1 stack of cobblestone for bridging/plugging lava/building shelter, deposit overflow stacks!
         if(item==Items.COBBLESTONE) {
             for(int i=containerSlots;i<slotIdx;i++)
