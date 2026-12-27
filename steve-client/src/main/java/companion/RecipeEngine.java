@@ -412,6 +412,23 @@ final class RecipeEngine {
         return List.copyOf(found);
     }
 
+    private static final Map<String,Boolean> USEFUL_ORE_CACHE=new HashMap<>();
+
+    /** Universally checks RecipeManager to see if an ore's smelted ingot crafts any gear/utility (or is a gem/coal/redstone/lapis). */
+    static boolean isUsefulOreResource(MinecraftClient c,String resourceLabel) {
+        if(resourceLabel==null || !resourceLabel.endsWith("_ore")) return true;
+        if("coal_ore".equals(resourceLabel) || "iron_ore".equals(resourceLabel) || "diamond_ore".equals(resourceLabel) ||
+           "emerald_ore".equals(resourceLabel) || "gold_ore".equals(resourceLabel) || "redstone_ore".equals(resourceLabel) ||
+           "lapis_ore".equals(resourceLabel)) return true;
+        Boolean cached=USEFUL_ORE_CACHE.get(resourceLabel);
+        if(cached!=null) return cached;
+        String metal=resourceLabel.substring(0,resourceLabel.length()-"_ore".length());
+        Item ingot=resolveItem(c,metal+"_ingot");
+        boolean useful=ingot==null || craftsAnyGearOrUtility(c,new ItemStack(ingot));
+        USEFUL_ORE_CACHE.put(resourceLabel,useful);
+        return useful;
+    }
+
     /** Universally checks RecipeManager to see if an ingot/material actually crafts any tool, weapon, armor, or shield (vanilla + modded!). */
     private static boolean craftsAnyGearOrUtility(MinecraftClient c,ItemStack material) {
         if(c.world==null || material.isEmpty()) return false;

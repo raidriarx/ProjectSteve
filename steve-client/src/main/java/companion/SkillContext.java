@@ -329,7 +329,7 @@ final class SkillContext {
                     String label=classifyResource(st);
                     if(label==null) continue;
                     if(st.isToolRequired() && !hasSuitableToolFor(st)) continue;
-                    if(isOre(st) && !isBlockExposed(c.world,q)) continue;
+                    if(isOre(st) && (!isBlockExposed(c.world,q) || !RecipeEngine.isUsefulOreResource(c,label))) continue;
                     int d=(int)Math.round(Math.sqrt(origin.getSquaredDistance(q)));
                     nearest.merge(label,d,Math::min);
                 }

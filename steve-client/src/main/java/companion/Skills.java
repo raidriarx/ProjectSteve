@@ -362,6 +362,37 @@ final class Skills {
             ctx.intent(project(),"Placing "+(item!=null?item.getName().getString().toLowerCase(Locale.ROOT):query)+" nearby.");
         }
 
+        private boolean validSpot(SkillContext ctx,BlockPos q,boolean isBed,boolean isChest) {
+            var w=ctx.c.world;
+            var p=ctx.c.player;
+            if(!w.isChunkLoaded(q) || ctx.rejected.contains(q)) return false;
+            if(!w.getBlockState(q).isReplaceable() || !w.getFluidState(q).isEmpty()) return false;
+            var below=w.getBlockState(q.down());
+            if(below.getCollisionShape(w,q.down()).isEmpty() || Walk.hazard(below)) return false;
+            if(p.getBoundingBox().intersects(new Box(q))) return false;
+            if(isChest && w.getBlockState(q.up()).isSolidBlock(w,q.up())) return false;
+            if(isBed) {
+                // Bed requires a 2-block footprint; check the far side along player->q direction.
+                var d=Direction.fromVector(q.getX()-p.getBlockPos().getX(),0,q.getZ()-p.getBlockPos().getZ());
+                if(d==null || d.getAxis()==Direction.Axis.Y) d=Direction.NORTH;
+                var q2=q.offset(d);
+                if(!w.getBlockState(q2).isReplaceable() || !w.getFluidState(q2).isEmpty()) return false;
+                var b2=w.getBlockState(q2.down());
+                if(b2.getCollisionShape(w,q2.down()).isEmpty() || Walk.hazard(b2)) return false;
+            }
+            return true;
+        }
+
+        private BlockPos findAdjacentSpot(SkillContext ctx,BlockPos origin,boolean isBed,boolean isChest) {
+            for(int dy:new int[]{0,-1,1}) {
+                for(var d:Direction.Type.HORIZONTAL) {
+                    var q=origin.offset(d).up(dy);
+                    if(validSpot(ctx,q,isBed,isChest)) return q;
+                }
+            }
+            return null;
+        }
+
         public Status tick(SkillContext ctx) {
             var p=ctx.c.player;
             var w=ctx.c.world;
@@ -394,26 +425,33 @@ final class Skills {
             }
             if(item==null || !ctx.select(item)) return Status.FAILED;
             boolean isBed=new ItemStack(item).isIn(ItemTags.BEDS);
+            boolean isChest=item==Items.CHEST || item==Items.TRAPPED_CHEST;
             ctx.label("Placing "+item.getName().getString().toLowerCase(Locale.ROOT));
-            var center=Vec3d.ofBottomCenter(p.getBlockPos());
-            if(center.subtract(p.getPos()).horizontalLength()>0.22) { Walk.moveToward(ctx.c,center,false); return Status.RUNNING; }
-            for(var d:Direction.Type.HORIZONTAL) {
-                var q=p.getBlockPos().offset(d);
-                if(!Walk.safe(w,q) || !w.getBlockState(q).isReplaceable() || ctx.rejected.contains(q) || p.getBoundingBox().intersects(new Box(q))) continue;
-                if(isBed && (!Walk.safe(w,q.offset(d)) || !w.getBlockState(q.offset(d)).isReplaceable())) continue;
-                Walk.face(ctx.c,Vec3d.ofBottomCenter(q));
-                if(ctx.c.crosshairTarget instanceof BlockHitResult hit &&
-                   (hit.getBlockPos().equals(q.down()) && hit.getSide()==Direction.UP || hit.getBlockPos().equals(q))) {
-                    placedPos=q;
-                    ctx.c.interactionManager.interactBlock(p,Hand.MAIN_HAND,hit);
-                    p.swingHand(Hand.MAIN_HAND);
-                    ctx.waitUntil=ctx.ticks+12;
-                    return Status.RUNNING;
-                }
-                if(++retries>45) { ctx.reject(q); retries=0; }
+            if(ctx.nav.active()) {
+                if(ctx.nav.follow(ctx.c,false)==Walk.Navigator.StepResult.STUCK && ++retries>3) return Status.FAILED;
                 return Status.RUNNING;
             }
-            return Status.FAILED;
+            var q=findAdjacentSpot(ctx,p.getBlockPos(),isBed,isChest);
+            if(q==null) {
+                // Current ledge/slope has no adjacent flat tile: walk a few steps to a nearby flat spot!
+                if(++retries>2) return Status.FAILED;
+                if(!ctx.nav.plan(w,p.getBlockPos(),pos->findAdjacentSpot(ctx,pos,isBed,isChest)!=null,p.getBlockPos(),800,12))
+                    return Status.FAILED;
+                return Status.RUNNING;
+            }
+            var center=Vec3d.ofBottomCenter(p.getBlockPos());
+            if(center.subtract(p.getPos()).horizontalLength()>0.28) { Walk.moveToward(ctx.c,center,false); return Status.RUNNING; }
+            Walk.face(ctx.c,Vec3d.ofBottomCenter(q));
+            if(ctx.c.crosshairTarget instanceof BlockHitResult hit &&
+               (hit.getBlockPos().equals(q.down()) && hit.getSide()==Direction.UP || hit.getBlockPos().equals(q))) {
+                placedPos=q;
+                ctx.c.interactionManager.interactBlock(p,Hand.MAIN_HAND,hit);
+                p.swingHand(Hand.MAIN_HAND);
+                ctx.waitUntil=ctx.ticks+12;
+                return Status.RUNNING;
+            }
+            if(++retries>45) { ctx.reject(q); retries=0; }
+            return Status.RUNNING;
         }
     }
 
