@@ -95,9 +95,26 @@ final class SkillContext {
         return cell==null?null:new BlockPos(cell.x(),cell.y(),cell.z());
     }
 
+    private final Map<BlockPos,Integer> unreachableUntil=new HashMap<>();
+
     void reject(BlockPos pos) {
         if(rejected.size()>256) rejected.clear();
         rejected.add(pos);
+    }
+
+    /** Temporarily marks a station (table/furnace/bed/chest) unreachable so Steve doesn't loop 30x on a cliff-blocked station. */
+    void markStationUnreachable(BlockPos pos,int durationTicks) {
+        if(pos==null) return;
+        if(unreachableUntil.size()>64) unreachableUntil.clear();
+        unreachableUntil.put(pos,ticks+durationTicks);
+    }
+
+    boolean isStationUnreachable(BlockPos pos) {
+        if(pos==null) return false;
+        Integer until=unreachableUntil.get(pos);
+        if(until==null) return false;
+        if(ticks>=until) { unreachableUntil.remove(pos); return false; }
+        return true;
     }
 
     boolean isProtected(BlockPos q) {
@@ -111,7 +128,7 @@ final class SkillContext {
     // ----------------- Locality-Aware Station Checks -----------------
 
     private boolean isLocallyAccessible(BlockPos station,int radius) {
-        if(station==null || c.player==null || c.world==null) return false;
+        if(station==null || isStationUnreachable(station) || c.player==null || c.world==null) return false;
         var p=c.player.getBlockPos();
         if(p.getSquaredDistance(station)>(long)radius*radius) return false;
         // A station 6+ blocks vertically above/below while underground is not locally reachable without climbing!

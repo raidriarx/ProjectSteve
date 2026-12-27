@@ -301,12 +301,17 @@ final class Skills {
             if(!ctx.hasLocalWorkbench() || ctx.table==null) return Status.FAILED;
             if(ctx.nav.active()) {
                 ctx.label("Walking to workbench  |  "+ctx.nav.remaining()+" steps");
-                if(ctx.nav.follow(ctx.c,true)==Walk.Navigator.StepResult.STUCK && ++replans>3) return Status.FAILED;
+                if(ctx.nav.follow(ctx.c,true)==Walk.Navigator.StepResult.STUCK && ++replans>3) {
+                    ctx.markStationUnreachable(ctx.table,1800);
+                    return Status.FAILED;
+                }
                 return Status.RUNNING;
             }
-            if(p.getEyePos().distanceTo(ctx.table.toCenterPos())>3.8) {
-                if(++replans>4 || !ctx.nav.plan(ctx.c.world,p.getBlockPos(),q->q.getSquaredDistance(ctx.table)<=3,ctx.table,3000,64))
+            if(p.getEyePos().distanceTo(ctx.table.toCenterPos())>4.0) {
+                if(++replans>3 || !ctx.nav.plan(ctx.c.world,p.getBlockPos(),q->q.getSquaredDistance(ctx.table)<=6,ctx.table,3000,64)) {
+                    ctx.markStationUnreachable(ctx.table,1800);
                     return Status.FAILED;
+                }
                 return Status.RUNNING;
             }
             ctx.label("Using workbench for "+stepPlan.output().getName().getString().toLowerCase(Locale.ROOT));
@@ -317,6 +322,7 @@ final class Skills {
                 ctx.c.interactionManager.interactBlock(p,Hand.MAIN_HAND,hit);
                 ctx.waitUntil=ctx.ticks+12;
             } else if(++retries>35) {
+                ctx.markStationUnreachable(ctx.table,1800);
                 return Status.FAILED;
             }
             return Status.RUNNING;
