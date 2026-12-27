@@ -393,6 +393,45 @@ final class SkillContext {
         return free;
     }
 
+    /**
+     * Universal backpack hygiene: when bags are nearly full (e.g. 14 stacks of cobblestone while mining!),
+     * drops ONE surplus bulk earth/stone stack (only when already carrying >=128 of that same block, or rotten flesh at 0 free slots)
+     * so Steve can always pick up ores, food, and crafted tools. Never drops tools, ores, ingots, food, wood, or stations.
+     */
+    boolean dropExcessBulkIfFull(int minFreeSlots) {
+        if(c.player==null || c.currentScreen!=null || c.player.currentScreenHandler!=c.player.playerScreenHandler) return false;
+        if(freeInventorySlots()>=minFreeSlots) return false;
+        var h=c.player.playerScreenHandler;
+        var inv=c.player.getInventory();
+        int dropSlot=-1;
+        // 1. Prefer dropping surplus stacks of bulk terrain blocks when already carrying >= 128 of that exact block!
+        for(int i=9;i<=44;i++) {
+            var s=h.getSlot(i).getStack();
+            if(s.isEmpty()) continue;
+            var item=s.getItem();
+            boolean bulkTerrain=item==Items.COBBLESTONE || item==Items.COBBLED_DEEPSLATE || item==Items.DIRT ||
+                item==Items.SAND || item==Items.GRAVEL || item==Items.DIORITE || item==Items.GRANITE ||
+                item==Items.ANDESITE || item==Items.TUFF || item==Items.NETHERRACK || item==Items.SANDSTONE;
+            if(bulkTerrain && inv.count(item)>=128) { dropSlot=i; break; }
+        }
+        // 2. If completely full (0 free slots), also allow dropping harmful rotten flesh or single junk stone variants.
+        if(dropSlot<0 && freeInventorySlots()==0) {
+            for(int i=9;i<=44;i++) {
+                var s=h.getSlot(i).getStack();
+                if(s.isEmpty()) continue;
+                var item=s.getItem();
+                if(item==Items.ROTTEN_FLESH || item==Items.DIORITE || item==Items.GRANITE || item==Items.ANDESITE || item==Items.GRAVEL) {
+                    dropSlot=i; break;
+                }
+            }
+        }
+        if(dropSlot>=9) {
+            click(dropSlot,1,SlotActionType.THROW);
+            return true;
+        }
+        return false;
+    }
+
     int bestWoolCount() {
         var counts=new HashMap<Item,Integer>();
         for(var s:c.player.getInventory().main)
@@ -510,10 +549,14 @@ final class SkillContext {
             }
         }
         if(benchTicks>=24 && !h.getSlot(0).getStack().isEmpty()) {
+            var outItem=h.getSlot(0).getStack().getItem();
             var craftedName=h.getSlot(0).getStack().getName().getString().toLowerCase(Locale.ROOT);
+            int before=count(outItem);
             click(0,0,SlotActionType.QUICK_MOVE);
-            System.out.println("OUTING crafted "+craftedName);
-            Journal.say("Crafted","Crafted "+craftedName+".");
+            if(count(outItem)>before || h.getSlot(0).getStack().isEmpty()) {
+                System.out.println("OUTING crafted "+craftedName);
+                Journal.say("Crafted","Crafted "+craftedName+".");
+            }
             pendingRecipe=null;
             c.player.closeHandledScreen();
             return;

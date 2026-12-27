@@ -288,7 +288,9 @@ final class RecipeEngine {
             if(result.isIn(ItemTags.PLANKS) && planks>=16) continue;
             if(path.equals("torch") && torches>=32) continue;
 
-            int score=categoryUtilityScore(result,id,hasNearTable,hasNearFurnace,hasNearBed,hasNearChest);
+            int freeSlots=0;
+            for(var s:p.getInventory().main) if(s.isEmpty()) freeSlots++;
+            int score=categoryUtilityScore(result,id,hasNearTable,hasNearFurnace,hasNearBed,hasNearChest,freeSlots);
             if(score>0) scored.merge(fullKey,score,Math::max);
         }
 
@@ -336,7 +338,7 @@ final class RecipeEngine {
     }
 
     private static int categoryUtilityScore(ItemStack stack,Identifier id,
-                                            boolean hasNearTable,boolean hasNearFurnace,boolean hasNearBed,boolean hasNearChest) {
+                                            boolean hasNearTable,boolean hasNearFurnace,boolean hasNearBed,boolean hasNearChest,int freeSlots) {
         Item item=stack.getItem();
         String path=id.getPath();
         // 1. Direct gear / tool / weapon / armor / shield upgrades (tier-scaled!).
@@ -352,7 +354,7 @@ final class RecipeEngine {
         if(path.equals("furnace")) return hasNearFurnace?0:90;
         if(stack.isIn(ItemTags.BEDS)) return hasNearBed?0:91;
         if(path.equals("torch")) return 86;
-        if(path.equals("chest") || path.equals("barrel")) return hasNearChest?0:74;
+        if(path.equals("chest") || path.equals("barrel")) return hasNearChest?0:(freeSlots<=8?94:74);
         if(path.equals("bucket")) return 73;
         if(path.equals("shears")) return 66;
         if(path.equals("bread") || stack.contains(DataComponentTypes.FOOD)) return 78;

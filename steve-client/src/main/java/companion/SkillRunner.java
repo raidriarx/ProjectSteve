@@ -282,6 +282,10 @@ final class SkillRunner {
             ctx.waitUntil=ctx.ticks+8;
             return;
         }
+        if(ctx.ticks%80==20 && ctx.dropExcessBulkIfFull(4)) {
+            ctx.waitUntil=ctx.ticks+6;
+            return;
+        }
         if(ctx.ticks<ctx.waitUntil) {
             if(!ctx.phase.isEmpty()) ctx.label(ctx.phase);
             return;

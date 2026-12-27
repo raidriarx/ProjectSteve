@@ -214,9 +214,13 @@ final class WorldSkills {
 
             if(!ctx.hasPickaxe()) return stepsDone>0?Status.SUCCEEDED:Status.FAILED;
 
-            // "descend" or "branch": stop early if an exposed ore vein is right beside us (so Qwen sees it immediately!)
+            // "descend" or "branch": stop early if an exposed useful ore vein is right beside us (skip surface copper while descending!).
             if(stepsDone>=2) {
-                var exposedOre=ctx.findNearestBlock(st->SkillContext.isOre(st) && ctx.hasSuitableToolFor(st),3);
+                var exposedOre=ctx.findNearestBlock(st->{
+                    if(!SkillContext.isOre(st) || !ctx.hasSuitableToolFor(st)) return false;
+                    if("descend".equals(mode) && pos.getY()>32 && "copper_ore".equals(SkillContext.classifyResource(st))) return false;
+                    return true;
+                },3);
                 if(exposedOre!=null && pos.getSquaredDistance(exposedOre)<=9) {
                     Journal.say("Mining","Spotted "+SkillContext.classifyResource(w.getBlockState(exposedOre))+" at Y="+exposedOre.getY()+"!");
                     return Status.SUCCEEDED;
