@@ -44,7 +44,8 @@ final class SkillRunner {
                active instanceof Skills.SmeltSkill || active instanceof Skills.InteractSkill ||
                active instanceof WorldSkills.StoreSkill ||
                (ctx.c.options.attackKey.isPressed() &&
-                (active instanceof Skills.GatherSkill || active instanceof WorldSkills.MineSkill || active instanceof WorldSkills.FarmSkill));
+                (active instanceof Skills.GatherSkill || active instanceof WorldSkills.MineSkill ||
+                 active instanceof WorldSkills.FarmSkill || active instanceof Skills.EscapeSkill));
     }
 
     int campDistance() { return ctx.campDistance(); }
@@ -78,7 +79,7 @@ final class SkillRunner {
         var choices=new LinkedHashSet<String>();
         var p=ctx.c.player;
         var w=ctx.c.world;
-        boolean sky=p!=null && w!=null && w.isSkyVisible(p.getBlockPos());
+        boolean sky=p!=null && w!=null && Skills.EscapeSkill.onOpenSurface(w,p.getBlockPos());
         boolean deepOutpost=!sky && ctx.campDistance()>40;
         boolean nearTable=ctx.hasWorkbenchWithin(deepOutpost?16:24);
         boolean nearFurnace=ctx.hasFurnaceWithin(deepOutpost?16:24);
@@ -194,6 +195,9 @@ final class SkillRunner {
                    LoopWatch loopWatch,int seconds,boolean forceOverride) {
         if("continue".equals(action)) return true;
         if(!forceOverride && isProductiveTask() && "move".equals(action)) return false;
+        // Commit to climbing/mining out once EscapeSkill or MineSkill(surface) is underway!
+        if(!forceOverride && (active instanceof Skills.EscapeSkill || "mine:surface".equals(activeKey)) &&
+           ("move".equals(action) || ("mine".equals(action) && "surface".equals(target)))) return true;
 
         Skill candidate=switch(action) {
             case "gather" -> new Skills.GatherSkill(target);

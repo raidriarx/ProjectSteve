@@ -748,9 +748,7 @@ final class Skills {
             var w=ctx.c.world;
             var pos=p.getBlockPos();
             if(p.isTouchingWater()) return false;
-            if(onOpenSurface(w,pos) || w.isSkyVisible(pos)) return true;
-            for(var d:Direction.Type.HORIZONTAL) if(w.isSkyVisible(pos.offset(d))) return true;
-            return false;
+            return onOpenSurface(w,pos);
         }
         public void onStart(SkillContext ctx) {
             replans=0; digTicks=0; diggingOut=false; openWaterSwim=false; swimHelper=null; digTarget=null; stepGoal=null;
@@ -822,7 +820,7 @@ final class Skills {
             ctx.selectBestToolFor(w.getBlockState(nextBlock));
             if(!nextBlock.equals(digTarget)) { digTarget=nextBlock; digTicks=0; }
             Walk.face(ctx.c,digTarget.toCenterPos());
-            if(ctx.c.crosshairTarget instanceof BlockHitResult hit && hit.getBlockPos().equals(digTarget)) {
+            if(ctx.c.crosshairTarget instanceof BlockHitResult hit && (hit.getBlockPos().equals(digTarget) || w.getBlockState(hit.getBlockPos()).isReplaceable())) {
                 ctx.c.options.attackKey.setPressed(true); digTicks=0;
             } else if(++digTicks>45) {
                 Walk.moveToward(ctx.c,Vec3d.ofBottomCenter(cur),false);

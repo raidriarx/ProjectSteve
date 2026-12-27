@@ -46,14 +46,14 @@ final class WorldSkills {
 
         public boolean canRun(SkillContext ctx) {
             if(!ctx.allowWorldModify) return false;
-            if("surface".equals(mode)) return !ctx.c.world.isSkyVisible(ctx.c.player.getBlockPos());
+            if("surface".equals(mode)) return !Skills.EscapeSkill.onOpenSurface(ctx.c.world,ctx.c.player.getBlockPos());
             if(!ctx.hasPickaxe()) return false;
             if("vein".equals(mode)) return findNearbyOre(ctx,12)!=null;
             return true;
         }
 
         public boolean isSatisfied(SkillContext ctx) {
-            if("surface".equals(mode)) return ctx.c.world.isSkyVisible(ctx.c.player.getBlockPos());
+            if("surface".equals(mode)) return Skills.EscapeSkill.onOpenSurface(ctx.c.world,ctx.c.player.getBlockPos());
             if("vein".equals(mode)) return veinQueue.isEmpty() && activeBreak==null && pickupTicks>12;
             return stepsDone>=maxSteps;
         }
@@ -176,25 +176,25 @@ final class WorldSkills {
             }
 
             if("surface".equals(mode)) {
-                if(w.isSkyVisible(pos)) {
+                if(Skills.EscapeSkill.onOpenSurface(w,pos)) {
                     ctx.deliberateUnderground=false;
                     ctx.b.reward(20);
                     return Status.SUCCEEDED;
                 }
                 if(!surfaceDigFallback) {
                     if(!ctx.nav.active()) {
-                        var path=Walk.findPath(w,pos,q->w.isSkyVisible(q),ctx.mineEntrance,ctx.nav.activeBlocked(),4000,64);
-                        if(!path.isEmpty() && w.isSkyVisible(path.get(path.size()-1))) {
+                        var path=Walk.findPath(w,pos,q->Skills.EscapeSkill.onOpenSurface(w,q),ctx.mineEntrance,ctx.nav.activeBlocked(),4000,64);
+                        if(!path.isEmpty() && Skills.EscapeSkill.onOpenSurface(w,path.get(path.size()-1))) {
                             ctx.nav.route.addAll(path);
                         } else {
-                            // Dead end or blocked shaft: immediately carve a safe upward staircase to open sky!
+                            // Dead end or skylight pit: immediately commit to carving an upward staircase to open surface!
                             surfaceDigFallback=true;
                         }
                     }
                     if(ctx.nav.active()) {
                         ctx.label("Returning to surface  |  "+ctx.nav.remaining()+" steps");
                         var res=ctx.nav.follow(ctx.c,false);
-                        if(res==Walk.Navigator.StepResult.STUCK || (res==Walk.Navigator.StepResult.ARRIVED && !w.isSkyVisible(pos))) {
+                        if(res==Walk.Navigator.StepResult.STUCK || (res==Walk.Navigator.StepResult.ARRIVED && !Skills.EscapeSkill.onOpenSurface(w,pos))) {
                             ctx.nav.clear();
                             surfaceDigFallback=true;
                         } else {
