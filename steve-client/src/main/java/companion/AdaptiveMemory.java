@@ -169,7 +169,11 @@ final class AdaptiveMemory {
     }
 
     private static int priority(String a,State s) {
-        if(a.equals("move:land") || a.equals("mine:surface")) return 100;
+        if(a.equals("move:land")) return 100;
+        if(a.equals("mine:surface")) {
+            // Only urge immediate surface return on real underground emergencies (lost pick, low HP, or out of food)!
+            return (s.tier==0 || s.health<=10 || (s.food<=10 && s.edible==0))?100:15;
+        }
         if(s.health<=8 && escape(a)) return 95;
         if((s.food<=12 || s.edible<2) && (a.startsWith("hunt") || a.startsWith("farm:harvest") || a.startsWith("smelt:collect"))) return 90;
         if(a.startsWith("craft:") && a.endsWith("_pickaxe") && s.count(a.substring(6))==0) return 85;

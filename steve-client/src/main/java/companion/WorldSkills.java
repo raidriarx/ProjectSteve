@@ -30,7 +30,7 @@ final class WorldSkills {
         private Direction heading=Direction.NORTH;
         private int stepsDone, maxSteps, aimTicks, settleTicks, replans;
         private boolean surfaceDigFallback;
-        private BlockPos activeBreak;
+        private BlockPos activeBreak, lastStepPos;
         private final Deque<BlockPos> veinQueue=new ArrayDeque<>();
         private final Set<BlockPos> veinSeen=new HashSet<>();
         private int pickupTicks;
@@ -65,10 +65,11 @@ final class WorldSkills {
             ctx.nav.clear();
             var p=ctx.c.player;
             var pos=p.getBlockPos();
+            lastStepPos=pos;
             heading=p.getHorizontalFacing();
             if(heading.getAxis()==Direction.Axis.Y) heading=Direction.NORTH;
             if("descend".equals(mode)) {
-                maxSteps=12;
+                maxSteps=24;
                 if(ctx.c.world.isSkyVisible(pos) && ctx.mineEntrance==null) {
                     ctx.mineEntrance=pos;
                     ctx.b.memory.setProperty("mine",pos.toShortString());
@@ -76,14 +77,15 @@ final class WorldSkills {
                 }
                 ctx.deliberateUnderground=true;
             } else if("branch".equals(mode)) {
-                maxSteps=14;
+                maxSteps=18;
                 ctx.deliberateUnderground=true;
             } else if("vein".equals(mode)) {
                 maxSteps=16;
+                if(!ctx.c.world.isSkyVisible(pos)) ctx.deliberateUnderground=true;
                 var ore=findNearbyOre(ctx,12);
                 if(ore!=null) seedVein(ctx,ore);
             } else if("surface".equals(mode)) {
-                maxSteps=40;
+                maxSteps=48;
             }
             ctx.intent(project(),"Mining underground ("+mode+").");
         }
@@ -277,6 +279,11 @@ final class WorldSkills {
             var p=ctx.c.player;
             var w=ctx.c.world;
             var pos=p.getBlockPos();
+            if(lastStepPos!=null && !pos.equals(lastStepPos) && (dyStep==0 || pos.getY()!=lastStepPos.getY())) {
+                stepsDone++;
+                lastStepPos=pos;
+                aimTicks=0;
+            }
             var stepPos=pos.offset(heading).up(dyStep);
 
             // Safety check: never step into an unguarded pit or fluid!
