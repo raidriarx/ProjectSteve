@@ -350,6 +350,7 @@ final class SkillContext {
         if("diamond_ore".equals(res) || "emerald_ore".equals(res)) return 100;
         if("iron_ore".equals(res) || "gold_ore".equals(res)) return 90;
         if("coal_ore".equals(res) || "redstone_ore".equals(res) || "lapis_ore".equals(res)) return 80;
+        if("copper_ore".equals(res)) return 30;
         if(res.endsWith("_ore")) return 85;
         if("logs".equals(res)) return 70;
         return 50;

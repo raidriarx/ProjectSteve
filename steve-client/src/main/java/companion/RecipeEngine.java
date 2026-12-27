@@ -391,8 +391,9 @@ final class RecipeEngine {
                 for(var ing:entry.value().getIngredients()) if(ing.test(stack)) { matches=true; break; }
                 if(!matches) continue;
                 String outPath=Registries.ITEM.getId(out.getItem()).getPath();
-                // Prioritize survival-critical smelting outputs (food, metal ingots, gems, charcoal).
-                boolean useful=out.contains(DataComponentTypes.FOOD) || outPath.contains("ingot") ||
+                // Prioritize survival-critical smelting outputs: food, charcoal, gems, or any ingot that actually crafts gear/tools/armor/shields!
+                boolean craftsGear=outPath.contains("ingot") && craftsAnyGearOrUtility(c,out);
+                boolean useful=out.contains(DataComponentTypes.FOOD) || craftsGear ||
                     outPath.equals("charcoal") || outPath.equals("diamond") || outPath.equals("emerald");
                 if(useful) {
                     found.add(Registries.ITEM.getId(stack.getItem()).getPath());
@@ -401,6 +402,23 @@ final class RecipeEngine {
             }
         }
         return List.copyOf(found);
+    }
+
+    /** Universally checks RecipeManager to see if an ingot/material actually crafts any tool, weapon, armor, or shield (vanilla + modded!). */
+    private static boolean craftsAnyGearOrUtility(MinecraftClient c,ItemStack material) {
+        if(c.world==null || material.isEmpty()) return false;
+        var reg=c.world.getRegistryManager();
+        for(var entry:c.world.getRecipeManager().listAllOfType(RecipeType.CRAFTING)) {
+            var res=entry.value().getResult(reg);
+            if(res.isEmpty()) continue;
+            var item=res.getItem();
+            boolean isGear=item instanceof ToolItem || item instanceof ArmorItem || item instanceof ShieldItem || item==Items.BUCKET;
+            if(!isGear) continue;
+            for(var ing:entry.value().getIngredients()) {
+                if(ing.test(material)) return true;
+            }
+        }
+        return false;
     }
 
     static boolean isSmeltable(MinecraftClient c,ItemStack stack) {
