@@ -214,11 +214,15 @@ final class WorldSkills {
 
             if(!ctx.hasPickaxe()) return stepsDone>0?Status.SUCCEEDED:Status.FAILED;
 
-            // "descend" or "branch": stop early if an exposed useful ore vein is right beside us (skip surface copper while descending!).
+            // "descend" or "branch": stop early if an exposed high-value ore vein is right beside us
+            // (during descend, skip surface copper and skip coal once Steve already carries >=8 coal so shafts reach iron/diamond depths!).
             if(stepsDone>=2) {
+                int coalHave=ctx.count(Items.COAL)+ctx.count(Items.CHARCOAL);
                 var exposedOre=ctx.findNearestBlock(st->{
                     if(!SkillContext.isOre(st) || !ctx.hasSuitableToolFor(st)) return false;
-                    if("descend".equals(mode) && pos.getY()>32 && "copper_ore".equals(SkillContext.classifyResource(st))) return false;
+                    String kind=SkillContext.classifyResource(st);
+                    if("descend".equals(mode) && pos.getY()>32 && "copper_ore".equals(kind)) return false;
+                    if("descend".equals(mode) && coalHave>=8 && "coal_ore".equals(kind)) return false;
                     return true;
                 },3);
                 if(exposedOre!=null && pos.getSquaredDistance(exposedOre)<=9) {

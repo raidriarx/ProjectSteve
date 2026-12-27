@@ -302,9 +302,7 @@ final class SkillRunner {
         boolean insideShelter=ctx.home!=null && pos.getSquaredDistance(ctx.home)<=9;
         boolean deepWater=p.isTouchingWater() && (p.isSubmergedInWater() || !Walk.safe(w,pos));
         boolean undergroundEmergency=!nearSky && (!ctx.hasPickaxe() || p.getHealth()<=6.0f);
-        boolean trappedUnderground=!nearSky && !ctx.deliberateUnderground && !Skills.EscapeSkill.onOpenSurface(w,pos);
-        boolean shouldAutoEscape=active==null && !insideShelter &&
-            (deepWater || trappedUnderground || undergroundEmergency);
+        boolean shouldAutoEscape=active==null && !insideShelter && (deepWater || undergroundEmergency);
         if(shouldAutoEscape) {
             var esc=new Skills.EscapeSkill();
             if(esc.canRun(ctx) && !isCoolingDown("escape")) {
