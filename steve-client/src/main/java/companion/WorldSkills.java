@@ -342,7 +342,7 @@ final class WorldSkills {
             }
             ctx.label("Advancing "+mode+" Y="+pos.getY()+" ("+stepsDone+"/"+maxSteps+")");
             Walk.moveToward(ctx.c,targetCenter,false);
-            if(dyStep>0 && p.isOnGround()) ctx.c.options.jumpKey.setPressed(true);
+            if(dyStep>0 && (p.isOnGround() || p.isTouchingWater())) ctx.c.options.jumpKey.setPressed(true);
             if(++aimTicks>50) {
                 heading=heading.rotateYClockwise();
                 aimTicks=0;
