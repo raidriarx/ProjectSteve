@@ -29,7 +29,7 @@ final class WorldSkills {
         private final String mode;
         private Direction heading=Direction.NORTH;
         private int stepsDone, maxSteps, aimTicks, settleTicks, replans;
-        private boolean surfaceDigFallback;
+        private boolean surfaceDigFallback, walledOpenPit;
         private BlockPos activeBreak, lastStepPos;
         private final Deque<BlockPos> veinQueue=new ArrayDeque<>();
         private final Set<BlockPos> veinSeen=new HashSet<>();
@@ -60,7 +60,7 @@ final class WorldSkills {
 
         public void onStart(SkillContext ctx) {
             stepsDone=0; aimTicks=0; settleTicks=0; replans=0; pickupTicks=0;
-            surfaceDigFallback=false;
+            surfaceDigFallback=false; walledOpenPit=false;
             activeBreak=null; veinQueue.clear(); veinSeen.clear();
             ctx.nav.clear();
             var p=ctx.c.player;
@@ -215,14 +215,19 @@ final class WorldSkills {
                         }
                     }
                 }
-                // If already under open sky with no walkable dry exit (tiny island/rooftop surrounded by water/drop), step toward mainland!
-                if(w.isSkyVisible(pos)) {
+                // If already under open sky with no walkable dry exit (tiny island/rooftop surrounded by water/drop), step toward mainland;
+                // if blocked by a 2-high pit wall (horizontalCollision > 25 ticks), switch immediately to carving stairs up!
+                if(w.isSkyVisible(pos) && !walledOpenPit) {
                     var shore=Skills.MoveSkill.scanNearestLand(w,pos);
                     if(shore!=null && shore.getSquaredDistance(pos)>9) {
                         ctx.label("Leaving tiny island toward land ("+Math.round(p.getPos().distanceTo(Vec3d.ofBottomCenter(shore)))+"m)");
                         Walk.moveToward(ctx.c,Vec3d.ofBottomCenter(shore),true);
-                        if(p.horizontalCollision && (p.isOnGround() || p.isTouchingWater())) ctx.c.options.jumpKey.setPressed(true);
-                        if(++aimTicks>120) return Status.FAILED;
+                        if(p.horizontalCollision) {
+                            if(p.isOnGround() || p.isTouchingWater()) ctx.c.options.jumpKey.setPressed(true);
+                            if(++aimTicks>25) { walledOpenPit=true; aimTicks=0; }
+                        } else {
+                            aimTicks=Math.max(0,aimTicks-1);
+                        }
                         return Status.RUNNING;
                     }
                 }
