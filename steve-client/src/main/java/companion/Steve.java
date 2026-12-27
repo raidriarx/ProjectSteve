@@ -201,10 +201,16 @@ public final class Steve implements ClientModInitializer {
         goalMap.put("ageSec",Math.max(0,b.seconds-goalSetSec));
         goalMap.put("stale",b.seconds-lastProgressSec>=180);
 
+        var mood=new LinkedHashMap<String,Object>();
+        mood.put("joy",b.joy);
+        mood.put("boredom",b.boredom);
+        mood.put("atHomeSec",b.homeSeconds);
+
         var context=new LinkedHashMap<String,Object>();
         context.put("addressed",answering);
         context.put("event",msg.isEmpty()?"periodic_check":msg);
         context.put("self",self);
+        context.put("mood",mood);
         context.put("goal",goalMap);
         context.put("needs",needs.toMap());
         if(skills!=null && !skills.recentTrace.isEmpty()) context.put("trace",List.copyOf(skills.recentTrace));
@@ -508,10 +514,22 @@ public final class Steve implements ClientModInitializer {
         b.tick(new Brain.Scene(d,combat.danger(),shouldEvade,
             hungryOrHeal,combat.foodSlot()>=0,sight,d<8,animal!=null && p.distanceTo(animal)<5));
 
+        boolean atHome=skills!=null && skills.campDistance()>=0 && skills.campDistance()<=12;
+        boolean healthy=p.getHealth()>=18f && p.getHungerManager().getFoodLevel()>=16;
+        b.updateHomeMood(atHome,nightOrSunset,healthy);
+        if(atHome && !combat.danger() && healthy && b.homeSeconds>0 && b.homeSeconds%15==0) {
+            needs.calmAtHome(hardMode?25:15);
+        }
+
         boolean idleExpected=b.act==REST || b.act==EAT || p.isSleeping() || (skills!=null && skills.isIdleExpected());
         loopWatch.recordPosition(b.seconds,p.getX(),p.getY(),p.getZ(),p.isTouchingWater(),idleExpected);
+        loopWatch.recordMacro(b.seconds,p.getX(),p.getY(),p.getZ(),lastProgressHash,atHome,nightOrSunset,
+            skills!=null?skills.activeSkillId():"idle");
         if(b.act==EVADE || b.act==DEFEND) loopWatch.recordAction(b.seconds,b.act.name().toLowerCase(Locale.ROOT));
         String alert=loopWatch.check(b.seconds,terrainKind(),campDirection(),skills!=null?skills.activeSkillId():"idle");
+        if(alert.isEmpty() && !p.isSleeping()) {
+            alert=loopWatch.checkMacro(b.seconds,nightOrSunset,b.boredom,campDirection());
+        }
 
         finishThought();
         if(!alert.isEmpty() && thought==null && !b.tagging && b.seconds>=b.quietUntil) {

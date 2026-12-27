@@ -34,6 +34,14 @@ public class BrainTest {
         b.joy=90; b.boredom=5; b.until=0;
         b.tick(solo);
         assert b.boredom>=0 : "Boredom went negative on high joy: "+b.boredom;
+        assert b.act!=SCOUT : "High joy alone should not force Steve to bolt away from home";
+
+        // Home comfort gives early joy then builds daytime boredom so Steve doesn't stay inside forever.
+        b.joy=10; b.boredom=10; b.homeSeconds=0;
+        for(int i=0;i<5;i++) b.updateHomeMood(true,false,true);
+        assert b.joy>10 : "Being in his own home should bring joy";
+        for(int i=0;i<45;i++) b.updateHomeMood(true,false,true);
+        assert b.boredom>=50 : "Lingering at home in daytime should raise boredom: "+b.boredom;
 
         b.tick(new Brain.Scene(2,false,false,false,false,"Fox at 5, 72, 3",true,true));
         assert new Brain(path).memory.getProperty("last").contains("Fox");
@@ -209,5 +217,24 @@ public class BrainTest {
         // 4. Compass bearing helper.
         assert LoopWatch.bearingTo(0,0,100,0).startsWith("east");
         assert LoopWatch.bearingTo(0,0,0,-80).startsWith("north");
+
+        // 5. Macro cabin fever (lingering at home in daytime with high boredom & no progress).
+        LoopWatch lw4=new LoopWatch();
+        for(int s=0;s<=180;s+=10) lw4.recordMacro(s,10,64,10,42,true,false,"rest");
+        String cabin=lw4.checkMacro(180,false,75,"here (2m)");
+        assert cabin.contains("MACRO_CABIN_FEVER") : "Expected MACRO_CABIN_FEVER, got: "+cabin;
+        assert lw4.isBanned(200,"rest") && lw4.isBanned(200,"move:camp");
+
+        // 6. Macro period-3 cycle (A -> B -> C -> A -> B -> C with zero progress).
+        LoopWatch lw5=new LoopWatch();
+        for(int s=0;s<=120;s+=10) lw5.recordMacro(s,10,64,10,99,false,false,"move");
+        lw5.recordCompletedLabel(10,"shelter");
+        lw5.recordCompletedLabel(30,"move:explore");
+        lw5.recordCompletedLabel(50,"move:camp");
+        lw5.recordCompletedLabel(70,"shelter");
+        lw5.recordCompletedLabel(90,"move:explore");
+        lw5.recordCompletedLabel(110,"move:camp");
+        String cyc=lw5.checkMacro(120,false,40,"north (20m)");
+        assert cyc.contains("MACRO_CYCLE") : "Expected MACRO_CYCLE, got: "+cyc;
     }
 }

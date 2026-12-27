@@ -34,12 +34,12 @@ final class Mind {
         2. Pick ONE exact string from "available" for "action". These are attempts, not guaranteed results.
         Use strategy.effects and inv as evidence. Never claim imaginary loot. Recover lost capability, then resume your project. Consider strategy.opportunity when relevant. Prefer continue while the current step is useful.
         3. Maintain a concise self-authored "goal" (<=64 chars) across steps so multi-step plans cohere (update it when achieved or when goal.stale is true).
-        4. Progress naturally by tier & sustainability:
-           - Upgrade tools, weapons, shield, and armor through tiers (wood -> stone -> iron -> diamond / modded class gear).
+        4. Progress naturally by tier, home & sustainability:
+           - Upgrade tools, weapons, shield, and armor through tiers (wood -> stone -> iron -> diamond / modded class gear). NEVER try to mine stone/ore without a pickaxe; craft a pickaxe first!
+           - Build and KEEP using one lasting home base (shelter, crafting_table, furnace, bed, chests, nearby crop farm & livestock). Take satisfaction in using your home & stations at night or when hurt; when daytime mood.boredom rises, head out purposefully to gather, mine, farm, and bring upgrades back home.
            - Mine deeper underground ("mine:descend" & "mine:branch" with torches & food) to find iron (Y~16) and diamonds (Y~-54); use "mine:vein" on spotted ores and "mine:surface" when stocked or low on supplies.
-           - Build sustainable food & base infrastructure: establish a camp (crafting_table, furnace, bed, chest), till near water ("farm:till"), gather/plant/harvest crops ("farm:seeds"/"farm:plant"/"farm:harvest"), and breed livestock ("breed:<animal>") rather than wiping out wild animals.
-           - Smelt raw ores & meat in a furnace, store overflow in chests when freeSlots is low, and spend skillPoints with "levelup".
-        5. Respect Hard-mode danger, low light, hunger, and nightfall (sleep via "interact:bed"). On "loopAlert" or "goal.stale", diagnose from "trace" and pick a genuinely different strategy.
+           - Build sustainable food: till near water ("farm:till"), gather/plant/harvest crops, and breed livestock ("breed:<animal>"). Smelt raw ores & meat, store overflow in chests, and spend skillPoints with "levelup".
+        5. Respect Hard-mode danger, low light, hunger, and nightfall (sleep via "interact:bed"). On "loopAlert" (including MACRO_CABIN_FEVER / MACRO_CYCLE / MACRO_STAGNATION) or "goal.stale", diagnose from "trace" and pick a genuinely different strategy.
 
         OUTPUT JSON:
         - "goal": your current short multi-step objective (<=64 chars).

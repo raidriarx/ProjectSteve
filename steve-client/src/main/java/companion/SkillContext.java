@@ -442,16 +442,20 @@ final class SkillContext {
     /** Automatically selects the fastest/suitable tool in inventory for ANY block state (vanilla or modded!). */
     boolean selectBestToolFor(BlockState state) {
         var inv=c.player.getInventory();
-        int bestSlot=-1;
-        float bestSpeed=1.0f;
+        int curSlot=inv.selectedSlot;
+        var curStack=inv.getStack(curSlot);
+        float curScore=curStack.isEmpty()?1.0f:curStack.getMiningSpeedMultiplier(state)+(curStack.isSuitableFor(state)?10.0f:0.0f);
+        int bestSlot=curScore>1.0f?curSlot:-1;
+        float bestSpeed=curScore;
         for(int i=0;i<36;i++) {
             var stack=inv.getStack(i);
             if(stack.isEmpty()) continue;
             float speed=stack.getMiningSpeedMultiplier(state);
             if(stack.isSuitableFor(state)) speed+=10.0f;
-            if(speed>bestSpeed) { bestSpeed=speed; bestSlot=i; }
+            if(speed>bestSpeed+0.01f) { bestSpeed=speed; bestSlot=i; }
         }
         if(bestSlot<0) return false;
+        if(bestSlot==curSlot) return true;
         if(bestSlot<9) { inv.selectedSlot=bestSlot; return true; }
         if(c.player.currentScreenHandler==c.player.playerScreenHandler) {
             click(bestSlot,7,SlotActionType.SWAP);

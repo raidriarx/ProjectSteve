@@ -13,6 +13,7 @@ final class Brain {
     final Deque<String> recent = new ArrayDeque<>();
     Act act = Act.REST;
     int boredom = 42, social = 20, joy, seconds, until, inviteUntil, nextInvite = 12;
+    int homeSeconds;
     int quietUntil, tagStart, lastFind = -100, lastEncounter = -100;
     String invitation = "", line = "", focus = "";
     boolean tagging;
@@ -42,6 +43,22 @@ final class Brain {
     void reward(int n) {
         joy = Math.min(100, joy+n);
         boredom = Math.max(0,boredom-n);
+    }
+    /** Home/creation comfort: using what Steve built brings joy & calm early, while daytime lingering builds healthy boredom. */
+    void updateHomeMood(boolean atHome,boolean nightOrSunset,boolean healthy) {
+        if(!atHome) {
+            homeSeconds=0;
+            return;
+        }
+        homeSeconds++;
+        if(nightOrSunset || !healthy) {
+            if(homeSeconds%15==1) joy=Math.min(100,joy+4);
+            if(homeSeconds<=60) boredom=Math.max(0,boredom-1);
+        } else {
+            // Brief contentment from being home, then boredom rises steadily so Steve heads back out!
+            if(homeSeconds<=20 && homeSeconds%10==1) joy=Math.min(100,joy+3);
+            if(homeSeconds>25) boredom=Math.min(100,boredom+2);
+        }
     }
     void choose(Act a,int duration) { act=a; until=seconds+duration; }
     void reply(String msg) {
@@ -123,7 +140,7 @@ final class Brain {
         if (seconds<until) return;
         if (social>=65 && w.distance<10 && w.distance>4 && Math.random()<0.25) choose(Act.VISIT,5);
         else if (!w.sight.isEmpty() && !w.sight.equals(focus)) { focus=w.sight; choose(Act.INSPECT,8); }
-        else if (boredom>=45 || joy>40) { choose(Act.SCOUT,9); boredom=Math.max(0,boredom-20); }
+        else if (boredom>=55) { choose(Act.SCOUT,9); boredom=Math.max(0,boredom-20); }
         else choose(Act.REST,4);
     }
 }

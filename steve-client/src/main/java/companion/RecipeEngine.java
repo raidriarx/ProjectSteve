@@ -271,7 +271,8 @@ final class RecipeEngine {
             var plan=toPlan(result.getItem(),recipe);
             if(plan==null) continue;
             if(!hasLocalWorkbench && !plan.fits2x2()) continue;
-            if(!hasAllIngredients(c,plan)) continue;
+            if(!hasAllIngredients(c,plan) && !canCraftWithIntermediates(c,plan)) continue;
+            if(!hasAllIngredients(c,plan) && findNextCraftStep(c,result.getItem())==null) continue;
             if(isDominatedEquipment(p,result)) continue;
 
             Identifier id=Registries.ITEM.getId(result.getItem());
@@ -296,6 +297,42 @@ final class RecipeEngine {
             .limit(maxItems)
             .map(Map.Entry::getKey)
             .toList();
+    }
+
+    /**
+     * General 2-step inventory check (logs -> planks -> sticks) so multi-step CraftSkill targets
+     * like crafting_table or stone_pickaxe appear immediately when Steve holds logs + stone!
+     */
+    private static boolean canCraftWithIntermediates(MinecraftClient c,RecipePlan plan) {
+        if(c.player==null) return false;
+        var inv=c.player.getInventory().main;
+        int[] counts=new int[inv.size()];
+        int logs=0, planks=0, sticks=0;
+        for(int i=0;i<inv.size();i++) {
+            var s=inv.get(i);
+            counts[i]=s.getCount();
+            if(s.isIn(ItemTags.LOGS)) logs+=s.getCount();
+            else if(s.isIn(ItemTags.PLANKS)) planks+=s.getCount();
+            else if(s.isOf(Items.STICK)) sticks+=s.getCount();
+        }
+        int virtualPlanks=planks+logs*4;
+        int virtualSticks=sticks;
+        int needPlanks=0, needSticks=0;
+        for(var ing:plan.ingredients()) {
+            if(ing.isEmpty()) continue;
+            if(ing.test(new ItemStack(Items.STICK))) { needSticks++; continue; }
+            if(ing.test(new ItemStack(Items.OAK_PLANKS)) || ing.test(new ItemStack(Items.BIRCH_PLANKS))) { needPlanks++; continue; }
+            boolean matched=false;
+            for(int i=0;i<inv.size();i++) {
+                if(counts[i]>0 && ing.test(inv.get(i))) { counts[i]--; matched=true; break; }
+            }
+            if(!matched) return false;
+        }
+        if(needSticks>virtualSticks) {
+            int stickCrafts=(int)Math.ceil((needSticks-virtualSticks)/4.0);
+            needPlanks+=stickCrafts*2;
+        }
+        return virtualPlanks>=needPlanks;
     }
 
     private static int categoryUtilityScore(ItemStack stack,Identifier id,

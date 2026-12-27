@@ -150,6 +150,12 @@ final class Skills {
             }
 
             if(targetBlock!=null && !canBreak(ctx,targetBlock)) {
+                var curSt=w.getBlockState(targetBlock);
+                boolean stillSolid=!curSt.isAir() && !curSt.isReplaceable();
+                // If the block is still there and requires a tool we no longer have, our pickaxe broke — abort immediately!
+                if(stillSolid && curSt.isToolRequired() && !ctx.hasSuitableToolFor(curSt)) {
+                    return gathered>0?Status.SUCCEEDED:Status.FAILED;
+                }
                 gathered++;
                 targetBlock=null;
                 aimTicks=0;
@@ -191,6 +197,10 @@ final class Skills {
 
             var st=w.getBlockState(targetBlock);
             ctx.selectBestToolFor(st);
+            if(st.isToolRequired() && !p.getMainHandStack().isSuitableFor(st)) {
+                if(!ctx.hasSuitableToolFor(st)) return gathered>0?Status.SUCCEEDED:Status.FAILED;
+                return Status.RUNNING; // wait 1 tick for tool swap to settle instead of punching bare-handed
+            }
             ctx.label("Gathering "+query+" ("+gathered+"/"+batchGoal+")");
             Walk.face(ctx.c,targetBlock.toCenterPos());
             if(ctx.c.crosshairTarget instanceof BlockHitResult hit) {
@@ -801,6 +811,14 @@ final class Skills {
                     return Status.RUNNING;
                 } else { stepGoal=null; digTicks=0; }
             }
+            for(int i=0;i<4;i++) {
+                var ahead=cur.offset(stairDir);
+                boolean hazard=Walk.hazard(w.getBlockState(ahead.up(1))) || Walk.hazard(w.getBlockState(ahead.up(2))) || Walk.hazard(w.getBlockState(cur.up(2)));
+                boolean needsMissingPick=!ctx.hasPickaxe() && (w.getBlockState(ahead.up(1)).isToolRequired() || w.getBlockState(ahead.up(2)).isToolRequired());
+                if(!hazard && !needsMissingPick) break;
+                stairDir=stairDir.rotateYClockwise();
+            }
+            // Fallback if all 4 directions are stone: at least avoid lava/fluid hazards.
             for(int i=0;i<4;i++) {
                 var ahead=cur.offset(stairDir);
                 if(!Walk.hazard(w.getBlockState(ahead.up(1))) && !Walk.hazard(w.getBlockState(ahead.up(2))) && !Walk.hazard(w.getBlockState(cur.up(2)))) break;

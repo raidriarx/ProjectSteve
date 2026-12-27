@@ -10,15 +10,22 @@ import java.util.*;
 final class LoopWatch {
     record PosSample(int sec,double x,double y,double z,boolean inWater,boolean idleExpected) {}
     record Event(int sec,String kind,String action,String detail) {}
+    record MacroSample(int sec,double x,double y,double z,int progressHash,boolean atHome,boolean nightOrSunset,String skill) {}
 
     private final Deque<PosSample> positions=new ArrayDeque<>();
     private final Deque<Event> events=new ArrayDeque<>();
     private final Deque<Event> recentActions=new ArrayDeque<>();
+    private final Deque<MacroSample> macroSamples=new ArrayDeque<>();
+    private final Deque<Event> macroCompleted=new ArrayDeque<>();
     private int oceanSeconds;
     private int lastAlertSec=-100;
+    private int lastMacroSampleSec=-100;
+    private int lastMacroAlertSec=-180;
     String activeAlert="";
     String bannedAction="";
     int bannedUntilSec=-1;
+    private String secondBannedAction="";
+    private int secondBannedUntilSec=-1;
 
     void recordPosition(int sec,double x,double y,double z,boolean inWater,boolean idleExpected) {
         positions.addLast(new PosSample(sec,x,y,z,inWater,idleExpected));
@@ -44,7 +51,24 @@ final class LoopWatch {
     private void prune(int sec) {
         while(!events.isEmpty() && sec-events.peekFirst().sec>50) events.removeFirst();
         while(!recentActions.isEmpty() && sec-recentActions.peekFirst().sec>45) recentActions.removeFirst();
+        while(!macroSamples.isEmpty() && sec-macroSamples.peekFirst().sec>300) macroSamples.removeFirst();
+        while(!macroCompleted.isEmpty() && sec-macroCompleted.peekFirst().sec>360) macroCompleted.removeFirst();
         if(sec>=bannedUntilSec) bannedAction="";
+        if(sec>=secondBannedUntilSec) secondBannedAction="";
+    }
+
+    void recordMacro(int sec,double x,double y,double z,int progressHash,boolean atHome,boolean nightOrSunset,String skill) {
+        if(sec-lastMacroSampleSec<10) return;
+        lastMacroSampleSec=sec;
+        macroSamples.addLast(new MacroSample(sec,x,y,z,progressHash,atHome,nightOrSunset,skill==null?"idle":skill));
+        prune(sec);
+    }
+
+    void recordCompletedLabel(int sec,String label) {
+        if(label==null || label.isBlank()) return;
+        macroCompleted.addLast(new Event(sec,"done",label,""));
+        while(macroCompleted.size()>12) macroCompleted.removeFirst();
+        prune(sec);
     }
 
     void clearAlert() {
@@ -54,7 +78,9 @@ final class LoopWatch {
     }
 
     boolean isBanned(int sec,String action) {
-        return sec<bannedUntilSec && action!=null && action.equals(bannedAction);
+        if(action==null) return false;
+        return (sec<bannedUntilSec && action.equals(bannedAction)) ||
+               (sec<secondBannedUntilSec && action.equals(secondBannedAction));
     }
 
     /**
@@ -129,6 +155,93 @@ final class LoopWatch {
             }
         }
 
+        return "";
+    }
+
+    /**
+     * Long-horizon (2.5-5 min) macro-loop detector: catches cabin fever (staying home forever in daytime),
+     * multi-step macro cycles (A->B->C->A->B->C), and extended zero-progress stagnation.
+     */
+    String checkMacro(int sec,boolean nightOrSunset,int boredom,String campDir) {
+        prune(sec);
+        if(sec-lastMacroAlertSec<120 || sec-lastAlertSec<25) return "";
+
+        // 1. MACRO_CABIN_FEVER: lingering at home during daytime for >=150s with no progress and high boredom.
+        if(!nightOrSunset && boredom>=60 && macroSamples.size()>=12) {
+            var list=new ArrayList<>(macroSamples);
+            var newest=list.get(list.size()-1);
+            int firstHomeSec=newest.sec;
+            int refHash=newest.progressHash;
+            boolean stuckHome=newest.atHome;
+            for(int i=list.size()-1;i>=0 && stuckHome;i--) {
+                var s=list.get(i);
+                if(!s.atHome || s.nightOrSunset || s.progressHash!=refHash) break;
+                firstHomeSec=s.sec;
+            }
+            if(stuckHome && newest.sec-firstHomeSec>=150) {
+                lastMacroAlertSec=sec;
+                lastAlertSec=sec;
+                bannedAction="rest"; bannedUntilSec=sec+90;
+                secondBannedAction="move:camp"; secondBannedUntilSec=sec+90;
+                activeAlert="MACRO_CABIN_FEVER: Lingering around home for "+(newest.sec-firstHomeSec)+
+                    "s during daytime with no new progress (boredom="+boredom+
+                    "). Leave home purposefully to gather, mine, farm, or explore and bring back upgrades!";
+                return activeAlert;
+            }
+        }
+
+        // 2. MACRO_CYCLE: period-2 or period-3 completed-skill cycle over 45-300s without capability gain.
+        if(macroCompleted.size()>=6 && macroSamples.size()>=4) {
+            var done=new ArrayList<>(macroCompleted);
+            int n=done.size();
+            var newest=macroSamples.peekLast();
+            int startSec=done.get(n-6).sec;
+            boolean progressed=false;
+            for(var s:macroSamples) {
+                if(s.sec>=startSec && s.progressHash!=newest.progressHash) { progressed=true; break; }
+            }
+            if(!progressed && done.get(n-1).sec-startSec<=300) {
+                String a=done.get(n-6).action, b=done.get(n-5).action, c=done.get(n-4).action;
+                String d=done.get(n-3).action, e=done.get(n-2).action, f=done.get(n-1).action;
+                boolean period3=a.equals(d) && b.equals(e) && c.equals(f) && !(a.equals(b) && b.equals(c));
+                boolean period2=c.equals(e) && d.equals(f) && !c.equals(d);
+                if(period3 || period2) {
+                    lastMacroAlertSec=sec;
+                    lastAlertSec=sec;
+                    String loopAction=f.contains(":")?f.substring(0,f.indexOf(':')):f;
+                    bannedAction=f; bannedUntilSec=sec+75;
+                    secondBannedAction=loopAction; secondBannedUntilSec=sec+45;
+                    String pattern=period3?(a+" -> "+b+" -> "+c):(c+" -> "+d);
+                    activeAlert="MACRO_CYCLE: Repeating macro loop ["+pattern+"] with no progress! Break out and commit to a genuinely different progression step (craft tools, mine deeper, farm, or explore).";
+                    return activeAlert;
+                }
+            }
+        }
+
+        // 3. MACRO_STAGNATION: >=210s (3.5 min) in daytime with zero progressHash advance.
+        if(!nightOrSunset && macroSamples.size()>=18) {
+            var list=new ArrayList<>(macroSamples);
+            var newest=list.get(list.size()-1);
+            int earliestSame=newest.sec;
+            var counts=new LinkedHashMap<String,Integer>();
+            for(int i=list.size()-1;i>=0;i--) {
+                var s=list.get(i);
+                if(s.progressHash!=newest.progressHash) break;
+                if(!s.nightOrSunset) {
+                    earliestSame=s.sec;
+                    counts.merge(s.skill,1,Integer::sum);
+                }
+            }
+            if(newest.sec-earliestSame>=210) {
+                lastMacroAlertSec=sec;
+                lastAlertSec=sec;
+                String topVerb=counts.entrySet().stream()
+                    .max(Map.Entry.comparingByValue()).map(Map.Entry::getKey).orElse("move");
+                activeAlert="MACRO_STAGNATION: No inventory/gear/base progress for "+(newest.sec-earliestSame)+
+                    "s (mostly '"+topVerb+"', camp="+campDir+"). Rethink your goal and switch to a concrete step that actually upgrades tools, gear, food, or home!";
+                return activeAlert;
+            }
+        }
         return "";
     }
 

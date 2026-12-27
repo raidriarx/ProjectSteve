@@ -324,8 +324,16 @@ final class SkillRunner {
         var status=active.tick(ctx);
         if(status==Skill.Status.SUCCEEDED) {
             String doneProj=active.project();
+            String doneKey=activeKey.isEmpty()?active.id():activeKey;
             failures.remove(active.id());
             if(planner!=null) planner.completed(true);
+            loopWatch.recordCompletedLabel(seconds,doneKey);
+            // Using home stations & creations brings genuine satisfaction (joy)!
+            if(active instanceof Skills.CraftSkill || active instanceof Skills.SmeltSkill ||
+               active instanceof Skills.InteractSkill || active instanceof WorldSkills.FarmSkill ||
+               active instanceof WorldSkills.StoreSkill) {
+                ctx.b.reward(14);
+            }
             lastOutcome=doneProj+" -> OK";
             recordTrace(lastOutcome);
             active.onStop(ctx);

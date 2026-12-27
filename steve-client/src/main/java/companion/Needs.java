@@ -58,6 +58,11 @@ final class Needs {
         caution=Math.max(10,caution-6);
     }
 
+    /** Safely using a shelter/home steadies nerves so Hard-mode caution doesn't stay permanently pinned at 100. */
+    void calmAtHome(int floor) {
+        if(caution>floor) caution=Math.max(floor,caution-2);
+    }
+
     /** Adaptive retreat HP threshold: cautious Hard-mode players pull back earlier. */
     float retreatHealthThreshold(boolean hardMode,boolean hasShield,int armorScore) {
         float base=hardMode?10.0f:8.0f;
@@ -110,6 +115,7 @@ final class Needs {
         m.put("safety",safety);
         m.put("sustenance",sustenance);
         m.put("preparedness",preparedness);
+        m.put("curiosity",curiosity);
         m.put("caution",caution);
         m.put("kills",kills);
         m.put("deaths",deaths);

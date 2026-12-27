@@ -206,8 +206,11 @@ final class WorldSkills {
             }
 
             if("vein".equals(mode)) {
+                if(!ctx.hasPickaxe()) return stepsDone>0?Status.SUCCEEDED:Status.FAILED;
                 return tickVein(ctx);
             }
+
+            if(!ctx.hasPickaxe()) return stepsDone>0?Status.SUCCEEDED:Status.FAILED;
 
             // "descend" or "branch": stop early if an exposed ore vein is right beside us (so Qwen sees it immediately!)
             if(stepsDone>=2) {
@@ -330,6 +333,13 @@ final class WorldSkills {
             var w=ctx.c.world;
             var st=w.getBlockState(q);
             ctx.selectBestToolFor(st);
+            if(st.isToolRequired() && !ctx.c.player.getMainHandStack().isSuitableFor(st)) {
+                if(!ctx.hasSuitableToolFor(st)) {
+                    if(!"surface".equals(mode)) return stepsDone>0?Status.SUCCEEDED:Status.FAILED;
+                } else {
+                    return Status.RUNNING; // wait 1 tick for swapped tool to be in hand
+                }
+            }
             ctx.label(label);
             Walk.face(ctx.c,q.toCenterPos());
             if(ctx.c.crosshairTarget instanceof BlockHitResult hit) {
