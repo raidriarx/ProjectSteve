@@ -122,9 +122,9 @@ final class SkillRunner {
             var gatherable=ctx.scanGatherableResources(44);
             for(int i=0;i<Math.min(4,gatherable.size());i++) choices.add("gather:"+gatherable.get(i));
 
-            // 4. Universal underground mining affordances
+            // 4. Universal underground mining affordances (on surface, gather:<ore> already gives exact ore identity!)
             if(ctx.hasPickaxe()) {
-                if(WorldSkills.MineSkill.findNearbyOre(ctx,12)!=null) choices.add("mine:vein");
+                if(!sky && WorldSkills.MineSkill.findNearbyOre(ctx,12)!=null) choices.add("mine:vein");
                 if(p!=null && p.getBlockY()>-54) choices.add("mine:descend");
                 if(!sky) choices.add("mine:branch");
             }

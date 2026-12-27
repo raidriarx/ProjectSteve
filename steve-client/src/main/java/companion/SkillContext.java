@@ -216,6 +216,10 @@ final class SkillContext {
     }
 
     BlockPos findNearestBlock(Predicate<BlockState> pred,int radius) {
+        return findNearestBlockPos((pos,st)->pred.test(st),radius);
+    }
+
+    BlockPos findNearestBlockPos(java.util.function.BiPredicate<BlockPos,BlockState> pred,int radius) {
         if(c.world==null || c.player==null) return null;
         var origin=c.player.getBlockPos();
         BlockPos best=null;
@@ -229,7 +233,7 @@ final class SkillContext {
                     if(rejected.contains(q) || !c.world.isChunkLoaded(q)) continue;
                     var st=c.world.getBlockState(q);
                     if(st.isAir()) continue;
-                    if(pred.test(st)) {
+                    if(pred.test(q,st)) {
                         double sq=origin.getSquaredDistance(q);
                         if(sq<bestSq) { bestSq=sq; best=q; }
                     }
@@ -237,6 +241,16 @@ final class SkillContext {
             }
         }
         return best;
+    }
+
+    static boolean isBlockExposed(net.minecraft.world.World w,BlockPos q) {
+        for(var d:net.minecraft.util.math.Direction.values()) {
+            var nb=q.offset(d);
+            if(!w.isChunkLoaded(nb)) continue;
+            var st=w.getBlockState(nb);
+            if(st.isAir() || (st.isReplaceable() && st.getFluidState().isEmpty())) return true;
+        }
+        return false;
     }
 
     /** Scans loaded area and returns nearest distances to survival blocks, ores, crops, and stations. */
@@ -266,6 +280,7 @@ final class SkillContext {
                         else if(st.isOf(Blocks.WATER)) label="water";
                     }
                     if(label!=null) {
+                        if(st.isToolRequired() && !hasSuitableToolFor(st)) label=label+"[locked]";
                         int d=(int)Math.round(Math.sqrt(origin.getSquaredDistance(q)));
                         nearest.merge(label,d,Math::min);
                     }
@@ -297,6 +312,7 @@ final class SkillContext {
                     String label=classifyResource(st);
                     if(label==null) continue;
                     if(st.isToolRequired() && !hasSuitableToolFor(st)) continue;
+                    if(isOre(st) && !isBlockExposed(c.world,q)) continue;
                     int d=(int)Math.round(Math.sqrt(origin.getSquaredDistance(q)));
                     nearest.merge(label,d,Math::min);
                 }

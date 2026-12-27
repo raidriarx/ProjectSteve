@@ -91,7 +91,10 @@ final class WorldSkills {
         public void onStop(SkillContext ctx) { ctx.c.options.attackKey.setPressed(false); }
 
         static BlockPos findNearbyOre(SkillContext ctx,int radius) {
-            return ctx.findNearestBlock(st->SkillContext.isOre(st) && ctx.hasSuitableToolFor(st),radius);
+            return ctx.findNearestBlockPos((q,st)->SkillContext.isOre(st)
+                && ctx.hasSuitableToolFor(st)
+                && SkillContext.isBlockExposed(ctx.c.world,q)
+                && !hasAdjacentFluidHazard(ctx,q),radius);
         }
 
         private void seedVein(SkillContext ctx,BlockPos start) {
@@ -240,12 +243,15 @@ final class WorldSkills {
                     stepsDone++;
                     activeBreak=null;
                     aimTicks=0;
+                    replans=0;
                     return Status.RUNNING;
                 }
                 if(hasAdjacentFluidHazard(ctx,activeBreak)) { activeBreak=null; return Status.RUNNING; }
                 if(p.getEyePos().distanceTo(activeBreak.toCenterPos())>4.2) {
-                    if(!ctx.nav.plan(w,p.getBlockPos(),q->q.toCenterPos().distanceTo(activeBreak.toCenterPos())<=3.6,activeBreak,1500,20)) {
+                    if(++replans>4 || !ctx.nav.plan(w,p.getBlockPos(),q->q.toCenterPos().distanceTo(activeBreak.toCenterPos())<=3.6,activeBreak,1500,20)) {
+                        ctx.reject(activeBreak);
                         activeBreak=null;
+                        if(replans>4) return stepsDone>0?Status.SUCCEEDED:Status.FAILED;
                     }
                     return Status.RUNNING;
                 }
@@ -337,12 +343,12 @@ final class WorldSkills {
                     return Status.RUNNING;
                 }
             }
-            if(++aimTicks>35) {
+            if(++aimTicks>("vein".equals(mode)?24:35)) {
                 ctx.reject(q);
                 activeBreak=null;
                 heading=heading.rotateYClockwise();
                 aimTicks=0;
-                if(++replans>4) return stepsDone>0?Status.SUCCEEDED:Status.FAILED;
+                if(++replans>("vein".equals(mode)?2:4)) return stepsDone>0?Status.SUCCEEDED:Status.FAILED;
             }
             return Status.RUNNING;
         }
