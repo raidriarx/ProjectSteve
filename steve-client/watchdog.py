@@ -10,23 +10,28 @@ Zero-token 24/7 local watchdog and compact telemetry summarizer for Steve Live.
 """
 from __future__ import annotations
 
+import argparse
 import collections
 import datetime
 import json
+import os
 import re
 import subprocess
 import sys
 import time
 import urllib.request
 from pathlib import Path
+from _launcher import free_ram_gb
 
 ROOT = Path(__file__).resolve().parent
 CLIENT_DIR = ROOT / "build" / "record" / "client"
+MODDED_CLIENT_DIR = ROOT / "build" / "record" / "client-modded"
 CONSOLE_LOG = CLIENT_DIR / "live-console.txt"
 DIGEST_FILE = CLIENT_DIR / "steve-digest.txt"
 STOP_LIVE = CLIENT_DIR / "stop.live"
 STOP_WATCHDOG = CLIENT_DIR / "stop.watchdog"
 JOURNAL_URL = "http://127.0.0.1:18485/journal.json"
+MIN_MODPACK_RAM_GB = 7.5
 
 ACTION_RE = re.compile(r"Steve \S+ action=(\S+)(?: goal=\[(.*?)\])? ms=(\d+)")
 CRAFT_RE = re.compile(r"OUTING crafted (.+)")
@@ -50,12 +55,13 @@ def tail_lines(path: Path, max_lines: int = 400) -> list[str]:
         return []
 
 
-def write_digest(start_ts: float, restarts: int, live_running: bool) -> None:
+def write_digest(start_ts: float, restarts: int, live_running: bool, modpack: bool = False) -> None:
     CLIENT_DIR.mkdir(parents=True, exist_ok=True)
     now = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     uptime_min = int((time.time() - start_ts) // 60)
     j = fetch_journal()
-    lines = tail_lines(CONSOLE_LOG, 400)
+    console_path = (MODDED_CLIENT_DIR if modpack else CLIENT_DIR) / "live-console.txt"
+    lines = tail_lines(console_path, 400)
 
     action_counts: collections.Counter[str] = collections.Counter()
     ms_samples: list[int] = []
@@ -78,8 +84,9 @@ def write_digest(start_ts: float, restarts: int, live_running: bool) -> None:
             errors.append(line.strip()[-110:])
 
     avg_ms = int(sum(ms_samples) / len(ms_samples)) if ms_samples else 0
+    mode_tag = "MODDED" if modpack else "VANILLA"
     out: list[str] = [
-        f"# Steve Live Digest ({now})",
+        f"# Steve Live Digest ({now}) [{mode_tag}]",
         f"Status: {'LIVE' if live_running else 'PAUSED/STARTING'} | Uptime: {uptime_min}m | Restarts: {restarts} | ModelAvg: {avg_ms}ms | RecentLoopAlerts: {loop_alerts}",
     ]
 
@@ -113,17 +120,27 @@ def write_digest(start_ts: float, restarts: int, live_running: bool) -> None:
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser(description="24/7 local Steve Live watchdog.")
+    parser.add_argument("--modpack", action="store_true", help="Launch modded Dungeon Heroes PLUS Dev world with automatic vanilla fallback.")
+    args = parser.parse_args()
+    want_modpack = args.modpack or os.environ.get("STEVE_MODPACK", "").lower() in ("1", "true", "yes")
+    active_modpack = want_modpack
+    modpack_quick_fails = 0
+
     start_ts = time.time()
     restarts = 0
     proc: subprocess.Popen | None = None
+    proc_started_ts = 0.0
     last_digest = 0.0
 
-    print(f"[watchdog] Starting Steve 24/7 watchdog (digest -> {DIGEST_FILE})", flush=True)
+    print(f"[watchdog] Starting Steve 24/7 watchdog (mode={'MODDED' if active_modpack else 'VANILLA'}, digest -> {DIGEST_FILE})", flush=True)
     while not STOP_WATCHDOG.exists():
         if STOP_LIVE.exists():
+            if active_modpack:
+                (MODDED_CLIENT_DIR / "stop.live").write_text("stop", encoding="utf-8")
             if proc is not None and proc.poll() is None:
                 try:
-                    proc.wait(timeout=12)
+                    proc.wait(timeout=15)
                 except subprocess.TimeoutExpired:
                     proc.terminate()
             proc = None
@@ -131,19 +148,36 @@ def main() -> int:
             if proc is None or proc.poll() is not None:
                 if proc is not None:
                     restarts += 1
-                    print(f"[watchdog] live.py exited ({proc.returncode}); restarting (#{restarts})...", flush=True)
+                    lived_sec = time.time() - proc_started_ts
+                    print(f"[watchdog] live.py exited ({proc.returncode}) after {int(lived_sec)}s; restarting (#{restarts})...", flush=True)
+                    if active_modpack and lived_sec < 120:
+                        modpack_quick_fails += 1
+                        if modpack_quick_fails >= 2:
+                            print("[watchdog] Modpack failed twice quickly — automatically falling back to vanilla!", flush=True)
+                            active_modpack = False
                     time.sleep(3)
-                proc = subprocess.Popen([sys.executable, "-u", str(ROOT / "live.py")], cwd=str(ROOT.parent))
-                print(f"[watchdog] Launched live.py (pid={proc.pid})", flush=True)
+                if active_modpack:
+                    avail = free_ram_gb()
+                    if avail > 0 and avail < MIN_MODPACK_RAM_GB:
+                        print(f"[watchdog] Only {avail:.1f} GB RAM free (< {MIN_MODPACK_RAM_GB} GB required for modpack); falling back to vanilla!", flush=True)
+                        active_modpack = False
+                cmd = [sys.executable, "-u", str(ROOT / "live.py")]
+                if active_modpack:
+                    cmd.append("--modpack")
+                proc = subprocess.Popen(cmd, cwd=str(ROOT.parent))
+                proc_started_ts = time.time()
+                print(f"[watchdog] Launched {'modpack ' if active_modpack else ''}live.py (pid={proc.pid})", flush=True)
 
         now = time.time()
         if now - last_digest >= 30.0:
-            write_digest(start_ts, restarts, proc is not None and proc.poll() is None)
+            write_digest(start_ts, restarts, proc is not None and proc.poll() is None, modpack=active_modpack)
             last_digest = now
         time.sleep(2.0)
 
     print("[watchdog] stop.watchdog detected; stopping live.py cleanly...", flush=True)
     STOP_LIVE.write_text("stop", encoding="utf-8")
+    if active_modpack and MODDED_CLIENT_DIR.is_dir():
+        (MODDED_CLIENT_DIR / "stop.live").write_text("stop", encoding="utf-8")
     if proc is not None and proc.poll() is None:
         try:
             proc.wait(timeout=15)

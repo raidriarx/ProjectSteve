@@ -6,13 +6,97 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
+PROJECT_ROOT = ROOT.parent
 BASE = Path.home() / "curseforge/minecraft"
 INSTALL = BASE / "Install"
 DEV_SERVER = Path.home() / "Pantheon Mod development/test-server"
+MODPACK_CLIENT_SRC = PROJECT_ROOT / "Steve Game"
 JAVAW = INSTALL / "runtime/java-runtime-delta/windows-x64/java-runtime-delta/bin/javaw.exe"
 JAVA = DEV_SERVER / "jre21/bin/java.exe"
 SERVER_JAR = DEV_SERVER / ".fabric/server/1.21.1-server.jar"
+MODDED_SERVER_JAR = DEV_SERVER / "fabric-server-launch.jar"
 STEVE_UUID = "00000000000000000000000000000001"
+
+
+def free_ram_gb() -> float:
+    """Returns currently available Windows physical RAM in GiB (0.0 if unavailable)."""
+    try:
+        import ctypes
+
+        class MEMORYSTATUSEX(ctypes.Structure):
+            _fields_ = [
+                ("dwLength", ctypes.c_ulong),
+                ("dwMemoryLoad", ctypes.c_ulong),
+                ("ullTotalPhys", ctypes.c_ulonglong),
+                ("ullAvailPhys", ctypes.c_ulonglong),
+                ("ullTotalPageFile", ctypes.c_ulonglong),
+                ("ullAvailPageFile", ctypes.c_ulonglong),
+                ("ullTotalVirtual", ctypes.c_ulonglong),
+                ("ullAvailVirtual", ctypes.c_ulonglong),
+                ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
+            ]
+
+        stat = MEMORYSTATUSEX()
+        stat.dwLength = ctypes.sizeof(MEMORYSTATUSEX)
+        if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(stat)):
+            return stat.ullAvailPhys / (1024 ** 3)
+    except Exception:
+        pass
+    return 0.0
+
+
+def _ensure_junction(link: Path, target: Path) -> None:
+    if not target.exists():
+        return
+    if link.exists() or link.is_symlink():
+        return
+    subprocess.run(
+        ["cmd", "/c", "mklink", "/J", str(link), str(target)],
+        check=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+
+
+def prepare_modded_client(client_dir: Path, options: str, include_viewer: bool = False) -> tuple[dict, dict]:
+    """Prepares an isolated modded Fabric client directory using Steve Game's modpack + latest Steve JAR."""
+    client_dir.mkdir(parents=True, exist_ok=True)
+    mods_dir = client_dir / "mods"
+    mods_dir.mkdir(parents=True, exist_ok=True)
+    if include_viewer:
+        (client_dir / "stop.live").unlink(missing_ok=True)
+        shutil.copy(ROOT / "viewer.html", client_dir)
+    game = load_version("1.21.1")
+    loader = load_version("fabric-loader-0.19.3-1.21.1")
+    paths = build_classpath(game, loader)
+    (client_dir / "classpath").write_text(
+        '-cp "' + ";".join(p.as_posix() for p in paths) + '"', encoding="utf-8"
+    )
+    (client_dir / "options.txt").write_text(options, encoding="utf-8")
+    for sub in ("config", "defaultconfigs", "resourcepacks"):
+        _ensure_junction(client_dir / sub, MODPACK_CLIENT_SRC / sub)
+    # Sync modpack JARs (skipping stale steve copies; we copy our freshly built Steve + probe JARs below).
+    src_mods = MODPACK_CLIENT_SRC / "mods"
+    if src_mods.is_dir():
+        for jar in src_mods.glob("*.jar"):
+            if jar.name.lower().startswith("steve"):
+                continue
+            dst = mods_dir / jar.name
+            if not dst.exists() or dst.stat().st_size != jar.stat().st_size:
+                shutil.copy2(jar, dst)
+    shutil.copy(ROOT / "build/libs/Steve-Client-0.1.0.jar", mods_dir / "Steve-Client-0.1.0.jar")
+    shutil.copy(ROOT / "build/probe.jar", mods_dir / "probe.jar")
+    return game, loader
+
+
+def prepare_modded_server(server_dir: Path, properties: str) -> None:
+    """Prepares a separate non-destructive modded Fabric server directory (preserves vanilla world!)."""
+    server_dir.mkdir(parents=True, exist_ok=True)
+    shutil.copy(DEV_SERVER / "eula.txt", server_dir)
+    shutil.copy2(MODDED_SERVER_JAR, server_dir / "fabric-server-launch.jar")
+    for sub in ("mods", "config", "datapacks", "defaultconfigs", "global_packs", "libraries", ".fabric"):
+        _ensure_junction(server_dir / sub, DEV_SERVER / sub)
+    (server_dir / "server.properties").write_text(properties, encoding="utf-8")
 
 
 def load_version(name: str) -> dict:
