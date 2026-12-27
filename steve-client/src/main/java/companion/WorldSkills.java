@@ -306,13 +306,19 @@ final class WorldSkills {
                 return Status.RUNNING;
             }
 
-            // Clearance order: head height, feet height, plus headroom (+2) on staircase steps!
+            // Clearance order: always break blocks along direct line-of-sight first!
+            // When climbing up (dyStep>0), stepPos (y+1 ahead) occludes stepPos.up(1) (y+2 ahead), so clear stepPos BEFORE stepPos.up(1)!
             var toClear=new ArrayList<BlockPos>();
-            if(dyStep>0) toClear.add(pos.up(2));
-            if(dyStep<0) toClear.add(pos.offset(heading).up(1));
-            toClear.add(stepPos.up(1));
-            toClear.add(stepPos);
-            if(dyStep<0) toClear.add(stepPos.up(2));
+            if(dyStep>0) {
+                toClear.add(pos.up(2));
+                toClear.add(stepPos);
+                toClear.add(stepPos.up(1));
+            } else {
+                if(dyStep<0) toClear.add(pos.offset(heading).up(1));
+                toClear.add(stepPos.up(1));
+                toClear.add(stepPos);
+                if(dyStep<0) toClear.add(stepPos.up(2));
+            }
 
             for(var q:toClear) {
                 var st=w.getBlockState(q);
