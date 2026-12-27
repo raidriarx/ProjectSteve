@@ -289,8 +289,15 @@ final class RecipeEngine {
             if(path.equals("torch") && torches>=32) continue;
 
             int freeSlots=0;
-            for(var s:p.getInventory().main) if(s.isEmpty()) freeSlots++;
-            int score=categoryUtilityScore(result,id,hasNearTable,hasNearFurnace,hasNearBed,hasNearChest,freeSlots);
+            boolean hasSeeds=false, hasHoe=false;
+            for(var s:p.getInventory().main) {
+                if(s.isEmpty()) freeSlots++;
+                else {
+                    if(SkillContext.isCropSeed(s)) hasSeeds=true;
+                    if(s.getItem() instanceof HoeItem) hasHoe=true;
+                }
+            }
+            int score=categoryUtilityScore(result,id,hasNearTable,hasNearFurnace,hasNearBed,hasNearChest,freeSlots,hasSeeds && !hasHoe);
             if(score>0) scored.merge(fullKey,score,Math::max);
         }
 
@@ -338,7 +345,8 @@ final class RecipeEngine {
     }
 
     private static int categoryUtilityScore(ItemStack stack,Identifier id,
-                                            boolean hasNearTable,boolean hasNearFurnace,boolean hasNearBed,boolean hasNearChest,int freeSlots) {
+                                            boolean hasNearTable,boolean hasNearFurnace,boolean hasNearBed,boolean hasNearChest,
+                                            int freeSlots,boolean needsHoeForSeeds) {
         Item item=stack.getItem();
         String path=id.getPath();
         // 1. Direct gear / tool / weapon / armor / shield upgrades (tier-scaled!).
@@ -347,7 +355,7 @@ final class RecipeEngine {
         if(item instanceof ShieldItem) return 92;
         if(item instanceof ArmorItem a) return 82+a.getProtection()*3;
         if(item instanceof AxeItem) return 70+toolMaterialRank(stack)/3;
-        if(item instanceof HoeItem) return 68;
+        if(item instanceof HoeItem) return needsHoeForSeeds?85:68;
         if(item instanceof BowItem || item instanceof CrossbowItem) return 72;
         // 2. Essential camp / mining / farming utilities.
         if(path.equals("crafting_table")) return hasNearTable?0:95;

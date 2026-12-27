@@ -155,15 +155,18 @@ final class Combat {
                 return true;
             }
         }
-        // 3. Keep best safe food accessible on hotbar slot 8 so Steve never starves with food in his backpack!
+        // 3. Keep best safe food (or emergency starvation food when food<=5!) accessible on hotbar slot 8!
         if(findSafeFood(p)<0) {
             int bestFoodSlot=-1;
             float bestFoodScore=-1f;
+            boolean starving=p.getHungerManager().getFoodLevel()<=5;
             for(int i=9;i<=35;i++) {
                 var stack=h.getSlot(i).getStack();
-                if(!isSafeFood(stack)) continue;
+                boolean ok=isSafeFood(stack) || (starving && stack.contains(DataComponentTypes.FOOD) &&
+                    stack.get(DataComponentTypes.FOOD).nutrition()>0 && !stack.isOf(Items.SPIDER_EYE) && !stack.isOf(Items.PUFFERFISH));
+                if(!ok) continue;
                 var food=stack.get(DataComponentTypes.FOOD);
-                float score=food.nutrition()+food.saturation()*0.5f;
+                float score=food.nutrition()+food.saturation()*0.5f+(isSafeFood(stack)?20f:0f);
                 if(score>bestFoodScore) { bestFoodScore=score; bestFoodSlot=i; }
             }
             if(bestFoodSlot>=9) {
@@ -249,7 +252,7 @@ final class Combat {
         return true;
     }
 
-    /** Picks the highest-nutrition hotbar food without harmful status effects (supports modded buff foods). */
+    /** Picks the highest-nutrition hotbar food without harmful status effects (falls back to emergency food like rotten flesh ONLY when starving at food<=5!). */
     static int findSafeFood(PlayerEntity p) {
         int best=-1;
         float bestScore=-1f;
@@ -261,6 +264,14 @@ final class Combat {
             if(score>bestScore) {
                 bestScore=score;
                 best=i;
+            }
+        }
+        if(best<0 && p.getHungerManager().getFoodLevel()<=5) {
+            for(int i=0;i<9;i++) {
+                var stack=p.getInventory().getStack(i);
+                var food=stack.get(DataComponentTypes.FOOD);
+                if(food!=null && food.nutrition()>0 && !stack.isOf(Items.SPIDER_EYE) && !stack.isOf(Items.PUFFERFISH))
+                    return i;
             }
         }
         return best;

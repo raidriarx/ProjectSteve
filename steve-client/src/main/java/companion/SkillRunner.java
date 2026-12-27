@@ -89,12 +89,12 @@ final class SkillRunner {
         if(active!=null && loopWatch.activeAlert.isEmpty()) choices.add("continue");
         if(new Skills.LevelUpSkill(arch,caution).canRun(ctx)) choices.add("levelup");
 
-        // 1. Live visible animals -> breed:<animal> (when >=2 adults + breeding food) & hunt:<animal>
+        // 1. Live nearby animals -> breed:<animal> (when >=2 adults + breeding food) & hunt:<animal>
         if(w!=null && p!=null) {
             var animalCounts=new LinkedHashMap<String,Integer>();
             for(var e:w.getEntities()) {
                 if(e instanceof AnimalEntity a && a.isAlive() && !a.isBaby() &&
-                   p.squaredDistanceTo(a)<=30*30 && p.canSee(a)) {
+                   p.squaredDistanceTo(a)<=44*44 && (p.canSee(a) || (sky && w.isSkyVisible(a.getBlockPos())))) {
                     String name=a.getType().getName().getString().toLowerCase(Locale.ROOT).replace(' ','_');
                     animalCounts.merge(name,1,Integer::sum);
                 }
@@ -119,37 +119,7 @@ final class SkillRunner {
         }
 
         if(ctx.allowWorldModify) {
-            // 3. Live gatherable blocks (all vanilla + modded ores, logs, stone — tool-tier checked!)
-            var gatherable=ctx.scanGatherableResources(44);
-            for(int i=0;i<Math.min(4,gatherable.size());i++) choices.add("gather:"+gatherable.get(i));
-
-            // 4. Universal underground mining affordances (on surface, gather:<ore> already gives exact ore identity!)
-            if(ctx.hasPickaxe()) {
-                if(!sky && WorldSkills.MineSkill.findNearbyOre(ctx,12)!=null) choices.add("mine:vein");
-                if(p!=null && p.getBlockY()>-54) choices.add("mine:descend");
-                if(!sky) choices.add("mine:branch");
-            }
-            if(!sky) choices.add("mine:surface");
-
-            // 5. Universal RecipeManager craftables (pruned for dominance & station dedup, capped to 6!)
-            var craftables=RecipeEngine.craftableNow(ctx.c,ctx.hasLocalWorkbench(),nearTable,nearFurnace,nearBed,nearChest,6);
-            for(var item:craftables) choices.add("craft:"+item);
-
-            // 6. Placeable utility blocks in bag
-            for(var item:RecipeEngine.placeableUtilityInBag(ctx.c,nearTable,nearFurnace,nearBed,nearChest))
-                choices.add("place:"+item);
-
-            // 7. Universal Furnace smelting & collection (FuelRegistry gated; skip new loads while furnace is busy!)
-            if(ctx.hasLocalFurnace()) {
-                boolean furnaceBusy=ctx.furnaceReadyTick>ctx.ticks;
-                if(ctx.furnaceReadyTick>0 && ctx.ticks>=ctx.furnaceReadyTick) choices.add("smelt:collect");
-                else if(!furnaceBusy && RecipeEngine.hasUsableFuel(ctx.c)) {
-                    var smeltables=RecipeEngine.smeltableInBag(ctx.c);
-                    for(int i=0;i<Math.min(2,smeltables.size());i++) choices.add("smelt:"+smeltables.get(i));
-                }
-            }
-
-            // 8. Universal Farming affordances (surface only, strictly precondition-gated!)
+            // 3. Universal Farming affordances FIRST on surface so they are never clipped by the 18-action cap!
             if(sky) {
                 if(WorldSkills.FarmSkill.findMatureCrop(ctx)!=null) choices.add("farm:harvest");
                 if(ctx.hasPlantableSeeds() && WorldSkills.FarmSkill.findEmptyFarmland(ctx)!=null) choices.add("farm:plant");
@@ -157,11 +127,41 @@ final class SkillRunner {
                 if(!ctx.hasPlantableSeeds() && WorldSkills.FarmSkill.findGrassTarget(ctx)!=null) choices.add("farm:seeds");
             }
 
-            // 9. Universal Chest storage affordances
+            // 4. Universal Chest storage affordances (keep bags clear!)
             if(ctx.hasLocalChest()) {
                 if(ctx.freeInventorySlots()<=14) choices.add("store:deposit");
                 if(ctx.chest!=null && ctx.chestCache.containsKey(ctx.chest) && !ctx.chestCache.get(ctx.chest).isEmpty())
                     choices.add("store:withdraw");
+            }
+
+            // 5. Live gatherable blocks (all vanilla + modded ores, logs, stone — tool-tier checked!)
+            var gatherable=ctx.scanGatherableResources(44);
+            for(int i=0;i<Math.min(4,gatherable.size());i++) choices.add("gather:"+gatherable.get(i));
+
+            // 6. Universal underground mining affordances (on surface, gather:<ore> already gives exact ore identity!)
+            if(ctx.hasPickaxe()) {
+                if(!sky && WorldSkills.MineSkill.findNearbyOre(ctx,12)!=null) choices.add("mine:vein");
+                if(p!=null && p.getBlockY()>-54) choices.add("mine:descend");
+                if(!sky) choices.add("mine:branch");
+            }
+            if(!sky) choices.add("mine:surface");
+
+            // 7. Universal RecipeManager craftables (pruned for dominance & station dedup, capped to 6!)
+            var craftables=RecipeEngine.craftableNow(ctx.c,ctx.hasLocalWorkbench(),nearTable,nearFurnace,nearBed,nearChest,6);
+            for(var item:craftables) choices.add("craft:"+item);
+
+            // 8. Placeable utility blocks in bag
+            for(var item:RecipeEngine.placeableUtilityInBag(ctx.c,nearTable,nearFurnace,nearBed,nearChest))
+                choices.add("place:"+item);
+
+            // 9. Universal Furnace smelting & collection (FuelRegistry gated; skip new loads while furnace is busy!)
+            if(ctx.hasLocalFurnace()) {
+                boolean furnaceBusy=ctx.furnaceReadyTick>ctx.ticks;
+                if(ctx.furnaceReadyTick>0 && ctx.ticks>=ctx.furnaceReadyTick) choices.add("smelt:collect");
+                else if(!furnaceBusy && RecipeEngine.hasUsableFuel(ctx.c)) {
+                    var smeltables=RecipeEngine.smeltableInBag(ctx.c);
+                    for(int i=0;i<Math.min(2,smeltables.size());i++) choices.add("smelt:"+smeltables.get(i));
+                }
             }
 
             // 10. Cobblestone shelter
