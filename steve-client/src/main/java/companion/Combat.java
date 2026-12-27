@@ -155,7 +155,45 @@ final class Combat {
                 return true;
             }
         }
+        // 3. Keep best safe food accessible on hotbar slot 8 so Steve never starves with food in his backpack!
+        if(findSafeFood(p)<0) {
+            int bestFoodSlot=-1;
+            float bestFoodScore=-1f;
+            for(int i=9;i<=35;i++) {
+                var stack=h.getSlot(i).getStack();
+                if(!isSafeFood(stack)) continue;
+                var food=stack.get(DataComponentTypes.FOOD);
+                float score=food.nutrition()+food.saturation()*0.5f;
+                if(score>bestFoodScore) { bestFoodScore=score; bestFoodSlot=i; }
+            }
+            if(bestFoodSlot>=9) {
+                c.interactionManager.clickSlot(h.syncId,bestFoodSlot,8,SlotActionType.SWAP,p);
+                return true;
+            }
+        }
+        // 4. Keep best weapon accessible on hotbar slot 0 if a strictly better weapon is sitting in the backpack!
+        int hotbarWep=findBestWeapon(p,arch);
+        double hotbarWepScore=hotbarWep<0?1.5:weaponScore(p.getInventory().getStack(hotbarWep),arch);
+        int bestBagWep=-1;
+        double bestBagScore=hotbarWepScore+0.5;
+        for(int i=9;i<=35;i++) {
+            var stack=h.getSlot(i).getStack();
+            double sc=weaponScore(stack,arch);
+            if(sc>bestBagScore) { bestBagScore=sc; bestBagWep=i; }
+        }
+        if(bestBagWep>=9) {
+            c.interactionManager.clickSlot(h.syncId,bestBagWep,0,SlotActionType.SWAP,p);
+            return true;
+        }
         return false;
+    }
+
+    private static double weaponScore(ItemStack stack,ClassBrain.Archetype arch) {
+        if(stack.isEmpty()) return 0.0;
+        double dmg=attackDamage(stack);
+        if(dmg<=1.0) return 0.0;
+        if(stack.getItem() instanceof SwordItem) dmg+=0.6;
+        return ClassBrain.scoreEquipment(arch,Registries.ITEM.getId(stack.getItem()).toString(),dmg);
     }
 
     private static double armorValue(ItemStack stack,ClassBrain.Archetype arch) {

@@ -173,7 +173,8 @@ final class SkillRunner {
         if(!nightOrSunset && ctx.hasRecentDeathLoot()) choices.add("move:death_loot");
         if(ctx.campDistance()>12) choices.add("move:camp");
         if(sky) choices.add("move:explore");
-        if((nightOrSunset && ctx.hasLocalShelter() && !lastOutcome.startsWith("Take a breather")) || choices.isEmpty())
+        boolean hungry=p!=null && p.getHungerManager().getFoodLevel()<=12;
+        if((nightOrSunset && !hungry && ctx.hasLocalShelter() && !lastOutcome.startsWith("Take a breather")) || choices.isEmpty())
             choices.add("rest");
 
         var list=new ArrayList<>(choices);

@@ -365,7 +365,7 @@ final class RecipeEngine {
         if(stack.isIn(ItemTags.PLANKS)) return 75;
         if(path.equals("stick")) return 72;
         if(path.equals("enchanting_table") || path.equals("anvil") || path.equals("smithing_table") || path.equals("blast_furnace")) return 76;
-        if(path.equals("arrow") || path.endsWith("_boat") || path.endsWith("_fence") || path.endsWith("_fence_gate")) return 45;
+        if(path.equals("arrow")) return 45;
         return 0;
     }
 

@@ -39,7 +39,7 @@ final class Mind {
            - Build and KEEP using one lasting home base (shelter, crafting_table, furnace, bed, chests, nearby crop farm & livestock). Take satisfaction in using your home & stations at night or when hurt; when daytime mood.boredom rises, head out purposefully to gather, mine, farm, and bring upgrades back home.
            - Mine deeper underground ("mine:descend" & "mine:branch" with torches & food) to find iron (Y~16) and diamonds (Y~-54); use "mine:vein" on spotted ores and "mine:surface" when stocked or low on supplies.
            - Build sustainable food: till near water ("farm:till"), gather/plant/harvest crops, and breed livestock ("breed:<animal>"). Smelt raw ores & meat, store overflow in chests, and spend skillPoints with "levelup".
-        5. Respect Hard-mode danger, low light, hunger, and nightfall (sleep via "interact:bed"). On "loopAlert" (including MACRO_CABIN_FEVER / MACRO_CYCLE / MACRO_STAGNATION) or "goal.stale", diagnose from "trace" and pick a genuinely different strategy.
+        5. Respect Hard-mode danger, low light, hunger, and nightfall (sleep via "interact:bed"). Note: "rest" NEVER restores hunger (only hunting, harvesting/farming, crafting, or smelting food does!). On "loopAlert" (including MACRO_CABIN_FEVER / MACRO_CYCLE / MACRO_STAGNATION) or "goal.stale", diagnose from "trace" and pick a genuinely different strategy.
 
         OUTPUT JSON:
         - "goal": your current short multi-step objective (<=64 chars).
