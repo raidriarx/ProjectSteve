@@ -183,6 +183,16 @@ final class WorldSkills {
                     ctx.b.reward(20);
                     return Status.SUCCEEDED;
                 }
+                // In open-sky water (e.g. pond/shoreline at Y=62), swim to dry land instead of digging staircases in water!
+                if(p.isTouchingWater() && w.isSkyVisible(pos)) {
+                    var shore=Skills.MoveSkill.scanNearestLand(w,pos);
+                    if(shore!=null) {
+                        ctx.label("Swimming to shore ("+Math.round(p.getPos().distanceTo(Vec3d.ofBottomCenter(shore)))+"m)");
+                        Walk.moveToward(ctx.c,Vec3d.ofBottomCenter(shore),true);
+                        ctx.c.options.jumpKey.setPressed(true);
+                        return Status.RUNNING;
+                    }
+                }
                 if(!surfaceDigFallback) {
                     if(!ctx.nav.active()) {
                         var path=Walk.findPath(w,pos,q->Skills.EscapeSkill.onOpenSurface(w,q),ctx.mineEntrance,ctx.nav.activeBlocked(),4000,64);

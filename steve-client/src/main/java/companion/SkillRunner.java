@@ -144,7 +144,8 @@ final class SkillRunner {
                 if(p!=null && p.getBlockY()>-54) choices.add("mine:descend");
                 if(!sky) choices.add("mine:branch");
             }
-            if(!sky) choices.add("mine:surface");
+            if(!sky && !(p!=null && w!=null && p.isTouchingWater() && w.isSkyVisible(p.getBlockPos())))
+                choices.add("mine:surface");
 
             // 7. Universal RecipeManager craftables (pruned for dominance & station dedup, capped to 6!)
             var craftables=RecipeEngine.craftableNow(ctx.c,ctx.hasLocalWorkbench(),nearTable,nearFurnace,nearBed,nearChest,6);
