@@ -183,7 +183,8 @@ final class WorldSkills {
                     ctx.b.reward(20);
                     return Status.SUCCEEDED;
                 }
-                // In open-sky water (e.g. pond/shoreline at Y=62), swim to dry land instead of digging staircases in water!
+                // Under open sky on a tiny island/bridge/rooftop (not actually underground!):
+                // if A* to open surface fails, move/swim toward the nearest larger mainland shore instead of digging stairs in air!
                 if(p.isTouchingWater() && w.isSkyVisible(pos)) {
                     var shore=Skills.MoveSkill.scanNearestLand(w,pos);
                     if(shore!=null) {
@@ -212,6 +213,17 @@ final class WorldSkills {
                         } else {
                             return Status.RUNNING;
                         }
+                    }
+                }
+                // If already under open sky with no walkable dry exit (tiny island/rooftop surrounded by water/drop), step toward mainland!
+                if(w.isSkyVisible(pos)) {
+                    var shore=Skills.MoveSkill.scanNearestLand(w,pos);
+                    if(shore!=null && shore.getSquaredDistance(pos)>9) {
+                        ctx.label("Leaving tiny island toward land ("+Math.round(p.getPos().distanceTo(Vec3d.ofBottomCenter(shore)))+"m)");
+                        Walk.moveToward(ctx.c,Vec3d.ofBottomCenter(shore),true);
+                        if(p.horizontalCollision && (p.isOnGround() || p.isTouchingWater())) ctx.c.options.jumpKey.setPressed(true);
+                        if(++aimTicks>120) return Status.FAILED;
+                        return Status.RUNNING;
                     }
                 }
                 return digStep(ctx,1);

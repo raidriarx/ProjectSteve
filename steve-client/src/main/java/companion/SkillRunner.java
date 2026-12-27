@@ -170,10 +170,11 @@ final class SkillRunner {
         }
 
         // 11. Grounded movement & rest (only offer rest at night in shelter or as last-resort fallback — resting doesn't restore hunger!)
-        if(p!=null && p.isTouchingWater()) choices.add("move:land");
+        boolean skyOverhead=p!=null && w!=null && w.isSkyVisible(p.getBlockPos());
+        if(p!=null && (p.isTouchingWater() || (skyOverhead && !sky))) choices.add("move:land");
         if(!nightOrSunset && ctx.hasRecentDeathLoot()) choices.add("move:death_loot");
         if(ctx.campDistance()>12) choices.add("move:camp");
-        if(sky) choices.add("move:explore");
+        if(sky || skyOverhead) choices.add("move:explore");
         boolean hungry=p!=null && p.getHungerManager().getFoodLevel()<=12;
         if((nightOrSunset && !hungry && ctx.hasLocalShelter() && !lastOutcome.startsWith("Take a breather")) || choices.isEmpty())
             choices.add("rest");
