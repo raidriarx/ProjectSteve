@@ -24,6 +24,10 @@ import net.minecraft.util.math.Vec3d;
  * - Shield timing, strafing/spacing, jump-crits, BetterCombat, Spell Engine casting, and Combat Roll
  */
 final class Combat {
+    private static final java.util.Map<Integer,Long> IGNORED_UNTIL=new java.util.HashMap<>();
+    private static int trackedTargetId=-1;
+    private static int unreachableTicks=0;
+
     record ThreatAssessment(
         HostileEntity threat, int hostileCount, boolean ranged, boolean projectileIncoming,
         boolean creeperDanger, boolean hasShield, boolean hasWeapon, int armorScore,
@@ -52,6 +56,8 @@ final class Combat {
         boolean ranged=false;
         boolean projectile=false;
 
+        long nowTick=c.world.getTime();
+        if(IGNORED_UNTIL.size()>64) IGNORED_UNTIL.values().removeIf(t->nowTick>=t);
         long tod=c.world.getTimeOfDay()%24000;
         boolean night=tod>=12500;
         double meleeRadius=recentlyHurt?15.0:(night?13.0:10.0);
@@ -69,6 +75,9 @@ final class Combat {
                 continue;
             }
             if(!(e instanceof HostileEntity h) || dist>rangedRadius) continue;
+            // Ignore mobs proven unreachable behind cave walls/chasms unless they actually close into melee/threat range!
+            Long ignoreUntil=IGNORED_UNTIL.get(h.getId());
+            if(ignoreUntil!=null && nowTick<ignoreUntil && dist>3.8 && !(recentlyHurt && dist<6.5)) continue;
             if(!p.canSee(h)) continue;
             boolean isMobRanged=isRanged(h);
             if(!isMobRanged && dist>meleeRadius) continue;
@@ -314,6 +323,7 @@ final class Combat {
 
         // Melee spacing, strafing, and attack cadence (compatible with BetterCombat & vanilla).
         if(dist<3.2) {
+            unreachableTicks=0;
             // Subtle strafe to dodge zombie/spider lunges.
             if((ticks/16)%2==0) c.options.leftKey.setPressed(true);
             else c.options.rightKey.setPressed(true);
@@ -336,11 +346,21 @@ final class Combat {
             return;
         }
 
-        // Close distance via A* navigator.
+        // Close distance via A* navigator; disengage if mob is unreachable behind a cave wall/ledge!
+        if(trackedTargetId!=target.getId()) { trackedTargetId=target.getId(); unreachableTicks=0; }
+        boolean planned=true;
         if(!nav.active() || ticks%10==0) {
-            nav.plan(c.world,p.getBlockPos(),pos->pos.getSquaredDistance(target.getBlockPos())<=4,target.getBlockPos(),280,18);
+            planned=nav.plan(c.world,p.getBlockPos(),pos->pos.getSquaredDistance(target.getBlockPos())<=4,target.getBlockPos(),280,18);
         }
-        nav.follow(c,true);
+        var stepRes=nav.follow(c,true);
+        if(!planned || stepRes==Walk.Navigator.StepResult.STUCK || ++unreachableTicks>160) {
+            if(!planned) unreachableTicks+=40;
+            if(unreachableTicks>=120) {
+                IGNORED_UNTIL.put(target.getId(),c.world.getTime()+400L);
+                nav.clear();
+                unreachableTicks=0;
+            }
+        }
     }
 
     static void raiseShield(MinecraftClient c,Entity lookAt) {
