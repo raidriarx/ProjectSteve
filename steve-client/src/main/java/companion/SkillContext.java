@@ -713,7 +713,8 @@ final class SkillContext {
                 }
             }
             if(moved==0 || chestTicks>=65) {
-                chestDone=true;
+                // Only mark succeeded if at least one stack was actually deposited; otherwise signal StoreSkill to exit cleanly!
+                if(!chestDone) pendingChestMode="";
                 c.player.closeHandledScreen();
             }
             return;

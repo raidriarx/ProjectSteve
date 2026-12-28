@@ -127,9 +127,9 @@ final class SkillRunner {
                 if(!ctx.hasPlantableSeeds() && WorldSkills.FarmSkill.findGrassTarget(ctx)!=null) choices.add("farm:seeds");
             }
 
-            // 4. Universal Chest storage affordances (keep bags clear!)
+            // 4. Universal Chest storage affordances (offer deposit only when bags are genuinely getting tight!)
             if(ctx.hasLocalChest()) {
-                if(ctx.freeInventorySlots()<=14) choices.add("store:deposit");
+                if(ctx.freeInventorySlots()<=6) choices.add("store:deposit");
                 if(ctx.chest!=null && ctx.chestCache.containsKey(ctx.chest) && !ctx.chestCache.get(ctx.chest).isEmpty())
                     choices.add("store:withdraw");
             }

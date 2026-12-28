@@ -782,6 +782,7 @@ final class WorldSkills {
 
         public Status tick(SkillContext ctx) {
             if(ctx.chestDone) { ctx.b.reward(15); return Status.SUCCEEDED; }
+            if(ctx.pendingChestMode.isEmpty()) return Status.FAILED;
             if(!ctx.hasLocalChest() || ctx.chest==null || ++totalTicks>360) return Status.FAILED;
             var p=ctx.c.player;
             if(ctx.nav.active()) {
