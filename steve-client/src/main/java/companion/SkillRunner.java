@@ -128,11 +128,10 @@ final class SkillRunner {
                 if(!ctx.hasPlantableSeeds() && WorldSkills.FarmSkill.findGrassTarget(ctx)!=null) choices.add("farm:seeds");
             }
 
-            // 4. Universal Chest storage affordances (offer deposit only when bags are genuinely getting tight!)
+            // 4. Universal Chest storage affordances (offer deposit when bags are tight, withdraw only when useful items are cached!)
             if(ctx.hasLocalChest()) {
                 if(ctx.freeInventorySlots()<=6) choices.add("store:deposit");
-                if(ctx.chest!=null && ctx.chestCache.containsKey(ctx.chest) && !ctx.chestCache.get(ctx.chest).isEmpty())
-                    choices.add("store:withdraw");
+                if(ctx.hasWithdrawableInChest()) choices.add("store:withdraw");
             }
 
             // 5. Live gatherable blocks (all vanilla + modded ores, logs, stone — tool-tier checked!)

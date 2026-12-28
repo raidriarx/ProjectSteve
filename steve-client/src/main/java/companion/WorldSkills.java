@@ -787,12 +787,17 @@ final class WorldSkills {
             var p=ctx.c.player;
             if(ctx.nav.active()) {
                 ctx.label("Walking to chest  |  "+ctx.nav.remaining()+" steps");
-                if(ctx.nav.follow(ctx.c,true)==Walk.Navigator.StepResult.STUCK && ++replans>3) return Status.FAILED;
+                if(ctx.nav.follow(ctx.c,true)==Walk.Navigator.StepResult.STUCK && ++replans>3) {
+                    ctx.markStationUnreachable(ctx.chest,1800);
+                    return Status.FAILED;
+                }
                 return Status.RUNNING;
             }
-            if(p.getEyePos().distanceTo(ctx.chest.toCenterPos())>3.8) {
-                if(++replans>4 || !ctx.nav.plan(ctx.c.world,p.getBlockPos(),q->q.getSquaredDistance(ctx.chest)<=4,ctx.chest,3000,64))
+            if(p.getEyePos().distanceTo(ctx.chest.toCenterPos())>4.0) {
+                if(++replans>3 || !ctx.nav.plan(ctx.c.world,p.getBlockPos(),q->q.getSquaredDistance(ctx.chest)<=6,ctx.chest,3000,64)) {
+                    ctx.markStationUnreachable(ctx.chest,1800);
                     return Status.FAILED;
+                }
                 return Status.RUNNING;
             }
             ctx.label("Opening chest ("+mode+")");

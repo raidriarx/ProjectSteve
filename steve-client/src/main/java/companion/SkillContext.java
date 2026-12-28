@@ -682,6 +682,22 @@ final class SkillContext {
         return best;
     }
 
+    boolean hasWithdrawableInChest() {
+        if(chest==null || !chestCache.containsKey(chest) || freeInventorySlots()<=2) return false;
+        var snap=chestCache.get(chest);
+        if(snap==null || snap.isEmpty()) return false;
+        boolean needFood=Combat.countSafeFood(c.player)<6;
+        boolean needTorches=count(Items.TORCH)<12;
+        boolean needLogs=countTag(ItemTags.LOGS)<8;
+        for(String path:snap.keySet()) {
+            if(path.equals("iron_ingot") || path.equals("diamond") || path.endsWith("_wool")) return true;
+            if(needTorches && (path.equals("torch") || path.equals("coal") || path.equals("charcoal"))) return true;
+            if(needLogs && path.endsWith("_log")) return true;
+            if(needFood && (path.equals("bread") || path.startsWith("cooked_") || path.equals("apple") || path.equals("carrot") || path.equals("baked_potato"))) return true;
+        }
+        return false;
+    }
+
     /** Universal GenericContainerScreen (Chest / Barrel) handler with paced clicks & keep-loadout invariant! */
     void handleChestScreen() {
         if(!(c.player.currentScreenHandler instanceof GenericContainerScreenHandler h)) return;
@@ -739,7 +755,7 @@ final class SkillContext {
                 }
             }
             if(moved==0 || chestTicks>=45) {
-                chestDone=true;
+                if(!chestDone) pendingChestMode="";
                 c.player.closeHandledScreen();
             }
             return;
