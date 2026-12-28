@@ -230,7 +230,7 @@ final class Skills {
         private final String query;
         private Item targetItem;
         private RecipeEngine.RecipePlan stepPlan;
-        private int startCount, invRecipeTick, retries, replans;
+        private int startCount, invRecipeTick, retries, replans, totalTicks;
 
         CraftSkill(String target) { this.query=Objects.toString(target,"").strip(); }
         public String id() { return "craft"; }
@@ -251,7 +251,7 @@ final class Skills {
         }
 
         public void onStart(SkillContext ctx) {
-            invRecipeTick=0; retries=0; replans=0;
+            invRecipeTick=0; retries=0; replans=0; totalTicks=0;
             targetItem=RecipeEngine.resolveItem(ctx.c,query);
             startCount=targetItem==null?0:ctx.count(targetItem);
             ctx.nav.clear();
@@ -260,6 +260,10 @@ final class Skills {
 
         public Status tick(SkillContext ctx) {
             if(isSatisfied(ctx)) { ctx.b.reward(25); return Status.SUCCEEDED; }
+            if(++totalTicks>400) {
+                if(ctx.table!=null && ctx.nav.active()) ctx.markStationUnreachable(ctx.table,1800);
+                return Status.FAILED;
+            }
             var p=ctx.c.player;
             var h=p.playerScreenHandler;
 

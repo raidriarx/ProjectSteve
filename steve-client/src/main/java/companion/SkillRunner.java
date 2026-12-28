@@ -40,9 +40,10 @@ final class SkillRunner {
     }
 
     boolean isIdleExpected() {
-        return active instanceof Skills.RestSkill || active instanceof Skills.CraftSkill ||
-               active instanceof Skills.SmeltSkill || active instanceof Skills.InteractSkill ||
-               active instanceof WorldSkills.StoreSkill ||
+        return active instanceof Skills.RestSkill ||
+               (!ctx.nav.active() && (active instanceof Skills.CraftSkill ||
+                active instanceof Skills.SmeltSkill || active instanceof Skills.InteractSkill ||
+                active instanceof WorldSkills.StoreSkill)) ||
                (ctx.c.options.attackKey.isPressed() &&
                 (active instanceof Skills.GatherSkill || active instanceof WorldSkills.MineSkill ||
                  active instanceof WorldSkills.FarmSkill || active instanceof Skills.EscapeSkill));
