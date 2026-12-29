@@ -84,10 +84,17 @@ final class PlayerMemoryBridge {
     void interrupt() {
         if(book!=null) book.history.interrupt();
     }
+    private int foodProgressMetric(MinecraftClient c) {
+        int safe=Combat.totalSafeNutrition(c.player);
+        if(safe>=12) return safe;
+        // Credit cookable raw meat/food as partial progress (capped at 11/12 so food_recovery NEVER completes until safe cooked/ready nutrition >= 12!).
+        int raw=RecipeEngine.countSmeltableFood(c);
+        return Math.min(11,safe+raw*3);
+    }
     private int lastObjectiveMetric(MinecraftClient c) {
         if(!ready(c) || book.progress.activeObjective==null) return 0;
         String id=book.progress.activeObjective.id;
-        if("food_recovery".equals(id)) return Combat.totalSafeNutrition(c.player);
+        if("food_recovery".equals(id)) return foodProgressMetric(c);
         if(id.startsWith("upgrade:") && index!=null) {
             String target=id.substring(8);
             var bag=new HashMap<String,Integer>();
@@ -346,6 +353,7 @@ final class PlayerMemoryBridge {
 
         // Sync reusable closed-loop objective (food recovery first when low on safe nutrition, else gear upgrade).
         int safeNutrition=Combat.totalSafeNutrition(c.player);
+        int foodMetric=foodProgressMetric(c);
         int foodLvl=c.player.getHungerManager().getFoodLevel();
         if(safeNutrition<12 && (foodLvl<=14 || Combat.countSafeFood(c.player)<2)) {
             var viable=new ArrayList<String>();
@@ -359,7 +367,18 @@ final class PlayerMemoryBridge {
             if(allowed.stream().anyMatch(a->a.equals("move:explore") || a.equals("move:north") || a.equals("move:east") ||
                 a.equals("move:south") || a.equals("move:west"))) viable.add("explore");
             book.progress.syncObjective("food_recovery","Secure safe food reserve",
-                "edibleNutrition>=12 without intervening death",safeNutrition,12,book.totalDeaths,day(c),viable);
+                "edibleNutrition>=12 without intervening death",foodMetric,12,book.totalDeaths,day(c),viable);
+            // If carrying raw meat far from any furnace, nudge trail cooking (table -> furnace -> smelt) so he cooks & eats right away!
+            int rawFood=RecipeEngine.countSmeltableFood(c);
+            if(rawFood>0) {
+                if(allowed.contains("place:furnace")) advisor.offer("place:furnace",112,"place furnace to cook raw food");
+                else if(allowed.contains("craft:furnace")) advisor.offer("craft:furnace",111,"craft furnace to cook raw food");
+                else if(allowed.contains("place:crafting_table")) advisor.offer("place:crafting_table",110,"place workbench to craft a cooking furnace");
+                else if(allowed.contains("craft:crafting_table")) advisor.offer("craft:crafting_table",109,"craft workbench for a cooking furnace");
+            }
+        } else if(safeNutrition>=12 && book.progress.activeObjective!=null && "food_recovery".equals(book.progress.activeObjective.id)) {
+            book.progress.syncObjective("food_recovery","Secure safe food reserve",
+                "edibleNutrition>=12 without intervening death",safeNutrition,12,book.totalDeaths,day(c),List.of());
         } else if(goal!=null) {
             int held=goal.reserved().values().stream().mapToInt(Integer::intValue).sum();
             int missing=goal.deficits().values().stream().mapToInt(Integer::intValue).sum();

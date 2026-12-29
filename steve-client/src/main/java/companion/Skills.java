@@ -528,6 +528,7 @@ final class Skills {
     // 5. Universal Hunter: hunt("sheep" | "cow" | "pig" | "food" | <any entity>)
     // -------------------------------------------------------------------------
     static final class HuntSkill implements Skill {
+        private static final Map<Integer,Long> UNREACHABLE_PREY=new HashMap<>();
         private final String query;
         private final ClassBrain.Archetype arch;
         private LivingEntity prey;
@@ -557,14 +558,25 @@ final class Skills {
             return id.equals(query) || id.contains(query);
         }
 
+        static boolean isReachablePrey(net.minecraft.client.MinecraftClient c,Entity e) {
+            if(c.player==null || c.world==null || e==null) return false;
+            Long until=UNREACHABLE_PREY.get(e.getId());
+            if(until!=null && c.world.getTime()<until) return false;
+            return Math.abs(e.getY()-c.player.getY())<=12.0;
+        }
+
         private LivingEntity findPrey(SkillContext ctx) {
             var p=ctx.c.player;
             var w=ctx.c.world;
+            if(w!=null && UNREACHABLE_PREY.size()>32) {
+                long now=w.getTime();
+                UNREACHABLE_PREY.values().removeIf(t->now>=t);
+            }
             boolean sky=w!=null && p!=null && EscapeSkill.onOpenSurface(w,p.getBlockPos());
             LivingEntity best=null;
             double bestDist=64.0;
             for(var e:w.getEntities()) {
-                if(!matchesEntity(e)) continue;
+                if(!matchesEntity(e) || !isReachablePrey(ctx.c,e)) continue;
                 double d=p.distanceTo(e);
                 if(d<bestDist && (p.canSee(e) || (sky && w.isSkyVisible(e.getBlockPos())))) { bestDist=d; best=(LivingEntity)e; }
             }
@@ -637,6 +649,7 @@ final class Skills {
             if(dist<bestDist-1.5) { bestDist=dist; staleTicks=0; }
             else if(++staleTicks>180) {
                 failReason=dealtDamage?"damage_without_kill":"unreachable";
+                if("unreachable".equals(failReason)) UNREACHABLE_PREY.put(prey.getId(),ctx.c.world.getTime()+1800L);
                 System.out.println("HUNT fail reason="+failReason+" dist="+Math.round(dist)+"m best="+Math.round(bestDist)+"m");
                 return Status.FAILED;
             }
@@ -672,6 +685,8 @@ final class Skills {
                 if(!planned) {
                     if(++navFails>4) {
                         failReason=dealtDamage?"damage_without_kill":"unreachable";
+                        if("unreachable".equals(failReason)) UNREACHABLE_PREY.put(prey.getId(),ctx.c.world.getTime()+1800L);
+                        System.out.println("HUNT fail reason="+failReason+" navFails="+navFails+" dist="+Math.round(dist)+"m");
                         return Status.FAILED;
                     }
                     // Step directly toward prey with jump-assist instead of quitting immediately when prey stands on tall grass/slope!
@@ -908,8 +923,9 @@ final class Skills {
                 "east".equals(target) || "west".equals(target);
             int maxTicks=expedition?700:300;
             if(++moveTicks>maxTicks) return Status.SUCCEEDED;
-            // While scouting for food, yield immediately as soon as a live edible animal comes into view so Fast State can hunt it!
-            if(foodScouting && moveTicks>=10 && moveTicks%10==0 && seesLiveFoodAnimal(ctx)) {
+            // While scouting for food, yield once we've moved >=10m and a reachable live edible animal comes into view!
+            if(foodScouting && moveTicks>=20 && moveTicks%10==0 && startPos!=null &&
+               ctx.c.player.getBlockPos().getSquaredDistance(startPos)>=10*10 && seesLiveFoodAnimal(ctx)) {
                 ctx.nav.clear();
                 return Status.SUCCEEDED;
             }

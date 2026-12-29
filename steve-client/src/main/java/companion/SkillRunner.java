@@ -115,6 +115,7 @@ final class SkillRunner {
                    !(a instanceof net.minecraft.entity.passive.PolarBearEntity) &&
                    !(a instanceof net.minecraft.entity.passive.PandaEntity) &&
                    !(a instanceof net.minecraft.entity.passive.BeeEntity) &&
+                   Skills.HuntSkill.isReachablePrey(ctx.c,a) &&
                    p.squaredDistanceTo(a)<=64*64 && (p.canSee(a) || (sky && w.isSkyVisible(a.getBlockPos())))) {
                     String name=a.getType().getName().getString().toLowerCase(Locale.ROOT).replace(' ','_');
                     animalCounts.merge(name,1,Integer::sum);
