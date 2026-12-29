@@ -11,6 +11,8 @@ final class RecipePriorities {
     final Map<String,List<Recipe>> recipes=new HashMap<>();
     final List<Recipe> gear=new ArrayList<>();
     final Map<String,List<String>> smeltInputs=new HashMap<>();
+    final Set<String> beds=new LinkedHashSet<>(), wool=new LinkedHashSet<>();
+    final Map<String,Integer> meals=new LinkedHashMap<>();
     final Set<String> logs=new HashSet<>(), stone=new HashSet<>();
 
     void add(Recipe recipe) {
@@ -47,6 +49,52 @@ final class RecipePriorities {
             int value=(now?1000:0)+(smelt?35:0)+(n.tier>tier?60:0)+10*n.held/recipe.slots.size()
                 -n.missing*9 + Math.min(8,n.armor)+Math.min(4,n.tier);
             if(value>score) { score=value; best=n; }
+        }
+        return best;
+    }
+    record BedRoute(String result,int woolHeld,int woolRequired,int missingOther) {}
+    BedRoute bed(Map<String,Integer> bag) {
+        BedRoute best=null;
+        for(String id:beds) for(var recipe:recipes.getOrDefault(id,List.of())) {
+            // Skip recoloring recipes. Count only wool accepted by this particular recipe.
+            int required=0;
+            var used=new HashMap<String,Integer>();
+            for(var slot:recipe.slots) {
+                if(slot.isEmpty() || !wool.containsAll(slot)) continue;
+                required++;
+                for(String variant:slot) if(bag.getOrDefault(variant,0)>used.getOrDefault(variant,0)) {
+                    used.merge(variant,1,Integer::sum);
+                    break;
+                }
+            }
+            if(required==0) continue;
+            int held=used.values().stream().mapToInt(Integer::intValue).sum();
+            int other=Math.max(0,estimate(recipe,bag).missing-(required-held));
+            var route=new BedRoute(id,held,required,other);
+            if(best==null || required-held+other<best.woolRequired-best.woolHeld+best.missingOther ||
+                required-held+other==best.woolRequired-best.woolHeld+best.missingOther && held>best.woolHeld)
+                best=route;
+        }
+        return best;
+    }
+    record Meal(String action,String result,int nutrition) {}
+    Meal meal(Map<String,Integer> bag,List<String> available) {
+        Meal best=null;
+        for(String action:available) {
+            if(action.startsWith("craft:")) {
+                String id=action.substring(6);
+                int n=meals.getOrDefault(id,0);
+                if(n>0 && (best==null || n>best.nutrition)) best=new Meal(action,id,n);
+            } else if(action.startsWith("smelt:") && !action.equals("smelt:collect")) {
+                String raw=action.substring(6);
+                if(!bag.containsKey(raw)) continue;
+                for(var entry:smeltInputs.entrySet()) {
+                    if(!entry.getValue().contains(raw)) continue;
+                    int n=meals.getOrDefault(entry.getKey(),0);
+                    if(n>meals.getOrDefault(raw,0) && (best==null || n>best.nutrition))
+                        best=new Meal(action,entry.getKey(),n);
+                }
+            }
         }
         return best;
     }

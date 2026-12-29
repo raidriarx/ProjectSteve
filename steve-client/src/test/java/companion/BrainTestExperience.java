@@ -28,7 +28,49 @@ final class BrainTestExperience {
         System.out.println("Recipe dependencies and resource allocation passed");
     }
 
+    static void testSurvival() {
+        var graph=new RecipePriorities();
+        var planks=List.of("oak_planks","pack:planks");
+        for(String color:List.of("white","brown")) {
+            String wool=color+"_wool",bed=color+"_bed";
+            graph.wool.add(wool); graph.beds.add(bed);
+            var accepted=List.of(wool);
+            graph.add(new RecipePriorities.Recipe(bed,List.of(accepted,accepted,accepted,planks,planks,planks),0,0,true));
+        }
+        graph.add(new RecipePriorities.Recipe("white_bed",List.of(List.of("brown_bed"),List.of("white_dye")),0,0,false));
+        graph.meals.put("pack:stew",8);
+        graph.smeltInputs.put("pack:stew",List.of("pack:raw"));
+        var bag=Map.of("white_wool",1,"brown_wool",2,"pack:planks",3,"pack:raw",1);
+        var bed=graph.bed(bag);
+        assert bed.result().equals("brown_bed") && bed.woolHeld()==2 && bed.woolRequired()==3 && bed.missingOther()==0;
+        var options=new ArrayList<>(List.of("hunt:wolf","hunt:sheep","mine:descend","smelt:pack:raw","craft:shield"));
+        var s=new ProjectAdvisor.Situation(new ExperienceBook.Point("overworld",0,0,0),0,17,12,0,2,0,false,false,70,60,false,false);
+        var advisor=new ProjectAdvisor(new ExperienceBook(),s,options);
+        advisor.survival(graph,bag,false);
+        var report=advisor.plan("rxdr",false);
+        assert options.getFirst().equals("smelt:pack:raw") && options.get(1).equals("hunt:sheep");
+        assert !report.get("options").toString().contains("wolf");
+        assert report.get("bedRoute").toString().contains("2/3");
+        assert graph.meal(Map.of(),options)==null;
+        var repeat=new ArrayList<>(List.of("craft:furnace","move:explore","continue"));
+        var station=new ProjectAdvisor(new ExperienceBook(),s,repeat);
+        station.reuse("furnace",new ExperienceBook.Point("overworld",3,2,3));
+        station.reuse("furnace",new ExperienceBook.Point("overworld",3,-15,3));
+        station.deferDuplicates(false,false);
+        assert repeat.contains("craft:furnace");
+        station.reuse("furnace",new ExperienceBook.Point("overworld",10,1,3));
+        station.deferDuplicates(true,false);
+        station.deferDuplicates(false,true);
+        assert repeat.contains("craft:furnace");
+        station.deferDuplicates(false,false);
+        assert repeat.equals(List.of("move:explore","continue"));
+        advisor=new ProjectAdvisor(new ExperienceBook(),s,options);
+        advisor.survival(graph,bag,true);
+        assert !advisor.plan("rxdr",false).containsKey("bedRoute");
+        System.out.println("Cooking, hunting, wool variants and bed priorities passed");
+    }
     static void run() throws Exception {
+        testSurvival();
         testRecipes();
         var stations=new ExperienceBook();
         var above=new ExperienceBook.Point("surface",22,74,-18);

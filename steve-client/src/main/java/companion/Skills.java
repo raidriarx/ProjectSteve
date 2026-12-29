@@ -543,12 +543,14 @@ final class Skills {
 
         private LivingEntity findPrey(SkillContext ctx) {
             var p=ctx.c.player;
+            var w=ctx.c.world;
+            boolean sky=w!=null && p!=null && EscapeSkill.onOpenSurface(w,p.getBlockPos());
             LivingEntity best=null;
-            double bestDist=30.0;
-            for(var e:ctx.c.world.getEntities()) {
+            double bestDist=44.0;
+            for(var e:w.getEntities()) {
                 if(!matchesEntity(e)) continue;
                 double d=p.distanceTo(e);
-                if(d<bestDist && p.canSee(e)) { bestDist=d; best=(LivingEntity)e; }
+                if(d<bestDist && (p.canSee(e) || (sky && w.isSkyVisible(e.getBlockPos())))) { bestDist=d; best=(LivingEntity)e; }
             }
             return best;
         }

@@ -11,6 +11,7 @@ final class ProjectAdvisor {
     private final Situation s;
     private final List<String> allowed;
     private final Map<String,Step> options=new LinkedHashMap<>();
+    private final Map<String,Set<ExperienceBook.Point>> stationAlternatives=new HashMap<>();
     private final List<String> cautions=new ArrayList<>();
     private final Map<String,Object> report=new LinkedHashMap<>();
 
@@ -32,10 +33,21 @@ final class ProjectAdvisor {
         for(String verb:List.of("craft:","place:")) {
             String action=verb+item;
             if(!allowed.contains(action)) continue;
-            cautions.add(action+" duplicates station at "+known.coords());
+            var alternatives=stationAlternatives.computeIfAbsent(action,k->new HashSet<>());
+            if(alternatives.isEmpty()) cautions.add(action+" duplicates station at "+known.coords());
+            if(Math.abs(s.here.y()-known.y())<=6 && s.here.distance(known)<=48*48) alternatives.add(known);
             options.put(action,new Step(action,-50,"reuse station"));
             if(known.equals(book.camps.get(s.here.dimension()))) offer("move:camp",71,"use existing "+item);
         }
+    }
+    void deferDuplicates(boolean explicitProject,boolean allowOutpost) {
+        if(s.addressed || explicitProject || allowOutpost || s.hp<=8 || s.food<=8) return;
+        var defer=new HashSet<String>();
+        stationAlternatives.forEach((action,points)->{
+            if(points.size()>=2 || points.size()==1 && book.experience(s.here,action,s.day)<=-2) defer.add(action);
+        });
+        if(!defer.isEmpty() && allowed.stream().anyMatch(a->!defer.contains(a) && !Set.of("rest","ponder","continue").contains(a)))
+            allowed.removeIf(defer::contains);
     }
     void material(String id,int deficit,String next) {
         if(deficit<=0) return;
@@ -56,6 +68,48 @@ final class ProjectAdvisor {
             offer(action,-35,"conserve materials");
         } else if(newTier>s.tier) offer(action,92,"upgrade harvest tier "+s.tier+" to "+newTier);
         else if(protection>0) offer(action,Math.min(91,82+protection),"improve protection");
+    }
+    void survival(RecipePriorities index,Map<String,Integer> bag,boolean hasBed) {
+        boolean low=s.meals<2 || s.food<=14;
+        var meal=index.meal(bag,allowed);
+        if(meal!=null) offer(meal.action(),low?109:65,"prepare "+meal.result()+" (food +"+meal.nutrition()+")");
+        boolean ownsBed=hasBed || index.beds.stream().anyMatch(bag::containsKey);
+        boolean needsWool=false;
+        if(!ownsBed) {
+            var route=index.bed(bag);
+            if(route!=null) {
+                needsWool=route.woolHeld()<route.woolRequired();
+                report.put("bedRoute",route.result()+": "+route.woolHeld()+"/"+route.woolRequired()+
+                    " compatible wool, "+route.missingOther()+" other ingredients missing");
+                if(!needsWool) {
+                    var action=index.next(route.result(),bag,allowed);
+                    if(action!=null) offer(action,s.night?103:81,"make a bed");
+                }
+            }
+        }
+        for(String a:allowed) {
+            if(a.startsWith("craft:") && index.beds.contains(a.substring(6)) && !ownsBed)
+                offer(a,s.night?106:83,"secure a bed");
+            if(a.startsWith("place:") && index.beds.contains(a.substring(6)) && !hasBed)
+                offer(a,s.night?106:82,"set up bed");
+            if(a.equals("interact:bed") && !s.night) offer(a,75,"set respawn point");
+            if(a.equals("hunt:sheep") && needsWool && s.hp>8)
+                offer(a,low?101:77,"food and wool for a bed");
+            if(low && s.hp>8 && Set.of("hunt:cow","hunt:chicken","hunt:pig","hunt:rabbit","hunt:sheep").contains(a))
+                offer(a,98,"hunt for food");
+            if(low && a.startsWith("breed:") && s.food>=12) offer(a,66,"grow herd");
+        }
+        if(low) {
+            report.put("food",s.meals+" safe food items, hunger "+s.food+"/20");
+            offer("farm:harvest",108,"replenish food");
+            offer("farm:plant",88,"grow food for later");
+            offer("farm:till",74,"prepare a food plot");
+            if(s.food<=12 && s.meals==0 && !s.night) {
+                offer("mine:surface",97,"return for food");
+                offer("move:explore",70,"search for food");
+            }
+        }
+        if(s.armor<8 && !s.shield) offer("craft:shield",78,"basic defense");
     }
     void upgrade(RecipePriorities.Need goal,String next) {
         var plan=new LinkedHashMap<String,Object>();
@@ -112,10 +166,6 @@ final class ProjectAdvisor {
         offer("continue",86,"finish current work");
         offer("build:work",81,"advance existing design");
         offer("smelt:collect",87,"collect finished materials");
-        if(s.meals<2 || s.food<=12) {
-            offer("farm:harvest",99,"replenish food");
-            for(String a:allowed) if(a.startsWith("hunt:")) offer(a,s.food<=12?98:72,"low food reserve");
-        }
         if(!vulnerable && !s.quiet && !s.addressed && s.social>=65) {
             offer("invite",bond!=null && bond.sharedGames()>0?77:59,"invite "+friend+" to play");
             offer("visit",55,"catch up with "+friend);

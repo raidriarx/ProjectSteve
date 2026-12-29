@@ -141,6 +141,7 @@ final class PlayerMemoryBridge {
                 for(var st:ing.getMatchingStacks()) {
                     String key=id(st.getItem());
                     if(st.isIn(net.minecraft.registry.tag.ItemTags.LOGS)) idx.logs.add(key);
+                    if(st.isIn(net.minecraft.registry.tag.ItemTags.WOOL)) idx.wool.add(key);
                     alternatives.add(key);
                 }
                 slots.add(alternatives);
@@ -149,6 +150,8 @@ final class PlayerMemoryBridge {
             String target=id(out.getItem());
             if(slots.size()==1 && out.isIn(net.minecraft.registry.tag.ItemTags.PLANKS))
                 for(var log:slots.getFirst()) if(idx.logs.contains(log)) planks.put(log,out.getCount()+" "+target);
+            if(out.isIn(net.minecraft.registry.tag.ItemTags.BEDS)) idx.beds.add(target);
+            if(Combat.isSafeFood(out)) idx.meals.put(target,out.get(net.minecraft.component.DataComponentTypes.FOOD).nutrition());
             int tier=out.getItem() instanceof PickaxeItem?RecipeEngine.harvestTier(out):0;
             int armor=out.getItem() instanceof ArmorItem a?a.getProtection():0;
             if(tier>0 || armor>0) equipment.put(target,out.getItem());
@@ -158,6 +161,7 @@ final class PlayerMemoryBridge {
             var r=entry.value();
             var out=r.getResult(registry);
             if(out.isEmpty()) continue;
+            if(Combat.isSafeFood(out)) idx.meals.put(id(out.getItem()),out.get(net.minecraft.component.DataComponentTypes.FOOD).nutrition());
             for(var ing:r.getIngredients()) for(var st:ing.getMatchingStacks())
                 idx.smeltInputs.computeIfAbsent(id(out.getItem()),k->new ArrayList<>()).add(id(st.getItem()));
         }
@@ -178,6 +182,9 @@ final class PlayerMemoryBridge {
                 advisor.material(need,n.intValue(),checked++<6?index.next(need,bag,allowed):null);
             }
         }
+        boolean localBed=context.get("localStations") instanceof Collection<?> stations &&
+            stations.stream().anyMatch(v->v.toString().startsWith("bed ("));
+        advisor.survival(index,bag,localBed);
         var dominated=new HashSet<String>();
         equipment.forEach((key,item)->{
             if(RecipeEngine.isDominatedEquipment(c.player,item.getDefaultStack())) dominated.add(key);
@@ -230,6 +237,8 @@ final class PlayerMemoryBridge {
                 if(!remote) advisor.reuse(station,place.at());
             }
         }
+        advisor.deferDuplicates(newSite || mindset!=null && mindset.activeBuild!=null,
+            mindset!=null && mindset.tuning!=null && mindset.tuning.stationDiscipline<60);
         var report=advisor.plan("rxdr",context.containsKey("terrainMap"));
         if(mindset!=null && mindset.hasScoutedSite) {
             String siteName=mindset.siteX+","+mindset.siteY+","+mindset.siteZ;

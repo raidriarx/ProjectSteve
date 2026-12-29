@@ -100,11 +100,18 @@ final class SkillRunner {
         if(!isPondering() && (ctx.mindset==null || seconds-ctx.mindset.lastPonderSec>=35)) choices.add("ponder");
         if(new Skills.LevelUpSkill(arch,caution).canRun(ctx)) choices.add("levelup");
 
-        // 1. Live nearby animals -> breed:<animal> (when >=2 adults + breeding food) & hunt:<animal>
+        // 1. Live nearby animals -> breed:<animal> (when >=2 adults + breeding food) & hunt:<animal> (exclude non-food pets!)
         if(w!=null && p!=null) {
             var animalCounts=new LinkedHashMap<String,Integer>();
             for(var e:w.getEntities()) {
                 if(e instanceof AnimalEntity a && a.isAlive() && !a.isBaby() &&
+                   !(a instanceof net.minecraft.entity.passive.TameableEntity) &&
+                   !(a instanceof net.minecraft.entity.passive.AbstractHorseEntity) &&
+                   !(a instanceof net.minecraft.entity.passive.TurtleEntity) &&
+                   !(a instanceof net.minecraft.entity.passive.FoxEntity) &&
+                   !(a instanceof net.minecraft.entity.passive.PolarBearEntity) &&
+                   !(a instanceof net.minecraft.entity.passive.PandaEntity) &&
+                   !(a instanceof net.minecraft.entity.passive.BeeEntity) &&
                    p.squaredDistanceTo(a)<=44*44 && (p.canSee(a) || (sky && w.isSkyVisible(a.getBlockPos())))) {
                     String name=a.getType().getName().getString().toLowerCase(Locale.ROOT).replace(' ','_');
                     animalCounts.merge(name,1,Integer::sum);
@@ -166,7 +173,12 @@ final class SkillRunner {
                 if(p!=null && p.getBlockY()>-54 && (pickTier>=2 || ctx.count(Items.COBBLESTONE)<3)) choices.add("mine:descend");
                 if(!sky && pickTier>=2) choices.add("mine:branch");
             }
-            if(!sky && !(p!=null && w!=null && p.isTouchingWater() && w.isSkyVisible(p.getBlockPos())))
+            boolean underSurfaceCover=p!=null && w!=null && (
+                w.isSkyVisible(p.getBlockPos()) ||
+                w.isSkyVisible(p.getBlockPos().north(3)) || w.isSkyVisible(p.getBlockPos().south(3)) ||
+                w.isSkyVisible(p.getBlockPos().east(3)) || w.isSkyVisible(p.getBlockPos().west(3))
+            );
+            if(!sky && !underSurfaceCover && !(p!=null && w!=null && p.isTouchingWater() && w.isSkyVisible(p.getBlockPos())) && !isCoolingDown("mine"))
                 choices.add("mine:surface");
 
             // 7. Universal RecipeManager craftables (pruned for dominance & station dedup, boosted for active custom build materials!)
@@ -199,7 +211,10 @@ final class SkillRunner {
         var campPos=ctx.campAnchor();
         boolean campVerticallyReachable=sky || (p!=null && campPos!=null && Math.abs(campPos.getY()-p.getBlockY())<=6);
         if(ctx.campDistance()>12 && campVerticallyReachable) choices.add("move:camp");
-        if(sky || skyOverhead) choices.add("move:explore");
+        boolean nearSurfaceSky=p!=null && w!=null && (sky || skyOverhead ||
+            w.isSkyVisible(p.getBlockPos().north(3)) || w.isSkyVisible(p.getBlockPos().south(3)) ||
+            w.isSkyVisible(p.getBlockPos().east(3)) || w.isSkyVisible(p.getBlockPos().west(3)));
+        if(nearSurfaceSky) choices.add("move:explore");
         boolean hungry=p!=null && p.getHungerManager().getFoodLevel()<=12;
         if((nightOrSunset && !hungry && ctx.hasLocalShelter() && !lastOutcome.startsWith("Take a breather")) || choices.isEmpty())
             choices.add("rest");
