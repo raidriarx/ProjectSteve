@@ -46,14 +46,29 @@ final class PlayerMemoryBridge {
     }
     void onDeath(MinecraftClient c) {
         if(!ready(c)) return;
+        interrupt();
         book.death(point(c,c.player.getBlockPos()),day(c));
         book.save(file);
     }
     void onSocial(MinecraftClient c,String event) {
         if(ready(c)) book.social("rxdr",event,day(c));
     }
+    private static ActionHistory.Snapshot snapshot(MinecraftClient c) {
+        var bag=new HashMap<String,Integer>();
+        for(var st:c.player.getInventory().main)
+            if(!st.isEmpty()) bag.merge(id(st.getItem()),st.getCount(),Integer::sum);
+        return new ActionHistory.Snapshot(point(c,c.player.getBlockPos()),bag,
+            (int)Math.ceil(c.player.getHealth()),c.player.getHungerManager().getFoodLevel());
+    }
+    void onBegin(MinecraftClient c,String key) {
+        if(ready(c)) book.history.begin(key,snapshot(c));
+    }
+    void interrupt() {
+        if(book!=null) book.history.interrupt();
+    }
     void onOutcome(MinecraftClient c,String key,boolean success) {
         if(!ready(c)) return;
+        book.history.finish(key,snapshot(c),success,day(c));
         int before=book.crafts.size();
         book.result(point(c,c.player.getBlockPos()),key,success,day(c));
         if(book.crafts.size()>before) book.save(file);
@@ -68,6 +83,11 @@ final class PlayerMemoryBridge {
             default -> false;
         };
     }
+    private void checkSupport(MinecraftClient c,ExperienceBook.Point point,BlockPos pos) {
+        if(c.world.getBlockState(pos.down()).isIn(net.minecraft.registry.tag.BlockTags.LEAVES))
+            book.unstable.add(point);
+        else book.unstable.remove(point);
+    }
     private void see(SkillContext ctx,String type,BlockPos pos) {
         if(pos==null || !ctx.c.world.isChunkLoaded(pos)) return;
         if(!matches(type,ctx.c.world.getBlockState(pos))) return;
@@ -76,7 +96,9 @@ final class PlayerMemoryBridge {
             var snap=ctx.chestCache.get(pos);
             if(snap!=null && snapshots.put(pos,snap)!=snap) stock=snap;
         }
-        book.see(type,point(ctx.c,pos),day(ctx.c),stock);
+        var at=point(ctx.c,pos);
+        book.see(type,at,day(ctx.c),stock);
+        checkSupport(ctx.c,at,pos);
     }
     BlockPos workbench(SkillContext ctx,int radius) {
         var c=ctx.c;
@@ -92,9 +114,10 @@ final class PlayerMemoryBridge {
     BlockPos camp(MinecraftClient c) {
         if(!ready(c)) return null;
         var p=book.camps.get(c.world.getRegistryKey().getValue().toString());
-        if(p==null) return null;
+        if(p==null || book.unstable.contains(p)) return null;
         var pos=new BlockPos(p.x(),p.y(),p.z());
-        if(c.world.isChunkLoaded(pos) && !matches("table",c.world.getBlockState(pos))) return null;
+        if(c.world.isChunkLoaded(pos) && (!matches("table",c.world.getBlockState(pos)) ||
+            c.world.getBlockState(pos.down()).isIn(net.minecraft.registry.tag.BlockTags.LEAVES))) return null;
         return pos;
     }
     private void survey(SkillContext ctx,ExperienceBook.Point here) {
@@ -104,14 +127,17 @@ final class PlayerMemoryBridge {
             snapshots.clear();
         }
         // Only invalidate a memory when the block is observable. Unloaded chunks are unknown.
-        for(var l:book.nearby(here)) {
+        for(var l:List.copyOf(book.places)) {
             var p=l.at();
-            if(here.distance(p)>48*48) continue;
+            if(!here.dimension().equals(p.dimension())) continue;
             var pos=new BlockPos(p.x(),p.y(),p.z());
             if(!c.world.isChunkLoaded(pos)) continue;
             if(l.type().equals("home")) {
                 if(here.distance(p)<=12*12 && !ArchitectSkill.verifyShelterIntegrity(c.world,pos)) book.places.remove(l);
-            } else if(!matches(l.type(),c.world.getBlockState(pos))) book.places.remove(l);
+            } else if(!matches(l.type(),c.world.getBlockState(pos))) {
+                book.places.remove(l);
+                book.unstable.remove(p);
+            } else checkSupport(c,p,pos);
         }
         see(ctx,"table",ctx.table);
         see(ctx,"furnace",ctx.furnace);
@@ -299,6 +325,10 @@ final class PlayerMemoryBridge {
                 furnace.put("fact","Coal burns directly as fuel. No smelting recipe takes coal as input.");
             report.put("furnace",furnace);
         }
+        var effects=book.history.recall(here.dimension(),allowed,context.containsKey("terrainMap"));
+        if(!effects.isEmpty()) report.put("lastResults",effects);
+        var meanings=ActionHistory.meanings(allowed);
+        if(!meanings.isEmpty()) report.put("actionEffects",meanings);
         context.put("playerMemory",report);
         if(b.seconds-lastSave>=30) {
             book.save(file);

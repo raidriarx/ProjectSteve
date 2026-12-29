@@ -151,7 +151,7 @@ final class Mindset {
     Tuning tuning=new Tuning();
     BuildBlueprint activeBuild;
     List<String> completedBuilds=new ArrayList<>();
-    int lastPonderSec=-999;
+    transient int lastPonderSec=-999;
     int ponderCount=0;
     boolean hasScoutedSite;
     int siteX, siteY, siteZ;
@@ -169,6 +169,7 @@ final class Mindset {
         }
         if(m==null) m=new Mindset();
         m.file=path;
+        m.lastPonderSec=-999;
         boolean hadBuild=m.activeBuild!=null;
         m.sanitize();
         if(hadBuild && m.activeBuild==null) m.save();

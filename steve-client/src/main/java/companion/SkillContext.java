@@ -232,7 +232,10 @@ final class SkillContext {
         loadLandmarks();
         if(home!=null) return home;
         var base=playerMemory==null?null:playerMemory.camp(c);
-        return base!=null?base:table;
+        if(base!=null) return base;
+        if(table!=null && c.world!=null && c.world.isChunkLoaded(table) &&
+           c.world.getBlockState(table.down()).isIn(BlockTags.LEAVES)) return null;
+        return table;
     }
 
     int campDistance() {

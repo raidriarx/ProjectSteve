@@ -27,9 +27,11 @@ final class ExperienceBook {
     // Durable knowledge is separate from short-lived, location-specific success/failure scores.
     record Craft(long day, String cell) {}
     final Map<String,Craft> crafts=new LinkedHashMap<>();
+    final Set<Point> unstable=new LinkedHashSet<>();
     final Map<String,Point> camps=new LinkedHashMap<>();
     final Map<String,Bond> friends=new LinkedHashMap<>();
     final Map<String,Integer> interests=new LinkedHashMap<>();
+    final ActionHistory history=new ActionHistory();
     final ProjectProgress progress=new ProjectProgress();
     int peakTier,peakArmor;
     String project="",phase="";
@@ -73,20 +75,27 @@ final class ExperienceBook {
         // An unopened container is unknown. Never manufacture a new inventory snapshot.
         var stock=contents!=null ? Map.copyOf(contents) : previous.map(Landmark::contents).orElse(Map.of());
         places.addFirst(new Landmark(type,at,day,stock));
-        if(places.size()>96) places.removeLast();
+        if(places.size()>96) unstable.remove(places.removeLast().at);
     }
     List<Landmark> nearby(Point here) {
-        return places.stream().filter(l->here.dimension.equals(l.at.dimension))
+        return places.stream().filter(l->here.dimension.equals(l.at.dimension) && !unstable.contains(l.at))
             .sorted(Comparator.comparingLong(l->here.distance(l.at))).toList();
     }
     // A field workbench must not silently move camp. Promote a new one only at the chosen site.
     Point updateCamp(Point here,Point site) {
         String dim=here.dimension;
-        var tables=places.stream().filter(l->l.type.equals("table") && l.at.dimension.equals(dim))
+        var tables=places.stream().filter(l->l.type.equals("table") && l.at.dimension.equals(dim) && !unstable.contains(l.at))
             .map(Landmark::at).toList();
         Point current=camps.get(dim);
         if(tables.isEmpty()) { camps.remove(dim); return null; }
-        if(current==null || !tables.contains(current)) current=tables.getLast();
+        if(current==null || !tables.contains(current)) {
+            if(current==null && site==null) current=tables.getLast();
+            else {
+                var anchor=site!=null?site:current;
+                current=tables.stream().min(Comparator.comparingDouble(t->
+                    Math.sqrt(anchor.distance(t))+3*Math.abs(anchor.y-t.y))).orElseThrow();
+            }
+        }
         if(site!=null && site.distance(current)>16*16) {
             current=tables.stream().filter(t->site.distance(t)<=16*16)
                 .min(Comparator.comparingLong(site::distance)).orElse(current);
@@ -103,7 +112,7 @@ final class ExperienceBook {
         for(var place:places) if(place.type.equals("table")) candidates.add(place.at);
         for(Point point:candidates) {
             long squared=point.distance(here);
-            if(squared>(long)radius*radius || !usable.test(point)) continue;
+            if(squared>(long)radius*radius || unstable.contains(point) || !usable.test(point)) continue;
             double score=Math.sqrt(squared)+3*Math.abs(here.y-point.y);
             if(point.equals(current)) score-=4;
             if(score<cost) { cost=score; best=point; }

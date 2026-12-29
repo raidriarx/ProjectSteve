@@ -62,6 +62,7 @@ final class SkillRunner {
     }
 
     void stopActive() {
+        if(playerMemory!=null) playerMemory.interrupt();
         if(active!=null) {
             active.onStop(ctx);
             active=null;
@@ -97,6 +98,7 @@ final class SkillRunner {
 
         if(active!=null && loopWatch.activeAlert.isEmpty()) choices.add("continue");
         // Voluntary Long Think ("ponder"): agent can pause to reflect, revise behavior/tuning, or design a custom build anytime!
+        if(ctx.mindset!=null && seconds<ctx.mindset.lastPonderSec) ctx.mindset.lastPonderSec=-999;
         if(!isPondering() && (ctx.mindset==null || seconds-ctx.mindset.lastPonderSec>=35)) choices.add("ponder");
         if(new Skills.LevelUpSkill(arch,caution).canRun(ctx)) choices.add("levelup");
 
@@ -165,20 +167,20 @@ final class SkillRunner {
             var gatherable=ctx.scanGatherableResources(44);
             for(int i=0;i<Math.min(4,gatherable.size());i++) choices.add("gather:"+gatherable.get(i));
 
-            // 6. Universal underground mining affordances (on surface, gather:<ore> already gives exact ore identity!)
-            // Don't burn a tier-1 wooden pickaxe branch-mining or descending once Steve already has cobble to upgrade!
-            int pickTier=ctx.bestPickaxeTier();
-            if(pickTier>0) {
-                if(!sky && WorldSkills.MineSkill.findNearbyOre(ctx,12)!=null) choices.add("mine:vein");
-                if(p!=null && p.getBlockY()>-54 && (pickTier>=2 || ctx.count(Items.COBBLESTONE)<3)) choices.add("mine:descend");
-                if(!sky && pickTier>=2) choices.add("mine:branch");
-            }
+            // 6. Universal underground mining affordances (genuinely underground — NEVER strip-mine under forest leaves at Y=78!)
             boolean underSurfaceCover=p!=null && w!=null && (
                 w.isSkyVisible(p.getBlockPos()) ||
                 w.isSkyVisible(p.getBlockPos().north(3)) || w.isSkyVisible(p.getBlockPos().south(3)) ||
                 w.isSkyVisible(p.getBlockPos().east(3)) || w.isSkyVisible(p.getBlockPos().west(3))
             );
-            if(!sky && !underSurfaceCover && !(p!=null && w!=null && p.isTouchingWater() && w.isSkyVisible(p.getBlockPos())) && !isCoolingDown("mine"))
+            boolean trulyUnderground=!sky && !underSurfaceCover;
+            int pickTier=ctx.bestPickaxeTier();
+            if(pickTier>0) {
+                if(trulyUnderground && WorldSkills.MineSkill.findNearbyOre(ctx,12)!=null) choices.add("mine:vein");
+                if(p!=null && p.getBlockY()>-54 && (pickTier>=2 || ctx.count(Items.COBBLESTONE)<3)) choices.add("mine:descend");
+                if(trulyUnderground && pickTier>=2) choices.add("mine:branch");
+            }
+            if(trulyUnderground && !(p!=null && w!=null && p.isTouchingWater() && w.isSkyVisible(p.getBlockPos())) && !isCoolingDown("mine"))
                 choices.add("mine:surface");
 
             // 7. Universal RecipeManager craftables (pruned for dominance & station dedup, boosted for active custom build materials!)
@@ -276,6 +278,7 @@ final class SkillRunner {
         if(active!=null) active.onStop(ctx);
         active=candidate;
         activeKey=label;
+        if(playerMemory!=null) playerMemory.onBegin(ctx.c,label);
         readyForNextDecision=false;
         loopWatch.recordAction(seconds,action);
         active.onStart(ctx);
