@@ -95,6 +95,12 @@ final class ProjectAdvisor {
         book.progress.describeObjective(report);
         if(s.addressed) return;
         boolean readyLocalApproach=Set.of("smelt","craft","place","farm","hunt").contains(obj.approach);
+        boolean hasExactPrereq=!obj.nextAction.isEmpty() && allowed.contains(obj.nextAction) &&
+            !obj.failedApproaches.contains(ProjectProgress.approachOf(obj.nextAction));
+        // Pause extra hunting when carried raw inputs/wool already close the gap via a direct craft/place/smelt prerequisite!
+        boolean pauseHunting=hasExactPrereq && !obj.nextAction.startsWith("hunt:") &&
+            ("food_recovery".equals(obj.id) || "bed_setup".equals(obj.id));
+        if(hasExactPrereq) offer(obj.nextAction,115,"next step for "+obj.label);
         for(String a:allowed) {
             if(Set.of("mine:surface","move:land","move:camp","interact:bed","escape","rest","ponder").contains(a)) continue;
             String app=ProjectProgress.approachOf(a);
@@ -104,6 +110,10 @@ final class ProjectAdvisor {
                 var cur=options.get(a);
                 int curScore=cur!=null?cur.score:0;
                 options.put(a,new Step(a,Math.min(curScore,-65),"avoid failed "+app));
+            } else if(pauseHunting && "hunt".equals(app)) {
+                var cur=options.get(a);
+                int curScore=cur!=null?cur.score:0;
+                options.put(a,new Step(a,Math.min(curScore,40),"carried inputs suffice; do "+obj.nextAction+" first"));
             } else if(!obj.approach.isEmpty() && app.equals(obj.approach)) {
                 offer(a,109,"active strategy ("+obj.approach+") for "+obj.label);
             } else if(readyLocalApproach && "explore".equals(app)) {

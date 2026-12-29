@@ -13,6 +13,7 @@ final class ProjectProgress {
         String label="";
         String successCondition="";
         String approach="";
+        String nextAction="";
         int baselineMetric;
         int lastVerifiedMetric;
         int lastLiveMetric;
@@ -25,14 +26,17 @@ final class ProjectProgress {
         String lastFailureReason="";
         int approachFailures;
         List<String> failedApproaches=new ArrayList<>();
+        List<String> prerequisiteActions=new ArrayList<>();
         long updatedDay;
 
         void ensureLists() {
             if(failedApproaches==null) failedApproaches=new ArrayList<>();
+            if(prerequisiteActions==null) prerequisiteActions=new ArrayList<>();
             if(id==null) id="";
             if(label==null) label="";
             if(successCondition==null) successCondition="";
             if(approach==null) approach="";
+            if(nextAction==null) nextAction="";
             if(lastOutcome==null) lastOutcome="";
             if(lastFailureReason==null) lastFailureReason="";
         }
@@ -75,8 +79,16 @@ final class ProjectProgress {
 
     void syncObjective(String id,String label,String successCondition,int currentMetric,int targetMetric,
                        int rawSupply,int foodLevel,int totalDeaths,long day,List<String> viableApproaches) {
+        syncObjective(id,label,successCondition,currentMetric,targetMetric,rawSupply,foodLevel,totalDeaths,day,viableApproaches,"",List.of());
+    }
+
+    void syncObjective(String id,String label,String successCondition,int currentMetric,int targetMetric,
+                       int rawSupply,int foodLevel,int totalDeaths,long day,List<String> viableApproaches,
+                       String exactNextAction,List<String> prerequisites) {
         if(id==null || id.isBlank() || targetMetric<=0) return;
         var viable=viableApproaches==null?List.<String>of():viableApproaches;
+        String nextStep=exactNextAction==null?"":exactNextAction.strip();
+        var prereqs=prerequisites==null?List.<String>of():prerequisites;
         if(activeObjective!=null) activeObjective.ensureLists();
         if(activeObjective!=null && activeObjective.id.equals(id)) {
             if(totalDeaths>activeObjective.deathsAtStart) {
@@ -125,7 +137,13 @@ final class ProjectProgress {
             activeObjective.label=label;
             activeObjective.successCondition=successCondition;
             activeObjective.targetMetric=targetMetric;
-            pickViableApproach(activeObjective,viable);
+            activeObjective.nextAction=nextStep;
+            activeObjective.prerequisiteActions=new ArrayList<>(prereqs);
+            if(!nextStep.isEmpty() && !activeObjective.failedApproaches.contains(approachOf(nextStep))) {
+                activeObjective.approach=approachOf(nextStep);
+            } else {
+                pickViableApproach(activeObjective,viable);
+            }
             return;
         }
         if(currentMetric>=targetMetric) return;
@@ -140,8 +158,11 @@ final class ProjectProgress {
         obj.lastFoodLevel=foodLevel;
         obj.targetMetric=targetMetric;
         obj.deathsAtStart=totalDeaths;
+        obj.nextAction=nextStep;
+        obj.prerequisiteActions=new ArrayList<>(prereqs);
         obj.updatedDay=day;
-        pickViableApproach(obj,viable);
+        if(!nextStep.isEmpty()) obj.approach=approachOf(nextStep);
+        else pickViableApproach(obj,viable);
         activeObjective=obj;
     }
 
@@ -221,6 +242,16 @@ final class ProjectProgress {
             activeObjective.lastOutcome=action+" gathered cookable food ("+rawSupply+" raw; cook for safe reserve)";
             return;
         }
+        // Completing a prerequisite step in the dependency chain (e.g. table -> furnace -> smelt -> collect) is real intermediate progress!
+        if(succeeded && (action.equals(activeObjective.nextAction) || activeObjective.prerequisiteActions.contains(action))) {
+            activeObjective.lastLiveMetric=newMetric;
+            activeObjective.lastRawSupply=rawSupply;
+            activeObjective.lastFoodLevel=foodLevel;
+            activeObjective.approachFailures=0;
+            activeObjective.lastFailureReason="";
+            activeObjective.lastOutcome=action+" advanced prerequisite chain";
+            return;
+        }
         activeObjective.lastLiveMetric=newMetric;
         activeObjective.lastRawSupply=rawSupply;
         activeObjective.lastFoodLevel=foodLevel;
@@ -234,6 +265,7 @@ final class ProjectProgress {
             if(activeObjective.approachFailures>=2) {
                 if(!activeObjective.failedApproaches.contains(app)) activeObjective.failedApproaches.add(app);
                 activeObjective.approachFailures=0;
+                if(action.equals(activeObjective.nextAction)) activeObjective.nextAction="";
                 pickViableApproach(activeObjective,viableApproaches==null?List.of():viableApproaches);
             }
         }
@@ -249,6 +281,7 @@ final class ProjectProgress {
         if(activeObjective.consumedMeals>0) m.put("mealsEaten",activeObjective.consumedMeals);
         if(activeObjective.lastRawSupply>0 && "food_recovery".equals(activeObjective.id)) m.put("rawFoodHeld",activeObjective.lastRawSupply);
         if(!activeObjective.approach.isEmpty()) m.put("approach",activeObjective.approach);
+        if(!activeObjective.nextAction.isEmpty()) m.put("nextStep",activeObjective.nextAction);
         if(!activeObjective.lastOutcome.isEmpty()) m.put("lastOutcome",activeObjective.lastOutcome);
         if(!activeObjective.lastFailureReason.isEmpty()) m.put("lastFailure",activeObjective.lastFailureReason);
         if(!activeObjective.failedApproaches.isEmpty()) m.put("avoidApproaches",List.copyOf(activeObjective.failedApproaches));

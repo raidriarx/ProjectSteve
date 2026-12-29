@@ -554,6 +554,35 @@ final class BrainTestExperience {
             gearAdv.plan("rxdr",false);
             assert gearAvail.indexOf("mine:descend")<gearAvail.indexOf("gather:iron_ore")
                 : "Switched non-food strategy mine:descend should outrank failed gather:iron_ore: "+gearAvail;
+
+            // 6. Prerequisite dependency chain consistency (Codex 03:38 review!):
+            // When 4 raw mutton can close the >=12 gap, activeObjective.nextStep + approach agree on craft:furnace (not hunt!),
+            // hunting is paused, and completing craft:furnace advances the prerequisite chain without falsely completing reserve!
+            book.progress.activeObjective=null;
+            var cookPrereqs=List.of("craft:furnace","place:furnace","smelt:mutton","smelt:collect");
+            book.progress.syncObjective("food_recovery","Secure safe food reserve","edibleNutrition>=12",8,12,4,16,book.totalDeaths,26,
+                List.of("craft","hunt","explore"),"craft:furnace",cookPrereqs);
+            assert "craft".equals(book.progress.activeObjective.approach) && "craft:furnace".equals(book.progress.activeObjective.nextAction);
+            var cookAvail=new ArrayList<>(List.of("hunt:sheep","craft:furnace","move:explore"));
+            var cookAdv=new ProjectAdvisor(book,new ProjectAdvisor.Situation(here,26,20,16,1,2,0,false,false,10,0,false,false),cookAvail);
+            cookAdv.applyObjective();
+            var cookRep=cookAdv.plan("rxdr",false);
+            assert cookAvail.getFirst().equals("craft:furnace") : "Prerequisite craft:furnace must outrank hunt when raw food closes gap: "+cookAvail;
+            assert cookRep.get("activeObjective").toString().contains("nextStep=craft:furnace");
+            book.progress.recordObjectiveAttempt("craft:furnace",true,8,4,16,"",book.totalDeaths,26,List.of("craft","hunt","explore"));
+            assert book.progress.activeObjective!=null && book.progress.activeObjective.approachFailures==0
+                && book.progress.activeObjective.lastOutcome.contains("prerequisite");
+
+            // 7. Same prerequisite dependency chain on bed_setup (3/3 wool -> craft:white_bed pauses hunt:sheep!).
+            book.progress.activeObjective=null;
+            var bedPrereqs=List.of("craft:white_bed","place:white_bed");
+            book.progress.syncObjective("bed_setup","Craft and place a bed","bed placed at home",3,4,0,20,book.totalDeaths,27,
+                List.of("craft","explore"),"craft:white_bed",bedPrereqs);
+            var bedAvail=new ArrayList<>(List.of("hunt:sheep","craft:white_bed","move:explore"));
+            var bedAdv=new ProjectAdvisor(book,new ProjectAdvisor.Situation(here,27,20,20,3,2,0,false,false,10,0,false,false),bedAvail);
+            bedAdv.applyObjective();
+            bedAdv.plan("rxdr",false);
+            assert bedAvail.getFirst().equals("craft:white_bed") : "Bed prerequisite craft:white_bed must outrank hunt:sheep: "+bedAvail;
             System.out.println("Closed-loop objective, respawn guard, and strategy-switch tests passed");
         } finally {
             Files.deleteIfExists(file);

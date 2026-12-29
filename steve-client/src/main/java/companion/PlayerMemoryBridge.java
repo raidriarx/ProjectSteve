@@ -20,6 +20,7 @@ final class PlayerMemoryBridge {
     private final Map<String,String> planks=new HashMap<>();
     private Object recipeManager;
     private final Map<String,Item> equipment=new HashMap<>();
+    private List<String> lastViableApproaches=List.of();
 
     void open(Brain brain) {
         close();
@@ -120,7 +121,7 @@ final class PlayerMemoryBridge {
         if(book.progress.activeObjective!=null) {
             int rawFood=RecipeEngine.countSmeltableFood(c);
             int foodLvl=c.player.getHungerManager().getFoodLevel();
-            book.progress.recordObjectiveAttempt(key,success,lastObjectiveMetric(c),rawFood,foodLvl,reason,book.totalDeaths,day(c),List.of());
+            book.progress.recordObjectiveAttempt(key,success,lastObjectiveMetric(c),rawFood,foodLvl,reason,book.totalDeaths,day(c),lastViableApproaches);
             book.save(file);
         } else if(book.crafts.size()>before) {
             book.save(file);
@@ -354,65 +355,96 @@ final class PlayerMemoryBridge {
         var goal=index.nearestUpgrade(tier,bag,dominated,allowed);
         if(goal!=null) advisor.upgrade(goal,index.next(goal.output(),bag,allowed));
 
-        // Sync reusable closed-loop objective:
+        // Sync reusable closed-loop objective with unified prerequisite dependency chains:
         // 1. Food recovery stays active whenever actual safe nutrition < 12 (even for 2+ low-nutrition items totaling <12!).
-        // 2. Next gate: Bed setup when no local/carried bed and already carrying matching wool (or frequent deaths/phantoms).
+        // 2. Next gate: Bed setup when no known bed exists in this dimension and carrying wool (or frequent deaths).
         // 3. Otherwise: Non-food gear upgrade (e.g. iron_pickaxe or modded progression).
         int safeNutrition=Combat.totalSafeNutrition(c.player);
         int rawFood=RecipeEngine.countSmeltableFood(c);
         int foodLvl=c.player.getHungerManager().getFoodLevel();
-        boolean ownsBed=localBed || index.beds.stream().anyMatch(bag::containsKey);
+        String dim=c.world.getRegistryKey().getValue().toString();
+        boolean knownBed=localBed || book.places.stream().anyMatch(l->"bed".equals(l.type()) && dim.equals(l.at().dimension()));
+        boolean ownsBed=knownBed || index.beds.stream().anyMatch(bag::containsKey);
         var bedRoute=ownsBed?null:index.bed(bag);
         if(safeNutrition<12) {
-            var viable=new ArrayList<String>();
-            if(index.meal(bag,allowed)!=null) {
-                String ma=index.meal(bag,allowed).action();
-                viable.add(ProjectProgress.approachOf(ma));
-            }
-            if(allowed.stream().anyMatch(a->a.equals("farm:harvest") || a.equals("farm:plant") || a.equals("farm:till")))
-                viable.add("farm");
-            if(allowed.stream().anyMatch(a->a.startsWith("hunt:"))) viable.add("hunt");
-            if(allowed.stream().anyMatch(a->a.equals("move:explore") || a.equals("move:north") || a.equals("move:east") ||
-                a.equals("move:south") || a.equals("move:west"))) viable.add("explore");
-            book.progress.syncObjective("food_recovery","Secure safe food reserve",
-                "edibleNutrition>=12 without intervening death",safeNutrition,12,rawFood,foodLvl,book.totalDeaths,day(c),viable);
-            // If carrying raw meat far from any furnace, nudge trail cooking (table -> furnace -> smelt) so he cooks & eats right away!
+            var prereqs=new ArrayList<String>();
+            if(allowed.contains("smelt:collect")) prereqs.add("smelt:collect");
+            var mealOpt=index.meal(bag,allowed);
+            if(mealOpt!=null) prereqs.add(mealOpt.action());
             if(rawFood>0) {
-                if(allowed.contains("place:furnace")) advisor.offer("place:furnace",112,"place furnace to cook raw food");
-                else if(allowed.contains("craft:furnace")) advisor.offer("craft:furnace",111,"craft furnace to cook raw food");
-                else if(allowed.contains("place:crafting_table")) advisor.offer("place:crafting_table",110,"place workbench to craft a cooking furnace");
-                else if(allowed.contains("craft:crafting_table")) advisor.offer("craft:crafting_table",109,"craft workbench for a cooking furnace");
+                if(allowed.contains("place:furnace")) prereqs.add("place:furnace");
+                if(allowed.contains("craft:furnace")) prereqs.add("craft:furnace");
+                if(allowed.contains("place:crafting_table")) prereqs.add("place:crafting_table");
+                if(allowed.contains("craft:crafting_table")) prereqs.add("craft:crafting_table");
             }
-        } else if(book.progress.activeObjective!=null && "food_recovery".equals(book.progress.activeObjective.id)) {
+            // Carried cookable food (rawFood * 5 + safeNutrition >= 12) can already close the gap -> pause hunting and run prerequisites!
+            boolean carriedCanCloseGap=rawFood>0 && (safeNutrition+rawFood*5>=12);
+            String exactNext=prereqs.isEmpty()?"":prereqs.getFirst();
+            var viable=new ArrayList<String>();
+            if(!exactNext.isEmpty()) viable.add(ProjectProgress.approachOf(exactNext));
+            if(!carriedCanCloseGap) {
+                if(allowed.stream().anyMatch(a->a.equals("farm:harvest") || a.equals("farm:plant") || a.equals("farm:till")))
+                    viable.add("farm");
+                if(allowed.stream().anyMatch(a->a.startsWith("hunt:"))) viable.add("hunt");
+                if(allowed.stream().anyMatch(a->a.equals("move:explore") || a.equals("move:north") || a.equals("move:east") ||
+                    a.equals("move:south") || a.equals("move:west"))) viable.add("explore");
+            } else {
+                // Keep fallback approaches behind the direct cooking prerequisite chain in case cooking is blocked!
+                if(allowed.stream().anyMatch(a->a.startsWith("hunt:"))) viable.add("hunt");
+                if(allowed.stream().anyMatch(a->a.equals("move:explore") || a.equals("move:camp"))) viable.add("explore");
+            }
+            lastViableApproaches=List.copyOf(viable);
             book.progress.syncObjective("food_recovery","Secure safe food reserve",
-                "edibleNutrition>=12 without intervening death",safeNutrition,12,rawFood,foodLvl,book.totalDeaths,day(c),List.of());
-        } else if(!localBed && (ownsBed || (bedRoute!=null && (bedRoute.woolHeld()>0 || book.totalDeaths>=3)))) {
+                "edibleNutrition>=12 without intervening death",safeNutrition,12,rawFood,foodLvl,book.totalDeaths,day(c),
+                viable,carriedCanCloseGap || mealOpt!=null?exactNext:"",prereqs);
+        } else if(book.progress.activeObjective!=null && "food_recovery".equals(book.progress.activeObjective.id)) {
+            lastViableApproaches=List.of();
+            book.progress.syncObjective("food_recovery","Secure safe food reserve",
+                "edibleNutrition>=12 without intervening death",safeNutrition,12,rawFood,foodLvl,book.totalDeaths,day(c),List.of(),"",List.of());
+        } else if(!knownBed && (ownsBed || (bedRoute!=null && (bedRoute.woolHeld()>0 || book.totalDeaths>=3)))) {
             int bedMetric=ownsBed?3:(bedRoute!=null?bedRoute.woolHeld():0);
             int bedTarget=4; // 0..2 wool -> 3 bed crafted -> 4 placed locally!
+            var prereqs=new ArrayList<String>();
+            allowed.stream().filter(a->a.startsWith("place:") && index.beds.contains(a.substring(6))).findFirst().ifPresent(prereqs::add);
+            allowed.stream().filter(a->a.startsWith("craft:") && index.beds.contains(a.substring(6))).findFirst().ifPresent(prereqs::add);
+            boolean readyToMakeBed=ownsBed || (bedRoute!=null && bedRoute.woolHeld()>=bedRoute.woolRequired());
+            if(readyToMakeBed) {
+                if(allowed.contains("place:crafting_table")) prereqs.add("place:crafting_table");
+                if(allowed.contains("craft:crafting_table")) prereqs.add("craft:crafting_table");
+            }
+            String exactNext=prereqs.isEmpty()?"":prereqs.getFirst();
             var viable=new ArrayList<String>();
-            if(allowed.stream().anyMatch(a->a.startsWith("place:") && index.beds.contains(a.substring(6)))) viable.add("place");
-            if(allowed.stream().anyMatch(a->a.startsWith("craft:") && index.beds.contains(a.substring(6)))) viable.add("craft");
-            if(allowed.contains("hunt:sheep")) viable.add("hunt");
+            if(!exactNext.isEmpty()) viable.add(ProjectProgress.approachOf(exactNext));
+            if(!readyToMakeBed && allowed.contains("hunt:sheep")) viable.add("hunt");
             if(allowed.stream().anyMatch(a->a.equals("move:explore") || a.equals("move:north") || a.equals("move:east") ||
                 a.equals("move:south") || a.equals("move:west"))) viable.add("explore");
+            lastViableApproaches=List.copyOf(viable);
             book.progress.syncObjective("bed_setup","Craft and place a bed",
-                "bed placed at home",bedMetric,bedTarget,0,foodLvl,book.totalDeaths,day(c),viable);
-        } else if(localBed && book.progress.activeObjective!=null && "bed_setup".equals(book.progress.activeObjective.id)) {
+                "bed placed at home",bedMetric,bedTarget,0,foodLvl,book.totalDeaths,day(c),viable,readyToMakeBed?exactNext:"",prereqs);
+        } else if(knownBed && book.progress.activeObjective!=null && "bed_setup".equals(book.progress.activeObjective.id)) {
+            lastViableApproaches=List.of();
             book.progress.syncObjective("bed_setup","Craft and place a bed",
-                "bed placed at home",4,4,0,foodLvl,book.totalDeaths,day(c),List.of());
+                "bed placed at home",4,4,0,foodLvl,book.totalDeaths,day(c),List.of(),"",List.of());
         } else if(goal!=null) {
             int held=goal.reserved().values().stream().mapToInt(Integer::intValue).sum();
             int missing=goal.deficits().values().stream().mapToInt(Integer::intValue).sum();
             int targetTotal=Math.max(1,held+missing);
+            var prereqs=new ArrayList<String>();
+            if(allowed.contains("craft:"+goal.output())) prereqs.add("craft:"+goal.output());
+            String nextDep=index.next(goal.output(),bag,allowed);
+            if(nextDep!=null && !prereqs.contains(nextDep)) prereqs.add(nextDep);
+            String exactNext=prereqs.isEmpty()?"":prereqs.getFirst();
             var viable=new ArrayList<String>();
+            if(!exactNext.isEmpty()) viable.add(ProjectProgress.approachOf(exactNext));
             if(allowed.contains("craft:"+goal.output())) viable.add("craft");
             if(allowed.stream().anyMatch(a->a.startsWith("smelt:"))) viable.add("smelt");
             if(allowed.stream().anyMatch(a->a.startsWith("gather:") && a.endsWith("_ore"))) viable.add("mine_ore");
             if(allowed.stream().anyMatch(a->a.equals("mine:descend") || a.equals("mine:branch") || a.equals("mine:vein")))
                 viable.add("mine_descend");
             if(allowed.contains("move:explore")) viable.add("explore");
+            lastViableApproaches=List.copyOf(viable);
             book.progress.syncObjective("upgrade:"+goal.output(),"Upgrade to "+goal.output(),
-                goal.output()+" crafted",held,targetTotal,0,foodLvl,book.totalDeaths,day(c),viable);
+                goal.output()+" crafted",held,targetTotal,0,foodLvl,book.totalDeaths,day(c),viable,exactNext,prereqs);
         }
         advisor.applyObjective();
     }
