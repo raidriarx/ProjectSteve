@@ -354,6 +354,27 @@ final class ArchitectSkill implements Skill {
         if(ctx==null || ctx.c.world==null || bp==null || !bp.valid())
             return new BuildReport(0,0,0,false,Map.of());
         var w=ctx.c.world;
+        // Snap unstarted floating blueprints (e.g. legacy treetop siteY=80 over Y=72 ground) onto real terrain ground!
+        int midX=bp.anchorX+bp.widthX()/2, midZ=bp.anchorZ+bp.depthZ()/2;
+        if(bp.hasAnchor && w.isChunkLoaded(new BlockPos(midX,64,midZ))) {
+            int groundY=terrainGroundY(w,midX,midZ);
+            if(bp.anchorY>groundY+1) {
+                boolean anyPlaced=false;
+                for(int dx=0;dx<bp.widthX() && !anyPlaced;dx++) {
+                    for(int dz=0;dz<bp.depthZ() && !anyPlaced;dz++) {
+                        var st=w.getBlockState(new BlockPos(bp.anchorX+dx,bp.anchorY,bp.anchorZ+dz));
+                        if(!st.isAir() && !st.isReplaceable() && !st.isIn(BlockTags.LEAVES)) anyPlaced=true;
+                    }
+                }
+                if(!anyPlaced) {
+                    bp.anchorY=groundY;
+                    if(ctx.mindset!=null && ctx.mindset.hasScoutedSite && ctx.mindset.siteY>groundY+1) {
+                        ctx.mindset.siteY=groundY;
+                    }
+                    if(ctx.mindset!=null) ctx.mindset.save();
+                }
+            }
+        }
         int total=0, done=0;
         boolean canAct=false;
         var needed=new LinkedHashMap<String,Integer>();

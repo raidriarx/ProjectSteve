@@ -257,6 +257,14 @@ final class Mindset {
             }
             this.palette=pal;
             this.layers=outLayers;
+            // If an enclosed room (w>=4, d>=4, h>=4 with interior air) was designed without a doorway, carve a clean 2-tall entrance on the front wall!
+            if(w>=4 && d>=4 && h>=4 && !hasAccessibleEntrance()) {
+                int doorX=w/2;
+                grid[1][0][doorX]='.';
+                grid[2][0][doorX]='.';
+                outLayers.get(1).set(0,new String(grid[1][0]));
+                outLayers.get(2).set(0,new String(grid[2][0]));
+            }
         }
     }
 

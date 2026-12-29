@@ -283,14 +283,26 @@ public class BrainTest {
         assert opsRes.blueprint().valid() && opsRes.blueprint().widthX()==5 && opsRes.blueprint().depthZ()==5 && opsRes.blueprint().layers.size()==5;
         assert opsRes.blueprint().layers.get(1).get(0).charAt(2)=='.'; // carved doorway!
 
-        // Sealed hollow home with no doorway must be rejected.
-        var sealed=new Mindset.BuildBlueprint();
-        sealed.isHome=true;
+        // Enclosed hollow ops room auto-carves a 2-tall front doorway so it's always habitable, while raw sealed ASCII layers still fail!
+        var sealedOps=new Mindset.BuildBlueprint();
+        sealedOps.isHome=true;
         var hOp=new Mindset.BuildOp();
         hOp.op="hollow"; hOp.block="cobblestone"; hOp.from=List.of(0,0,0); hOp.to=List.of(5,4,5);
-        sealed.ops.add(hOp);
-        sealed.sanitize();
-        assert !sealed.valid() : "Sealed hollow home without entrance must be rejected";
+        sealedOps.ops.add(hOp);
+        sealedOps.sanitize();
+        assert sealedOps.valid() && sealedOps.hasAccessibleEntrance() : "Hollow ops room should auto-carve a 2-tall entrance";
+
+        var sealedRaw=new Mindset.BuildBlueprint();
+        sealedRaw.isHome=true;
+        sealedRaw.palette.put("C","cobblestone");
+        sealedRaw.palette.put(".","air");
+        sealedRaw.layers=List.of(
+            List.of("CCCC","CCCC","CCCC","CCCC"),
+            List.of("CCCC","C..C","C..C","CCCC"),
+            List.of("CCCC","C..C","C..C","CCCC"),
+            List.of("CCCC","CCCC","CCCC","CCCC")
+        );
+        assert !sealedRaw.valid() : "Raw sealed home without entrance must be rejected";
 
         Path dir=Files.createTempDirectory("alden-mindset");
         Path file=dir.resolve("mindset.json");

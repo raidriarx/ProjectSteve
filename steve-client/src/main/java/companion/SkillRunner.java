@@ -164,8 +164,10 @@ final class SkillRunner {
             }
 
             // 5. Live gatherable blocks (all vanilla + modded ores, logs, stone — tool-tier checked!)
-            var gatherable=ctx.scanGatherableResources(44);
-            for(int i=0;i<Math.min(4,gatherable.size());i++) choices.add("gather:"+gatherable.get(i));
+            if(!(failures.getOrDefault("gather",0)>=2 && isCoolingDown("gather"))) {
+                var gatherable=ctx.scanGatherableResources(44);
+                for(int i=0;i<Math.min(4,gatherable.size());i++) choices.add("gather:"+gatherable.get(i));
+            }
 
             // 6. Universal underground mining affordances (genuinely underground — NEVER strip-mine under forest leaves at Y=78!)
             boolean underSurfaceCover=p!=null && w!=null && (
