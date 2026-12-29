@@ -112,7 +112,7 @@ final class ExperienceBook {
     final Map<String,Integer> interests=new LinkedHashMap<>();
     final ActionHistory history=new ActionHistory();
     final ProjectProgress progress=new ProjectProgress();
-    int peakTier,peakArmor;
+    int peakTier,peakArmor,totalDeaths;
     String project="",phase="";
     long sinceDay;
     transient boolean readOnly;
@@ -199,6 +199,8 @@ final class ExperienceBook {
         return best;
     }
     void death(Point here,long day) {
+        totalDeaths++;
+        history.onDeath();
         var prior=risks.stream().filter(r->r.at.distance(here)<=24*24).findFirst();
         prior.ifPresent(risks::remove);
         risks.addFirst(new Danger(here,1+prior.filter(r->day-r.day<=7).map(Danger::deaths).orElse(0),day));

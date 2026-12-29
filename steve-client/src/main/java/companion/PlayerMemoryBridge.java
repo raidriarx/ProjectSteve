@@ -84,12 +84,37 @@ final class PlayerMemoryBridge {
     void interrupt() {
         if(book!=null) book.history.interrupt();
     }
+    private int lastObjectiveMetric(MinecraftClient c) {
+        if(!ready(c) || book.progress.activeObjective==null) return 0;
+        String id=book.progress.activeObjective.id;
+        if("food_recovery".equals(id)) return Combat.totalSafeNutrition(c.player);
+        if(id.startsWith("upgrade:") && index!=null) {
+            String target=id.substring(8);
+            var bag=new HashMap<String,Integer>();
+            for(var st:c.player.getInventory().main) if(!st.isEmpty()) bag.merge(id(st.getItem()),st.getCount(),Integer::sum);
+            if(bag.getOrDefault(target,0)>0) return Math.max(1,book.progress.activeObjective.targetMetric);
+            // Measure ingredient progress toward the target item (e.g. iron_ingot / raw_iron / sticks)
+            var goal=index.nearestUpgrade(0,bag,Set.of(),List.of());
+            if(goal!=null && goal.output().equals(target)) {
+                return goal.reserved().values().stream().mapToInt(Integer::intValue).sum();
+            }
+        }
+        return book.progress.activeObjective.lastVerifiedMetric;
+    }
     void onOutcome(MinecraftClient c,String key,boolean success) {
+        onOutcome(c,key,success,"");
+    }
+    void onOutcome(MinecraftClient c,String key,boolean success,String reason) {
         if(!ready(c)) return;
-        book.history.finish(key,snapshot(c),success,day(c));
+        book.history.finish(key,snapshot(c),success,day(c),reason);
         int before=book.crafts.size();
         book.result(point(c,c.player.getBlockPos()),key,success,day(c));
-        if(book.crafts.size()>before) book.save(file);
+        if(book.progress.activeObjective!=null) {
+            book.progress.recordObjectiveAttempt(key,success,lastObjectiveMetric(c),reason,book.totalDeaths,day(c),List.of());
+            book.save(file);
+        } else if(book.crafts.size()>before) {
+            book.save(file);
+        }
     }
     private static boolean matches(String type,BlockState st) {
         return switch(type) {
@@ -317,8 +342,39 @@ final class PlayerMemoryBridge {
             advisor.smelting(smelting);
         }
         var goal=index.nearestUpgrade(tier,bag,dominated,allowed);
-        if(goal==null) return;
-        advisor.upgrade(goal,index.next(goal.output(),bag,allowed));
+        if(goal!=null) advisor.upgrade(goal,index.next(goal.output(),bag,allowed));
+
+        // Sync reusable closed-loop objective (food recovery first when low on safe nutrition, else gear upgrade).
+        int safeNutrition=Combat.totalSafeNutrition(c.player);
+        int foodLvl=c.player.getHungerManager().getFoodLevel();
+        if(safeNutrition<12 && (foodLvl<=14 || Combat.countSafeFood(c.player)<2)) {
+            var viable=new ArrayList<String>();
+            if(index.meal(bag,allowed)!=null) {
+                String ma=index.meal(bag,allowed).action();
+                viable.add(ProjectProgress.approachOf(ma));
+            }
+            if(allowed.stream().anyMatch(a->a.equals("farm:harvest") || a.equals("farm:plant") || a.equals("farm:till")))
+                viable.add("farm");
+            if(allowed.stream().anyMatch(a->a.startsWith("hunt:"))) viable.add("hunt");
+            if(allowed.stream().anyMatch(a->a.equals("move:explore") || a.equals("move:north") || a.equals("move:east") ||
+                a.equals("move:south") || a.equals("move:west"))) viable.add("explore");
+            book.progress.syncObjective("food_recovery","Secure safe food reserve",
+                "edibleNutrition>=12 without intervening death",safeNutrition,12,book.totalDeaths,day(c),viable);
+        } else if(goal!=null) {
+            int held=goal.reserved().values().stream().mapToInt(Integer::intValue).sum();
+            int missing=goal.deficits().values().stream().mapToInt(Integer::intValue).sum();
+            int targetTotal=Math.max(1,held+missing);
+            var viable=new ArrayList<String>();
+            if(allowed.contains("craft:"+goal.output())) viable.add("craft");
+            if(allowed.stream().anyMatch(a->a.startsWith("smelt:"))) viable.add("smelt");
+            if(allowed.stream().anyMatch(a->a.startsWith("gather:") && a.endsWith("_ore"))) viable.add("mine_ore");
+            if(allowed.stream().anyMatch(a->a.equals("mine:descend") || a.equals("mine:branch") || a.equals("mine:vein")))
+                viable.add("mine_descend");
+            if(allowed.contains("move:explore")) viable.add("explore");
+            book.progress.syncObjective("upgrade:"+goal.output(),"Upgrade to "+goal.output(),
+                goal.output()+" crafted",held,targetTotal,book.totalDeaths,day(c),viable);
+        }
+        advisor.applyObjective();
     }
     void enrich(MinecraftClient c,Map<String,Object> context,List<String> allowed,Brain b,SkillRunner skills,Mindset mindset) {
         if(!ready(c) || skills==null || !(context.get("self") instanceof Map<?,?> self)) return;

@@ -84,6 +84,30 @@ final class ProjectAdvisor {
             return;
         }
     }
+    /**
+     * Feeds persistent activeObjective progress, failure reasons, and strategy switches into the NEXT decision.
+     * Penalizes repeated ineffective approaches while preserving safety overrides and autonomous choice.
+     */
+    void applyObjective() {
+        var obj=book.progress.activeObjective;
+        if(obj==null) return;
+        obj.ensureLists();
+        book.progress.describeObjective(report);
+        if(s.addressed) return;
+        for(String a:allowed) {
+            if(Set.of("mine:surface","move:land","move:camp","interact:bed","escape","rest","ponder").contains(a)) continue;
+            String app=ProjectProgress.approachOf(a);
+            if(obj.failedApproaches.contains(app)) {
+                String why=obj.lastFailureReason.isEmpty()?"ineffective":obj.lastFailureReason;
+                cautions.add(a+" ("+app+" failed: "+why+"; try "+obj.approach+")");
+                var cur=options.get(a);
+                int curScore=cur!=null?cur.score:0;
+                options.put(a,new Step(a,Math.min(curScore,-65),"avoid failed "+app));
+            } else if(!obj.approach.isEmpty() && app.equals(obj.approach)) {
+                offer(a,109,"active strategy ("+obj.approach+") for "+obj.label);
+            }
+        }
+    }
     void wornPick(String id,int remaining,int max,int tier) {
         if(max<=0 || remaining<=0 || (long)remaining*4>max || tier<s.tier) return;
         report.put("wornPick",id+" still carried, "+remaining+"/"+max+

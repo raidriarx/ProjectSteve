@@ -486,7 +486,7 @@ final class SkillRunner {
             int backoff=Math.min(400,100*(1<<Math.min(2,count-1)));
             cooldownUntil.put(failedId,ctx.ticks+backoff);
             if(planner!=null) planner.completed(false);
-            if(playerMemory!=null) playerMemory.onOutcome(ctx.c,activeKey.isEmpty()?failedId:activeKey,false);
+            if(playerMemory!=null) playerMemory.onOutcome(ctx.c,activeKey.isEmpty()?failedId:activeKey,false,reason);
             lastOutcome=failDetail+" -> FAIL";
             recordTrace(lastOutcome);
             loopWatch.recordFailure(seconds,failedId,failDetail);

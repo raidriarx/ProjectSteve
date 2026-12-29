@@ -445,7 +445,87 @@ final class BrainTestExperience {
             assert blocked.contains("mine:surface") && blocked.contains("move:explore") && blocked.size()==2;
             for(int i=0;i<150;i++) book.result(home,"gather:pack:"+i,false,5);
             assert book.lessons.size()==128;
+            testClosedLoopObjectivesAndStrategySwitch();
             System.out.println("World memory, risk, social and project tests passed");
+        } finally {
+            Files.deleteIfExists(file);
+            Files.deleteIfExists(file.getParent());
+        }
+    }
+
+    private static void testClosedLoopObjectivesAndStrategySwitch() throws Exception {
+        Path file=Files.createTempDirectory("steve-loop").resolve("exp.json");
+        try {
+            var book=new ExperienceBook();
+            var here=new ExperienceBook.Point("minecraft:overworld",33,73,-30);
+
+            // 1. Respawn false-positive guard: dying at food=4 and respawning at food=20 with 0 safe nutrition MUST NOT complete food_recovery!
+            book.progress.syncObjective("food_recovery","Secure safe food reserve","edibleNutrition>=12",0,12,book.totalDeaths,22,
+                List.of("hunt","farm","explore"));
+            book.history.begin("hunt:sheep",new ActionHistory.Snapshot(here,Map.of(),6,4));
+            book.death(here,22);
+            book.history.finish("hunt:sheep",new ActionHistory.Snapshot(here,Map.of(),20,20),false,22,"");
+            book.progress.syncObjective("food_recovery","Secure safe food reserve","edibleNutrition>=12",0,12,book.totalDeaths,22,
+                List.of("hunt","farm","explore"));
+            assert book.progress.activeObjective!=null && "food_recovery".equals(book.progress.activeObjective.id)
+                : "Respawn must not falsely complete food_recovery";
+            assert "interrupted_by_death".equals(book.progress.activeObjective.lastFailureReason);
+            var hist=book.history.recall("minecraft:overworld",List.of("hunt:sheep"),true);
+            assert hist.isEmpty() || !hist.getOrDefault("hunt:sheep","").contains("food 4 to 20")
+                : "Death respawn must not log fake food gain";
+
+            // 2. Interrupted & resumed project persists across Ponder / combat / JSON save & reload!
+            book.progress.recordObjectiveAttempt("hunt:sheep",true,6,"",book.totalDeaths,22,List.of("hunt","farm","explore"));
+            assert book.progress.activeObjective!=null && book.progress.activeObjective.lastVerifiedMetric==6;
+            // Combat/ponder interruption does not wipe objective progress.
+            book.progress.recordObjectiveAttempt("ponder",true,6,"",book.totalDeaths,22,List.of("hunt","farm","explore"));
+            book.save(file);
+            book=ExperienceBook.load(file);
+            assert book.progress.activeObjective!=null && book.progress.activeObjective.lastVerifiedMetric==6
+                && "food_recovery".equals(book.progress.activeObjective.id) : "Active objective must persist across reload";
+
+            // 3. Strategy switch on repeated food failure: hunt:sheep fails twice ("unreachable") -> switches to explore & demotes hunt!
+            book.progress.recordObjectiveAttempt("hunt:sheep",false,6,"unreachable",book.totalDeaths,22,List.of("hunt","explore"));
+            book.progress.recordObjectiveAttempt("hunt:sheep",false,6,"unreachable",book.totalDeaths,22,List.of("hunt","explore"));
+            assert book.progress.activeObjective.failedApproaches.contains("hunt");
+            assert "explore".equals(book.progress.activeObjective.approach)
+                : "Expected strategy switch from hunt to explore, got "+book.progress.activeObjective.approach;
+            assert "unreachable".equals(book.progress.activeObjective.lastFailureReason);
+            var foodAvail=new ArrayList<>(List.of("hunt:sheep","move:explore","move:land"));
+            var hungrySit=new ProjectAdvisor.Situation(here,22,20,10,0,2,0,true,false,10,0,false,false);
+            var adv=new ProjectAdvisor(book,hungrySit,foodAvail);
+            adv.applyObjective();
+            var rep=adv.plan("rxdr",false);
+            assert rep.containsKey("activeObjective");
+            assert foodAvail.indexOf("move:explore")<foodAvail.indexOf("hunt:sheep")
+                : "Switched strategy explore should outrank failed hunt: "+foodAvail;
+            // Safety override (move:land) still stays #1!
+            assert foodAvail.getFirst().equals("move:land") : "Safety override move:land must remain top priority";
+
+            // 4. Verified completion clears objective and records milestone.
+            book.progress.syncObjective("food_recovery","Secure safe food reserve","edibleNutrition>=12",12,12,book.totalDeaths,22,
+                List.of("hunt","explore"));
+            assert book.progress.activeObjective==null : "Verified edibleNutrition>=12 should complete food_recovery";
+            assert book.progress.achievements.stream().anyMatch(a->a.contains("Secure safe food reserve"));
+
+            // 5. Reuse the exact same closed-loop mechanism on a non-food goal (iron_pickaxe upgrade)!
+            book.progress.syncObjective("upgrade:iron_pickaxe","Upgrade to iron_pickaxe","iron_pickaxe crafted",2,5,book.totalDeaths,22,
+                List.of("mine_ore","mine_descend"));
+            assert "mine_ore".equals(book.progress.activeObjective.approach);
+            book.progress.recordObjectiveAttempt("gather:iron_ore",false,2,"unreachable",book.totalDeaths,22,
+                List.of("mine_ore","mine_descend"));
+            book.progress.recordObjectiveAttempt("gather:iron_ore",false,2,"unreachable",book.totalDeaths,22,
+                List.of("mine_ore","mine_descend"));
+            assert "mine_descend".equals(book.progress.activeObjective.approach)
+                : "Non-food upgrade goal should switch from mine_ore to mine_descend";
+            var gearAvail=new ArrayList<>(List.of("gather:iron_ore","mine:descend","build:work"));
+            var fedSit=new ProjectAdvisor.Situation(here,22,20,20,4,2,0,true,false,10,0,false,false);
+            var gearAdv=new ProjectAdvisor(book,fedSit,gearAvail);
+            gearAdv.applyObjective();
+            gearAdv.plan("rxdr",false);
+            assert gearAvail.indexOf("mine:descend")<gearAvail.indexOf("gather:iron_ore")
+                : "Switched non-food strategy mine:descend should outrank failed gather:iron_ore: "+gearAvail;
+            System.out.println("Closed-loop objective, respawn guard, and strategy-switch tests passed");
         } finally {
             Files.deleteIfExists(file);
             Files.deleteIfExists(file.getParent());
