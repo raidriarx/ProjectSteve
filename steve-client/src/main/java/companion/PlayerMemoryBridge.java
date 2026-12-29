@@ -140,7 +140,7 @@ final class PlayerMemoryBridge {
             int foodLvl=c.player.getHungerManager().getFoodLevel();
             boolean satisfied=isObjectiveSatisfied(c);
             book.progress.recordObjectiveAttempt(key,success,lastObjectiveMetric(c),rawFood,foodLvl,reason,
-                book.totalDeaths,day(c),lastViableApproaches,satisfied);
+                book.totalDeaths,day(c),lastViableApproaches,satisfied,c.player.getBlockY());
             book.save(file);
         } else if(book.crafts.size()>before) {
             book.save(file);
@@ -492,10 +492,14 @@ final class PlayerMemoryBridge {
                 else if(allowed.contains("craft:crafting_table")) prereqs.add("craft:crafting_table");
             }
             String nextDep=index.next(goal.output(),bag,allowed);
-            if(nextDep!=null && !prereqs.contains(nextDep)) prereqs.add(nextDep);
+            boolean skipStaleOre=nextDep!=null && nextDep.startsWith("gather:") && nextDep.endsWith("_ore") &&
+                book.progress.activeObjective!=null && ("upgrade:"+goal.output()).equals(book.progress.activeObjective.id) &&
+                book.progress.activeObjective.failedApproaches.contains("mine_ore");
+            if(nextDep!=null && !skipStaleOre && !prereqs.contains(nextDep)) prereqs.add(nextDep);
             if(needsMining) {
                 // Only add underground torch prep & deep mining when the missing ingredient actually comes from mining/ores!
                 int torches=bag.getOrDefault("torch",0);
+                int logsHeld=bag.entrySet().stream().filter(e->index.logs.contains(e.getKey())).mapToInt(Map.Entry::getValue).sum();
                 if(prereqs.isEmpty() && torches<4 && missing>0) {
                     if(allowed.contains("craft:torch")) prereqs.add("craft:torch");
                     else if(allowed.contains("gather:coal_ore")) prereqs.add("gather:coal_ore");
@@ -503,8 +507,15 @@ final class PlayerMemoryBridge {
                     else {
                         allowed.stream().filter(a->a.startsWith("smelt:") && a.endsWith("_log")).findFirst().ifPresent(prereqs::add);
                     }
+                    if(prereqs.isEmpty() && logsHeld>=6) {
+                        if(allowed.contains("place:furnace")) prereqs.add("place:furnace");
+                        else if(allowed.contains("craft:furnace")) prereqs.add("craft:furnace");
+                    }
+                    if(prereqs.isEmpty() && logsHeld<6 && allowed.contains("gather:logs")) {
+                        prereqs.add("gather:logs");
+                    }
                 }
-                if(prereqs.isEmpty() && torches>=4) {
+                if(prereqs.isEmpty()) {
                     if(allowed.contains("mine:vein")) prereqs.add("mine:vein");
                     else if(allowed.contains("mine:descend") && c.player.getBlockY()>40) prereqs.add("mine:descend");
                     else if(allowed.contains("mine:branch")) prereqs.add("mine:branch");

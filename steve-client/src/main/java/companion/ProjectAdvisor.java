@@ -273,7 +273,9 @@ final class ProjectAdvisor {
                 offer("move:explore",70,"search for food");
             }
         }
-        if(s.armor<8 && !s.shield) offer("craft:shield",78,"basic defense");
+        // Reserve the first iron ingots for iron_pickaxe rather than spending them on a shield at stone tier!
+        if(s.armor<8 && !s.shield && (s.tier>=3 || bag.getOrDefault("iron_ingot",0)>=4))
+            offer("craft:shield",78,"basic defense");
     }
     // Use the live pick recipe as the trigger. Depth is a search heuristic, not an ore sighting.
     void mining(RecipePriorities index,Map<String,Integer> bag,int durability,boolean underground) {
@@ -287,6 +289,10 @@ final class ProjectAdvisor {
             String next=index.next(route.output(),bag,allowed);
             if(next!=null) offer(next,104,"finish iron pick before mining deeper");
             return;
+        }
+        if(need>0 && allowed.contains("craft:shield") && bag.getOrDefault("iron_ingot",0)<4) {
+            cautions.add("craft:shield spends iron needed for iron_pickaxe");
+            options.put("craft:shield",new Step("craft:shield",-35,"reserve iron for iron_pickaxe"));
         }
         var inputs=index.smeltInputs.getOrDefault("iron_ingot",List.of());
         if(!inputs.contains("raw_iron")) return;

@@ -28,12 +28,13 @@ final class WorldSkills {
     static final class MineSkill implements Skill {
         private final String mode;
         private Direction heading=Direction.NORTH;
-        private int stepsDone, maxSteps, aimTicks, settleTicks, replans, bestY, staleTicks;
+        private int stepsDone, maxSteps, aimTicks, settleTicks, replans, bestY, staleTicks, startY;
         private boolean surfaceDigFallback, walledOpenPit;
-        private BlockPos activeBreak, lastStepPos;
+        private BlockPos activeBreak, lastStepPos, dryStartTarget;
         private final Deque<BlockPos> veinQueue=new ArrayDeque<>();
         private final Set<BlockPos> veinSeen=new HashSet<>();
         private int pickupTicks;
+        private String failReason="";
 
         MineSkill(String mode) {
             String m=Objects.toString(mode,"branch").toLowerCase(Locale.ROOT).strip();
@@ -43,6 +44,84 @@ final class WorldSkills {
         public String id() { return "mine"; }
         public String project() { return "Mine ("+mode+")"; }
         public boolean worldModifying() { return true; }
+        public String failureReason() { return failReason; }
+
+        private Status finishMine(SkillContext ctx,Status status,String reason) {
+            if(status==Status.FAILED) failReason=reason;
+            int endY=ctx.c.player!=null?ctx.c.player.getBlockPos().getY():startY;
+            System.out.println("MINE stop mode="+mode+" status="+status+" reason="+reason+" startY="+startY+" endY="+endY+" steps="+stepsDone);
+            return status;
+        }
+
+        /** Checks whether a surface shaft start is safely inland (no water or lava within 7 blocks horizontally, dy -3..2). */
+        static boolean isDryInlandStart(SkillContext ctx,BlockPos pos) {
+            var w=ctx.c.world;
+            if(w==null || pos==null) return false;
+            for(int dx=-7;dx<=7;dx++) {
+                for(int dz=-7;dz<=7;dz++) {
+                    if(dx*dx+dz*dz>49) continue;
+                    for(int dy=-3;dy<=2;dy++) {
+                        var q=pos.add(dx,dy,dz);
+                        if(!w.isChunkLoaded(q)) continue;
+                        var st=w.getBlockState(q);
+                        if(!st.getFluidState().isEmpty() || st.isOf(Blocks.LAVA) || st.isOf(Blocks.MAGMA_BLOCK)) return false;
+                    }
+                }
+            }
+            return true;
+        }
+
+        /** Finds a dry inland starting spot (reusing dry remembered mineEntrance first, else nearest dry solid hill within 36m). */
+        static BlockPos findDryMineSpot(SkillContext ctx,BlockPos origin) {
+            var w=ctx.c.world;
+            if(w==null) return null;
+            if(ctx.mineEntrance!=null && origin.getSquaredDistance(ctx.mineEntrance)<=64*64 &&
+               w.isChunkLoaded(ctx.mineEntrance) && isDryInlandStart(ctx,ctx.mineEntrance)) {
+                return ctx.mineEntrance;
+            }
+            BlockPos best=null;
+            double bestScore=Double.POSITIVE_INFINITY;
+            for(int dx=-36;dx<=36;dx+=3) {
+                for(int dz=-36;dz<=36;dz+=3) {
+                    int d2=dx*dx+dz*dz;
+                    if(d2>36*36) continue;
+                    int x=origin.getX()+dx, z=origin.getZ()+dz;
+                    if(!w.isChunkLoaded(new BlockPos(x,origin.getY(),z))) continue;
+                    int topY=w.getTopY(net.minecraft.world.Heightmap.Type.MOTION_BLOCKING_NO_LEAVES,x,z);
+                    if(topY<64 || Math.abs(topY-origin.getY())>14) continue;
+                    var q=new BlockPos(x,topY,z);
+                    if(!Walk.safe(w,q) || w.getBlockState(q.down()).isIn(BlockTags.LEAVES)) continue;
+                    if(!isDryInlandStart(ctx,q)) continue;
+                    double score=Math.sqrt(d2)-(topY-64)*1.5;
+                    if(score<bestScore) { bestScore=score; best=q; }
+                }
+            }
+            return best;
+        }
+
+        /** Scores all 4 cardinal directions for fluid hazards / protected stations / voids ahead and picks the driest heading. */
+        static Direction pickDryHeading(SkillContext ctx,BlockPos pos,Direction preferred) {
+            var w=ctx.c.world;
+            Direction best=preferred.getAxis()==Direction.Axis.Y?Direction.NORTH:preferred;
+            int bestScore=Integer.MIN_VALUE;
+            for(var d:Direction.Type.HORIZONTAL) {
+                int score=d==preferred?4:0;
+                for(int step=1;step<=10;step++) {
+                    var ahead=pos.offset(d,step).down(Math.min(step,5));
+                    if(!w.isChunkLoaded(ahead)) { score-=20; break; }
+                    boolean wet=false;
+                    for(int dy=-1;dy<=2;dy++) {
+                        var st=w.getBlockState(ahead.up(dy));
+                        if(!st.getFluidState().isEmpty() || st.isOf(Blocks.LAVA) || st.isOf(Blocks.MAGMA_BLOCK)) { wet=true; break; }
+                    }
+                    if(wet) { score-=35*(11-step); break; }
+                    if(ctx.isProtected(pos.offset(d,step))) score-=25;
+                    score+=3;
+                }
+                if(score>bestScore) { bestScore=score; best=d; }
+            }
+            return best;
+        }
 
         public boolean canRun(SkillContext ctx) {
             if(!ctx.allowWorldModify) return false;
@@ -63,25 +142,42 @@ final class WorldSkills {
 
         public void onStart(SkillContext ctx) {
             stepsDone=0; aimTicks=0; settleTicks=0; replans=0; pickupTicks=0; staleTicks=0;
-            surfaceDigFallback=false; walledOpenPit=false;
-            activeBreak=null; veinQueue.clear(); veinSeen.clear();
+            surfaceDigFallback=false; walledOpenPit=false; failReason="";
+            activeBreak=null; dryStartTarget=null; veinQueue.clear(); veinSeen.clear();
             ctx.nav.clear();
             var p=ctx.c.player;
             var pos=p.getBlockPos();
             lastStepPos=pos;
             bestY=pos.getY();
-            heading=p.getHorizontalFacing();
-            if(heading.getAxis()==Direction.Axis.Y) heading=Direction.NORTH;
+            startY=pos.getY();
+            heading=pickDryHeading(ctx,pos,p.getHorizontalFacing());
             if("descend".equals(mode)) {
-                maxSteps=24;
-                if(ctx.c.world.isSkyVisible(pos) && ctx.mineEntrance==null) {
-                    ctx.mineEntrance=pos;
-                    ctx.b.memory.setProperty("mine",pos.toShortString());
-                    ctx.b.remember("Started a mine shaft at "+pos.toShortString()+".");
+                maxSteps=32;
+                // Clear stale wet shoreline mineEntrance so Alden never returns to a flooded pit!
+                if(ctx.mineEntrance!=null && ctx.c.world.isChunkLoaded(ctx.mineEntrance) && !isDryInlandStart(ctx,ctx.mineEntrance)) {
+                    ctx.mineEntrance=null;
+                    ctx.b.memory.remove("mine");
+                }
+                if(ctx.c.world.isSkyVisible(pos)) {
+                    if(isDryInlandStart(ctx,pos)) {
+                        if(ctx.mineEntrance==null || pos.getSquaredDistance(ctx.mineEntrance)>96*96) {
+                            ctx.mineEntrance=pos;
+                            ctx.b.memory.setProperty("mine",pos.toShortString());
+                            ctx.b.remember("Started a dry inland mine shaft at "+pos.toShortString()+".");
+                        }
+                    } else {
+                        // Never start digging straight into shoreline/river water: walk to a dry inland spot first!
+                        dryStartTarget=findDryMineSpot(ctx,pos);
+                        if(dryStartTarget!=null) {
+                            boolean planned=ctx.nav.plan(ctx.c.world,pos,q->q.getSquaredDistance(dryStartTarget)<=4,dryStartTarget,3500,48);
+                            if(!planned) dryStartTarget=null;
+                        }
+                        if(dryStartTarget==null) failReason="near_water";
+                    }
                 }
                 ctx.deliberateUnderground=true;
             } else if("branch".equals(mode)) {
-                maxSteps=18;
+                maxSteps=20;
                 ctx.deliberateUnderground=true;
             } else if("vein".equals(mode)) {
                 maxSteps=16;
@@ -269,7 +365,36 @@ final class WorldSkills {
                 return tickVein(ctx);
             }
 
-            if(!ctx.hasPickaxe()) return stepsDone>0?Status.SUCCEEDED:Status.FAILED;
+            if(!ctx.hasPickaxe()) return finishMine(ctx,stepsDone>0?Status.SUCCEEDED:Status.FAILED,"no_pickaxe");
+
+            // If descending from near shoreline/water, walk to the dry inland shaft entrance before digging!
+            if("descend".equals(mode) && "near_water".equals(failReason)) {
+                return finishMine(ctx,Status.FAILED,"near_water");
+            }
+            if(dryStartTarget!=null) {
+                if(ctx.nav.active()) {
+                    ctx.label("Moving to dry mine entrance  |  "+ctx.nav.remaining()+" steps");
+                    if(ctx.nav.follow(ctx.c,true)==Walk.Navigator.StepResult.STUCK) {
+                        ctx.nav.clear();
+                        dryStartTarget=null;
+                        if(!isDryInlandStart(ctx,pos)) return finishMine(ctx,Status.FAILED,"near_water");
+                    } else {
+                        return Status.RUNNING;
+                    }
+                }
+                dryStartTarget=null;
+                startY=pos.getY();
+                bestY=pos.getY();
+                lastStepPos=pos;
+                heading=pickDryHeading(ctx,pos,p.getHorizontalFacing());
+                if(isDryInlandStart(ctx,pos)) {
+                    ctx.mineEntrance=pos;
+                    ctx.b.memory.setProperty("mine",pos.toShortString());
+                    ctx.b.remember("Started a dry inland mine shaft at "+pos.toShortString()+".");
+                } else {
+                    return finishMine(ctx,Status.FAILED,"near_water");
+                }
+            }
 
             // "descend" or "branch": stop early if an exposed useful ore vein is right beside us
             // (universally filters ores whose smelted ingots craft no gear/utility via RecipeManager, and skips coal during descend once >=8 coal).
@@ -285,16 +410,17 @@ final class WorldSkills {
                 },3);
                 if(exposedOre!=null && pos.getSquaredDistance(exposedOre)<=9) {
                     Journal.say("Mining","Spotted "+SkillContext.classifyResource(w.getBlockState(exposedOre))+" at Y="+exposedOre.getY()+"!");
-                    return Status.SUCCEEDED;
+                    return finishMine(ctx,Status.SUCCEEDED,"ore_spotted");
                 }
             }
-            if("descend".equals(mode) && pos.getY()<=-54) {
-                Journal.say("Mining","Reached diamond depth (Y="+pos.getY()+").");
-                return Status.SUCCEEDED;
+            int targetStopY=ctx.bestPickaxeTier()<=2?16:-54;
+            if("descend".equals(mode) && pos.getY()<=targetStopY) {
+                Journal.say("Mining","Reached target mining depth (Y="+pos.getY()+").");
+                return finishMine(ctx,Status.SUCCEEDED,"target_depth");
             }
             if(stepsDone>=maxSteps) {
                 ctx.b.reward(25);
-                return Status.SUCCEEDED;
+                return finishMine(ctx,Status.SUCCEEDED,"batch_done");
             }
             if(tryPlaceTorch(ctx)) return Status.RUNNING;
             return digStep(ctx,"descend".equals(mode)?-1:0);
@@ -366,7 +492,7 @@ final class WorldSkills {
                 heading=heading.rotateYClockwise();
                 aimTicks=0;
                 staleTicks=0;
-                if(++replans>8) return Status.FAILED;
+                if(++replans>8) return finishMine(ctx,Status.FAILED,"stale");
                 return Status.RUNNING;
             }
 
@@ -420,9 +546,14 @@ final class WorldSkills {
                 if(st.isAir() || st.isReplaceable()) continue;
                 // When carving up to surface, never let shelter walls trap Steve forever — only protect functional stations!
                 boolean protectedBlock=dyStep>0?SkillContext.isStationBlock(st):ctx.isProtected(q);
-                if(st.getHardness(w,q)<0 || protectedBlock || hasAdjacentFluidHazard(ctx,q,dyStep>0)) {
+                boolean fluid=hasAdjacentFluidHazard(ctx,q,dyStep>0);
+                if(st.getHardness(w,q)<0 || protectedBlock || fluid) {
                     heading=heading.rotateYClockwise();
-                    if(++replans>12) return stepsDone>0?Status.SUCCEEDED:Status.FAILED;
+                    if(++replans>12) {
+                        String reason=fluid?"fluid_hazard":(protectedBlock?"protected_station":"unbreakable");
+                        boolean realDepth="descend".equals(mode) && (startY-pos.getY())>=4;
+                        return finishMine(ctx,(realDepth || (!"descend".equals(mode) && stepsDone>0))?Status.SUCCEEDED:Status.FAILED,reason);
+                    }
                     return Status.RUNNING;
                 }
                 activeBreak=q;

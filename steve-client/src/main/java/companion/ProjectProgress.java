@@ -21,6 +21,7 @@ final class ProjectProgress {
         int lastFoodLevel=20;
         int lastRawSupply;
         int consumedMeals;
+        int bestDepthY=Integer.MAX_VALUE;
         int targetMetric=1;
         int deathsAtStart;
         String lastOutcome="";
@@ -105,6 +106,7 @@ final class ProjectProgress {
                 // Intervening death: reset consumption evidence & never count respawn resets as completion or verified gain!
                 activeObjective.deathsAtStart=totalDeaths;
                 activeObjective.consumedMeals=0;
+                activeObjective.bestDepthY=Integer.MAX_VALUE;
                 activeObjective.lastVerifiedMetric=Math.min(activeObjective.lastVerifiedMetric,currentMetric);
                 activeObjective.lastLiveMetric=currentMetric;
                 activeObjective.lastRawSupply=rawSupply;
@@ -253,11 +255,17 @@ final class ProjectProgress {
 
     void recordObjectiveAttempt(String action,boolean succeeded,int newMetric,int rawSupply,int foodLevel,
                                 String failureReason,int totalDeaths,long day,List<String> viableApproaches,boolean goalSatisfied) {
+        recordObjectiveAttempt(action,succeeded,newMetric,rawSupply,foodLevel,failureReason,totalDeaths,day,viableApproaches,goalSatisfied,Integer.MAX_VALUE);
+    }
+
+    void recordObjectiveAttempt(String action,boolean succeeded,int newMetric,int rawSupply,int foodLevel,
+                                String failureReason,int totalDeaths,long day,List<String> viableApproaches,boolean goalSatisfied,int currentY) {
         if(activeObjective==null) return;
         activeObjective.ensureLists();
         if(totalDeaths>activeObjective.deathsAtStart) {
             activeObjective.deathsAtStart=totalDeaths;
             activeObjective.consumedMeals=0;
+            activeObjective.bestDepthY=Integer.MAX_VALUE;
             activeObjective.lastVerifiedMetric=Math.min(activeObjective.lastVerifiedMetric,newMetric);
             activeObjective.lastLiveMetric=newMetric;
             activeObjective.lastRawSupply=rawSupply;
@@ -315,9 +323,25 @@ final class ProjectProgress {
             activeObjective.lastOutcome=action+" gathered cookable food ("+rawSupply+" raw; cook for safe reserve)";
             return;
         }
+        // Sustained safe underground descent toward ore layers (at least 4 blocks deeper than previous best without fluid failure)
+        // counts as real expedition progress — never penalize safe depth progress as no_verified_progress, and never falsely complete!
+        if(succeeded && activeObjective.id.startsWith("upgrade:") && currentY<Integer.MAX_VALUE &&
+           ("mine:descend".equals(action) || ("mine:branch".equals(action) && currentY<=40))) {
+            int prevBest=activeObjective.bestDepthY==0?Integer.MAX_VALUE:activeObjective.bestDepthY;
+            if("mine:descend".equals(action) && (prevBest==Integer.MAX_VALUE || currentY<=prevBest-4)) {
+                activeObjective.bestDepthY=currentY;
+                activeObjective.lastLiveMetric=newMetric;
+                activeObjective.lastRawSupply=rawSupply;
+                activeObjective.lastFoodLevel=foodLevel;
+                activeObjective.approachFailures=0;
+                activeObjective.lastFailureReason="";
+                activeObjective.lastOutcome=action+" descended safely to Y="+currentY;
+                return;
+            }
+        }
         // Completing a prerequisite step in the dependency chain (e.g. table -> furnace -> smelt -> collect) is real intermediate progress!
         if(succeeded && (action.equals(activeObjective.nextAction) || activeObjective.prerequisiteActions.contains(action)) &&
-           !action.equals(activeObjective.targetAction)) {
+           !action.equals(activeObjective.targetAction) && !"mine:descend".equals(action)) {
             activeObjective.lastLiveMetric=newMetric;
             activeObjective.lastRawSupply=rawSupply;
             activeObjective.lastFoodLevel=foodLevel;

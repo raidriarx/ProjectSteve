@@ -155,11 +155,11 @@ final class ExperienceBook {
         var stock=contents!=null ? Map.copyOf(contents) : previous.map(Landmark::contents).orElse(Map.of());
         places.addFirst(new Landmark(type,at,day,stock));
         if(places.size()>96) {
-            // Preserve durable home & bed landmarks when evicting oldest field stations.
+            // Preserve durable home, bed & farm landmarks when evicting oldest field stations.
             int evict=places.size()-1;
             for(int i=places.size()-1;i>=0;i--) {
                 String t=places.get(i).type();
-                if(!"bed".equals(t) && !"home".equals(t)) { evict=i; break; }
+                if(!"bed".equals(t) && !"home".equals(t) && !"farm".equals(t)) { evict=i; break; }
             }
             unstable.remove(places.remove(evict).at);
         }

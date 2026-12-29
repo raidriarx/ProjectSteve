@@ -653,6 +653,42 @@ final class BrainTestExperience {
             reloadedBoots.progress.recordObjectiveAttempt("craft:iron_pickaxe",true,5,0,20,"",reloadedBoots.totalDeaths,33,List.of("craft"),true);
             assert reloadedBoots.progress.activeObjective==null
                 && reloadedBoots.progress.achievements.stream().anyMatch(m->m.contains("Upgrade to iron_pickaxe"));
+
+            // 13. Codex 06:09 iron expedition continuity: sustained safe depth gain credits expedition without false completion,
+            // while stalled no-depth mine:descend at shoreline Y=62 penalizes & switches, and iron ingots reserve for pick over shield!
+            reloadedBoots.progress.syncObjective("upgrade:iron_pickaxe","Upgrade to iron_pickaxe","iron_pickaxe crafted",
+                2,5,0,20,reloadedBoots.totalDeaths,34,List.of("mine_descend","explore"),"mine:descend",List.of("mine:descend"),
+                "craft:iron_pickaxe",false);
+            reloadedBoots.progress.recordObjectiveAttempt("mine:descend",true,2,0,20,"",reloadedBoots.totalDeaths,34,
+                List.of("mine_descend","explore"),false,52);
+            assert reloadedBoots.progress.activeObjective!=null
+                && reloadedBoots.progress.activeObjective.approachFailures==0
+                && reloadedBoots.progress.activeObjective.bestDepthY==52
+                : "Safe descent to Y=52 must count as expedition progress without completing iron_pickaxe";
+            reloadedBoots.progress.recordObjectiveAttempt("mine:descend",true,2,0,20,"",reloadedBoots.totalDeaths,34,
+                List.of("mine_descend","explore"),false,36);
+            assert reloadedBoots.progress.activeObjective!=null
+                && reloadedBoots.progress.activeObjective.approachFailures==0
+                && reloadedBoots.progress.activeObjective.bestDepthY==36;
+            // Stalled shoreline retries at Y=62 (no depth gain!) must trigger failure & switch to explore!
+            reloadedBoots.progress.recordObjectiveAttempt("mine:descend",false,2,0,20,"near_water",reloadedBoots.totalDeaths,34,
+                List.of("mine_descend","explore"),false,62);
+            reloadedBoots.progress.recordObjectiveAttempt("mine:descend",false,2,0,20,"near_water",reloadedBoots.totalDeaths,34,
+                List.of("mine_descend","explore"),false,62);
+            assert "explore".equals(reloadedBoots.progress.activeObjective.approach)
+                : "Repeated shoreline near_water failures must switch away from mine_descend";
+            // Reserve iron ingots for iron_pickaxe over shield at stone tier!
+            var pickIdx=new RecipePriorities();
+            pickIdx.smeltInputs.put("iron_ingot",List.of("raw_iron"));
+            pickIdx.add(new RecipePriorities.Recipe("iron_pickaxe",List.of(List.of("iron_ingot"),List.of("iron_ingot"),
+                List.of("iron_ingot"),List.of("stick"),List.of("stick")),3,0,true));
+            var shieldAvail=new ArrayList<>(List.of("craft:shield","mine:descend"));
+            var shieldSit=new ProjectAdvisor.Situation(new ExperienceBook.Point("minecraft:overworld",0,68,0),34,20,20,2,2,0,false,false,10,0,false,false);
+            var shieldAdv=new ProjectAdvisor(new ExperienceBook(),shieldSit,shieldAvail);
+            shieldAdv.mining(pickIdx,Map.of("iron_ingot",2,"stick",2,"torch",8),100,false);
+            var shieldRep=shieldAdv.plan("rxdr",false);
+            assert shieldAvail.getFirst().equals("mine:descend") && shieldRep.toString().contains("iron_pickaxe")
+                : "With 2 iron ingots at stone tier, mine:descend must outrank craft:shield: "+shieldAvail;
             System.out.println("Closed-loop objective, respawn guard, and strategy-switch tests passed");
         } finally {
             Files.deleteIfExists(file);
