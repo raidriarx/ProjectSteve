@@ -321,6 +321,8 @@ final class SkillRunner {
     }
 
     private AStar.Cell landing;
+    private net.minecraft.util.math.BlockPos exitEdge;
+    private final Walk.Navigator perchPath=new Walk.Navigator();
     private int exitUntil,checkPerch;
     private boolean stepOffPerch() {
         var c=ctx.c;
@@ -335,22 +337,32 @@ final class SkillRunner {
             if(!c.world.getBlockState(pos.down()).isIn(net.minecraft.registry.tag.BlockTags.LEAVES)) return false;
             int failures=(int)recentTrace.stream().filter(t->t.contains("-> FAIL")).count();
             var grid=Walk.worldGrid(c.world,false);
-            landing=PerchExit.choose(grid,new AStar.Cell(pos.getX(),pos.getY(),pos.getZ()),p.getHealth(),failures,true);
-            if(landing==null) return false;
-            var floor=new net.minecraft.util.math.BlockPos(landing.x(),landing.y()-1,landing.z());
-            if(c.world.getBlockState(floor).isIn(net.minecraft.registry.tag.BlockTags.LEAVES)
-                || !c.world.getBlockState(floor).isSideSolidFullSquare(c.world,floor,net.minecraft.util.math.Direction.UP)) {
-                landing=null; return false;
-            }
+            var exit=PerchExit.find(grid,new AStar.Cell(pos.getX(),pos.getY(),pos.getZ()),p.getHealth(),failures,
+                q->c.world.getBlockState(new net.minecraft.util.math.BlockPos(q.x(),q.y()-1,q.z()))
+                    .isIn(net.minecraft.registry.tag.BlockTags.LEAVES),
+                q->{
+                    var support=new net.minecraft.util.math.BlockPos(q.x(),q.y()-1,q.z());
+                    return c.world.getBlockState(support).isSideSolidFullSquare(c.world,support,net.minecraft.util.math.Direction.UP);
+                });
+            if(exit==null) return false;
+            exitEdge=new net.minecraft.util.math.BlockPos(exit.edge().x(),exit.edge().y(),exit.edge().z());
+            perchPath.clear();
+            if(!exitEdge.equals(pos) && !perchPath.plan(c.world,pos,exitEdge::equals,exitEdge,128,8)) return false;
+            landing=exit.ground();
             stopActive();
             if(planner!=null) planner.interrupted();
-            exitUntil=ctx.ticks+36;
+            exitUntil=ctx.ticks+100;
             checkPerch=ctx.ticks+200;
             readyForNextDecision=true;
             Journal.say("Recovery","Trapped in the canopy. Stepping down to clear ground.");
         }
         if(landing==null) return false;
         Walk.release(c);
+        if(perchPath.active()) {
+            if(perchPath.follow(c,false)==Walk.Navigator.StepResult.STUCK) landing=null;
+            return true;
+        }
+        if(p.isOnGround() && !pos.equals(exitEdge)) {landing=null;return false;}
         var target=new net.minecraft.util.math.Vec3d(landing.x()+0.5,landing.y(),landing.z()+0.5);
         if(target.subtract(p.getPos()).horizontalLength()>0.26) Walk.moveToward(c,target,false);
         c.options.jumpKey.setPressed(false);

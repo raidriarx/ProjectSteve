@@ -258,6 +258,10 @@ final class Mindset {
                     bp.hasAnchor=true;
                 }
                 activeBuild=bp;
+            } else {
+                System.out.println(Mind.BOT_NAME+" LONG_THINK rejected blueprint '"+bp.name+"': w="+bp.widthX()+
+                    " d="+bp.depthZ()+" layers="+bp.layers.size()+" isHome="+bp.isHome+" validLoc="+validLocation+
+                    " palette="+bp.palette);
             }
         }
         sanitize();

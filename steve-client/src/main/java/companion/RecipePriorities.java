@@ -98,6 +98,32 @@ final class RecipePriorities {
         }
         return best;
     }
+    record SmeltingGoal(String output,int held,List<String> inputOptions,int inputsHeld,String option) {}
+    SmeltingGoal smeltingGoal(String request,Map<String,Integer> bag,List<String> allowed) {
+        String focus=request.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]+","_");
+        if(!focus.contains("smelt") && !focus.contains("ingot")) return null;
+        String target=null;
+        int best=-1;
+        for(String id:new TreeSet<>(smeltInputs.keySet())) {
+            String path=id.substring(id.lastIndexOf(':')+1);
+            String base=path.endsWith("_ingot")?path.substring(0,path.length()-6):path;
+            if(base.isEmpty() || !("_"+focus+"_").contains("_"+base+"_")) continue;
+            int score=path.length()+(path.endsWith("_ingot")?100:0);
+            if(score>best) {best=score;target=id;}
+        }
+        if(target==null) return null;
+        var inputs=smeltInputs.get(target).stream().distinct().sorted().toList();
+        int count=inputs.stream().mapToInt(id->bag.getOrDefault(id,0)).sum();
+        String option=canSmelt(target,allowed);
+        if(allowed.contains("smelt:collect")) option="smelt:collect";
+        if(option==null && count==0) {
+            for(String input:inputs) {
+                String label="gather:"+input.substring(input.lastIndexOf(':')+1);
+                if(allowed.contains(label)) {option=label;break;}
+            }
+        }
+        return new SmeltingGoal(target,bag.getOrDefault(target,0),inputs.stream().limit(5).toList(),count,option);
+    }
     private String canSmelt(String out,List<String> allowed) {
         for(String input:smeltInputs.getOrDefault(out,List.of()))
             if(allowed.contains("smelt:"+input)) return "smelt:"+input;

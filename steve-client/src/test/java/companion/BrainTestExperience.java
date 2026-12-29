@@ -13,6 +13,18 @@ final class BrainTestExperience {
         graph.add(new RecipePriorities.Recipe("mod:window",List.of(List.of("mod:glass")),0,0,false));
         graph.add(new RecipePriorities.Recipe("mod:glass",List.of(List.of("mod:window")),0,0,false));
         graph.smeltInputs.put("mod:alloy",List.of("mod:raw"));
+        graph.smeltInputs.put("mod:cobalt_ingot",List.of("mod:cobalt_ore","mod:raw_cobalt"));
+        var missing=graph.smeltingGoal("Smelt cobalt ingots using coal",Map.of("coal",16),
+            List.of("gather:cobalt_ore","smelt:birch_log"));
+        assert missing.output().equals("mod:cobalt_ingot") && missing.inputsHeld()==0;
+        assert missing.option().equals("gather:cobalt_ore");
+        var ready=graph.smeltingGoal("Smelt cobalt",Map.of("mod:raw_cobalt",3,"mod:cobalt_ingot",1),
+            List.of("smelt:mod:raw_cobalt"));
+        assert ready.inputsHeld()==3 && ready.held()==1 && ready.option().equals("smelt:mod:raw_cobalt");
+        assert graph.smeltingGoal("visit friend",Map.of(),List.of())==null;
+        graph.smeltInputs.put("iron_ingot",List.of("iron_ore","deepslate_iron_ore","raw_iron"));
+        var iron=graph.smeltingGoal("Smelt iron ingots using stone pickaxe",Map.of("stone_pickaxe",1,"coal",8),List.of());
+        assert iron.inputsHeld()==0 && iron.option()==null;
         var bag=Map.of("mod:alloy",2,"stick",1,"mod:stick",1);
         var actions=List.of("smelt:mod:raw","move:camp");
         var plan=graph.nearestUpgrade(2,bag,Set.of(),actions);
@@ -46,8 +58,10 @@ final class BrainTestExperience {
         var options=new ArrayList<>(List.of("hunt:wolf","hunt:sheep","mine:descend","smelt:pack:raw","craft:shield"));
         var s=new ProjectAdvisor.Situation(new ExperienceBook.Point("overworld",0,0,0),0,17,12,0,2,0,false,false,70,60,false,false);
         var advisor=new ProjectAdvisor(new ExperienceBook(),s,options);
+        advisor.wornPick("stone_pickaxe",16,131,2);
         advisor.survival(graph,bag,false);
         var report=advisor.plan("rxdr",false);
+        assert report.get("wornPick").toString().contains("16/131");
         assert options.getFirst().equals("smelt:pack:raw") && options.get(1).equals("hunt:sheep");
         assert !report.get("options").toString().contains("wolf");
         assert report.get("bedRoute").toString().contains("2/3");
@@ -65,7 +79,9 @@ final class BrainTestExperience {
         station.deferDuplicates(false,false);
         assert repeat.equals(List.of("move:explore","continue"));
         advisor=new ProjectAdvisor(new ExperienceBook(),s,options);
+        advisor.wornPick("stone_pickaxe",110,131,2);
         advisor.survival(graph,bag,true);
+        assert !advisor.plan("rxdr",false).containsKey("wornPick");
         assert !advisor.plan("rxdr",false).containsKey("bedRoute");
         System.out.println("Cooking, hunting, wool variants and bed priorities passed");
     }
@@ -82,14 +98,22 @@ final class BrainTestExperience {
             public boolean isSafe(int x,int y,int z) { return !lava && isClear(x,y,z) && y==floor; }
         }
         var map=new Forest();
-        assert PerchExit.choose(map,start,20,4,true).y()==74;
-        assert PerchExit.choose(map,start,20,4,false)==null;
-        assert PerchExit.choose(map,start,15,4,true)==null;
-        assert PerchExit.choose(map,start,20,1,true)==null;
-        map.lava=true; assert PerchExit.choose(map,start,20,4,true)==null;
-        map.lava=false; map.wall=true; assert PerchExit.choose(map,start,20,4,true)==null;
-        map.wall=false; map.floor=73; assert PerchExit.choose(map,start,20,4,true)==null;
-        map.floor=78; assert PerchExit.choose(map,start,20,4,true)==null;
+        assert PerchExit.find(map,start,20,4,start::equals,q->true).ground().y()==74;
+        assert PerchExit.find(map,start,20,4,q->false,q->true)==null;
+        assert PerchExit.find(map,start,15,4,start::equals,q->true)==null;
+        assert PerchExit.find(map,start,20,1,start::equals,q->true)==null;
+        map.lava=true; assert PerchExit.find(map,start,20,4,start::equals,q->true)==null;
+        map.lava=false; map.wall=true; assert PerchExit.find(map,start,20,4,start::equals,q->true)==null;
+        map.wall=false; map.floor=73; assert PerchExit.find(map,start,20,4,start::equals,q->true)==null;
+        map.floor=78; assert PerchExit.find(map,start,20,4,start::equals,q->true)==null;
+        var island=new AStar.Grid() {
+            public boolean isClear(int x,int y,int z) {return y>=(Math.abs(x)<=2 && Math.abs(z)<=2?78:74);}
+            public boolean isSafe(int x,int y,int z) {return isClear(x,y,z) && !isClear(x,y-1,z);}
+        };
+        var route=PerchExit.find(island,new AStar.Cell(0,78,0),20,4,q->q.y()==78,q->true);
+        assert route.ground().y()==74 && route.edge().y()==78;
+        assert Math.abs(route.edge().x())+Math.abs(route.edge().z())==2;
+        assert PerchExit.find(island,new AStar.Cell(0,78,0),20,4,q->q.y()==78,q->false)==null;
         System.out.println("Canopy escape scenarios passed");
     }
     static void run() throws Exception {

@@ -65,6 +65,12 @@ final class ProjectAdvisor {
             break;
         }
     }
+    void wornPick(String id,int remaining,int max,int tier) {
+        if(max<=0 || remaining<=0 || (long)remaining*4>max || tier<s.tier) return;
+        report.put("wornPick",id+" still carried, "+remaining+"/"+max+
+            " durability. Replace soon or upgrade before a long mining trip.");
+        offer("craft:"+id,remaining<10?90:84,"replace worn pick");
+    }
     void gear(String action,int newTier,int protection,boolean duplicate) {
         if(duplicate) {
             cautions.add(action+" duplicates usable gear");
@@ -82,7 +88,7 @@ final class ProjectAdvisor {
             var route=index.bed(bag);
             if(route!=null) {
                 needsWool=route.woolHeld()<route.woolRequired();
-                report.put("bedRoute",route.result()+": "+route.woolHeld()+"/"+route.woolRequired()+
+                report.put("bedRoute",(route.woolHeld()==0?"bed (any matching color)":route.result())+": "+route.woolHeld()+"/"+route.woolRequired()+
                     " compatible wool, "+route.missingOther()+" other ingredients missing");
                 if(!needsWool) {
                     var action=index.next(route.result(),bag,allowed);
@@ -113,6 +119,20 @@ final class ProjectAdvisor {
             }
         }
         if(s.armor<8 && !s.shield) offer("craft:shield",78,"basic defense");
+    }
+    void smelting(RecipePriorities.SmeltingGoal goal) {
+        if(goal==null) return;
+        var inputs=new LinkedHashMap<String,Object>();
+        inputs.put("target",goal.output());
+        inputs.put("alreadyHeld",goal.held());
+        inputs.put("inputChoices",goal.inputOptions());
+        inputs.put("inputCountInBag",goal.inputsHeld());
+        if(goal.inputsHeld()==0 && !"smelt:collect".equals(goal.option()))
+            inputs.put("blocker","Acquire an input before smelting. Fuel alone cannot make "+goal.output());
+        else if(goal.option()==null) inputs.put("check","furnace access and fuel");
+        if(goal.option()!=null) offer(goal.option(),95,goal.option().equals("smelt:collect")?
+            "check finished batch":"toward "+goal.output());
+        report.put("smeltingPlan",inputs);
     }
     void upgrade(RecipePriorities.Need goal,String next) {
         var plan=new LinkedHashMap<String,Object>();

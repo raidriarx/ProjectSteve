@@ -200,6 +200,9 @@ final class PlayerMemoryBridge {
         index=idx;
         recipeManager=manager;
     }
+    private static String skillsGoal(Map<String,Object> context) {
+        return context.get("goal") instanceof Map<?,?> m?Objects.toString(m.get("text"),""):"";
+    }
     private void dependencies(MinecraftClient c,Map<String,Object> context,ProjectAdvisor advisor,List<String> allowed,int tier) {
         indexRecipes(c);
         var bag=new HashMap<String,Integer>();
@@ -217,6 +220,10 @@ final class PlayerMemoryBridge {
         boolean localBed=context.get("localStations") instanceof Collection<?> stations &&
             stations.stream().anyMatch(v->v.toString().startsWith("bed ("));
         advisor.survival(index,bag,localBed);
+        var bestPick=java.util.stream.StreamSupport.stream(c.player.getInventory().main.spliterator(),false)
+            .filter(st->st.getItem() instanceof PickaxeItem && RecipeEngine.harvestTier(st)==tier)
+            .max(Comparator.comparingDouble(RecipeEngine::durabilityRatio));
+        bestPick.ifPresent(st->advisor.wornPick(id(st.getItem()),st.getMaxDamage()-st.getDamage(),st.getMaxDamage(),tier));
         var dominated=new HashSet<String>();
         equipment.forEach((key,item)->{
             if(RecipeEngine.isDominatedEquipment(c.player,item.getDefaultStack())) dominated.add(key);
@@ -228,6 +235,12 @@ final class PlayerMemoryBridge {
             var stack=item.getDefaultStack();
             advisor.gear(action,item instanceof PickaxeItem?RecipeEngine.harvestTier(stack):0,
                 item instanceof ArmorItem armor?armor.getProtection():0,RecipeEngine.isDominatedEquipment(c.player,stack));
+        }
+        var smelting=index.smeltingGoal(book.phase+" "+skillsGoal(context),bag,allowed);
+        if(smelting!=null) {
+            if(smelting.inputsHeld()>0) book.progress.milestone("obtained material for "+smelting.output());
+            if(smelting.held()>0) book.progress.milestone("obtained "+smelting.output());
+            advisor.smelting(smelting);
         }
         var goal=index.nearestUpgrade(tier,bag,dominated,allowed);
         if(goal==null) return;
@@ -298,7 +311,8 @@ final class PlayerMemoryBridge {
             if(st.isEmpty()) continue;
             String name=id(st.getItem());
             inventory.merge(name,st.getCount(),Integer::sum);
-            if(st.getItem() instanceof PickaxeItem) picks.add(name);
+            if(st.getItem() instanceof PickaxeItem) picks.add(name+" tier "+RecipeEngine.harvestTier(st)+
+                (st.isDamageable()?" durability "+(st.getMaxDamage()-st.getDamage())+"/"+st.getMaxDamage():""));
             else if(st.getItem() instanceof ToolItem) tools.add(name);
         }
         book.ground(context,report,here,inventory,picks,tools);
