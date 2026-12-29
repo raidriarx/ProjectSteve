@@ -97,6 +97,7 @@ final class WorldSkills {
 
         static BlockPos findNearbyOre(SkillContext ctx,int radius) {
             return ctx.findNearestBlockPos((q,st)->SkillContext.isOre(st)
+                && RecipeEngine.isUsefulOreResource(ctx.c,SkillContext.classifyResource(st))
                 && ctx.hasSuitableToolFor(st)
                 && SkillContext.isBlockExposed(ctx.c.world,q)
                 && !hasAdjacentFluidHazard(ctx,q),radius);
@@ -244,14 +245,14 @@ final class WorldSkills {
 
             if(!ctx.hasPickaxe()) return stepsDone>0?Status.SUCCEEDED:Status.FAILED;
 
-            // "descend" or "branch": stop early if an exposed high-value ore vein is right beside us
-            // (during descend, skip surface copper and skip coal once Steve already carries >=8 coal so shafts reach iron/diamond depths!).
+            // "descend" or "branch": stop early if an exposed useful ore vein is right beside us
+            // (universally filters ores whose smelted ingots craft no gear/utility via RecipeManager, and skips coal during descend once >=8 coal).
             if(stepsDone>=2) {
                 int coalHave=ctx.count(Items.COAL)+ctx.count(Items.CHARCOAL);
                 var exposedOre=ctx.findNearestBlock(st->{
                     if(!SkillContext.isOre(st) || !ctx.hasSuitableToolFor(st)) return false;
                     String kind=SkillContext.classifyResource(st);
-                    if("descend".equals(mode) && pos.getY()>32 && "copper_ore".equals(kind)) return false;
+                    if(!RecipeEngine.isUsefulOreResource(ctx.c,kind)) return false;
                     if("descend".equals(mode) && coalHave>=8 && "coal_ore".equals(kind)) return false;
                     return true;
                 },3);
