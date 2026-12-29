@@ -59,6 +59,7 @@ public final class Steve implements ClientModInitializer {
     private int nextIdea=3, lastThoughtSec=-10;
     private String memory="";
     private final AdaptiveMemory planner=new AdaptiveMemory();
+    private final PlayerMemoryBridge playerMemory=new PlayerMemoryBridge();
     private String currentGoal="";
     private int goalSetSec, lastProgressSec, lastProgressHash;
     private KeyBinding toggle;
@@ -81,6 +82,7 @@ public final class Steve implements ClientModInitializer {
         if(b==null) return;
         var m=ADDRESS.matcher(text.strip());
         if(!m.matches()) return;
+        playerMemory.onSocial(c,"chat");
         String msg=m.group(1).strip().replaceFirst("[.!?]+$","");
         String low=msg.toLowerCase(Locale.ROOT);
         if(thought!=null) { thought.cancel(false); thought=null; answering=false; }
@@ -215,6 +217,7 @@ public final class Steve implements ClientModInitializer {
         if(skills!=null && !skills.recentTrace.isEmpty()) context.put("recentTrace",List.copyOf(skills.recentTrace));
         if(!b.recent.isEmpty()) context.put("recentMemories",List.copyOf(b.recent));
         context.put("terrainMap",ArchitectSkill.buildAsciiTerrainMap(c.world,pos,skills!=null?skills.ctx:null));
+        playerMemory.enrich(c,context,allowed,b,skills,mindset);
         context.put("available",allowed);
 
         if(skills!=null) skills.direct("ponder","",archetype,needs.caution,loopWatch,b.seconds,true);
@@ -341,6 +344,7 @@ public final class Steve implements ClientModInitializer {
         if(skills!=null) skills.planner=planner;
         planner.observe(context,allowed,b.memory,b.seconds);
         context.put("inv",visible);
+        playerMemory.enrich(c,context,allowed,b,skills,mindset);
         System.out.println("Steve adaptive "+context.get("strategy"));
         context.put("available",allowed);
 
@@ -424,6 +428,7 @@ public final class Steve implements ClientModInitializer {
         if(b==null) return;
         needs.save(b.memory);
         if(mindset!=null) mindset.save();
+        playerMemory.close();
         if(skills!=null) { skills.stopActive(); skills=null; }
         tacticalNav.clear();
         Walk.release(c);
@@ -443,6 +448,7 @@ public final class Steve implements ClientModInitializer {
         if(!c.player.isAlive()) {
             if(b!=null && !deathLogged) {
                 deathLogged=true;
+                playerMemory.onDeath(c);
                 needs.onDeath();
                 needs.save(b.memory);
                 b.memory.setProperty("deathPos",c.player.getBlockPos().toShortString());
@@ -477,6 +483,8 @@ public final class Steve implements ClientModInitializer {
                 || Boolean.getBoolean("steve.allowBuild");
             skills=new SkillRunner(c,b,allowBuild);
             skills.ctx.mindset=mindset;
+            playerMemory.open(b);
+            skills.playerMemory=playerMemory;
             notice("Autonomous play on ("+archetype.id+"). F8 to stop.");
         }
         if(b==null) return;

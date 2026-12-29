@@ -7,6 +7,7 @@ import static companion.Brain.Act.*;
 public class BrainTest {
     public static void main(String[] args) throws Exception {
         BrainTestAdaptive.run();
+        BrainTestExperience.run();
         testBrainAndMemory();
         testMindParsingAndDeduplication();
         testAStarPathfinding();

@@ -20,6 +20,7 @@ final class SkillRunner {
     private int lastSetbackLog=-400;
     boolean readyForNextDecision;
     AdaptiveMemory planner;
+    PlayerMemoryBridge playerMemory;
     String lastOutcome="";
 
     SkillRunner(MinecraftClient client,Brain brain,boolean allowWorldModify) {
@@ -356,6 +357,7 @@ final class SkillRunner {
             String doneKey=activeKey.isEmpty()?active.id():activeKey;
             failures.remove(active.id());
             if(planner!=null) planner.completed(true);
+            if(playerMemory!=null) playerMemory.onOutcome(ctx.c,doneKey,true);
             loopWatch.recordCompletedLabel(seconds,doneKey);
             // Using home stations & creations brings genuine satisfaction (joy)!
             if(active instanceof Skills.CraftSkill || active instanceof Skills.SmeltSkill ||
@@ -377,6 +379,7 @@ final class SkillRunner {
             int backoff=Math.min(400,100*(1<<Math.min(2,count-1)));
             cooldownUntil.put(failedId,ctx.ticks+backoff);
             if(planner!=null) planner.completed(false);
+            if(playerMemory!=null) playerMemory.onOutcome(ctx.c,activeKey.isEmpty()?failedId:activeKey,false);
             lastOutcome=failedProj+" -> FAIL";
             recordTrace(lastOutcome);
             loopWatch.recordFailure(seconds,failedId,failedProj);
