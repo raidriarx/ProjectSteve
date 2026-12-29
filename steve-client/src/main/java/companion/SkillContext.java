@@ -350,7 +350,10 @@ final class SkillContext {
     boolean isResourceSaturated(String label) {
         if("coal_ore".equals(label)) return count(Items.COAL)+count(Items.CHARCOAL)>=48 || count(Items.TORCH)>=24;
         if("stone".equals(label)) return count(Items.COBBLESTONE)+count(Items.COBBLED_DEEPSLATE)>=64;
-        if("logs".equals(label)) return countTag(ItemTags.LOGS)>=32;
+        if("logs".equals(label)) {
+            int logs=countTag(ItemTags.LOGS), planks=countTag(ItemTags.PLANKS);
+            return logs>=32 || (logs>=12 && logs*4+planks>=96);
+        }
         return false;
     }
 

@@ -69,18 +69,40 @@ final class BrainTestExperience {
         for(boolean night:List.of(false,true)) {
             var hungry=new ProjectAdvisor.Situation(s.here(),17,15,6,0,2,0,true,night,0,0,false,false);
             var choices=new ArrayList<>(List.of("build:work","continue","move:camp","move:explore","mine:descend"));
+            choices.addAll(List.of("gather:logs","gather:stone","craft:shield"));
             var rescue=new ProjectAdvisor(new ExperienceBook(),hungry,choices);
             rescue.survival(graph,Map.of(),false);
             rescue.reconcileGoal(Map.of("active","build"));
             rescue.plan("rxdr",false);
             assert choices.contains("continue")==night && choices.contains("build:work")==night;
             assert choices.getFirst().equals(night?"move:camp":"move:explore");
+            if(!night) assert choices.equals(List.of("move:explore"));
+            var cooking=new ArrayList<>(List.of("move:land","smelt:pack:raw","gather:logs","continue"));
+            var cook=new ProjectAdvisor(new ExperienceBook(),hungry,cooking);
+            cook.survival(graph,bag,false);
+            cook.reconcileGoal(Map.of("active","smelt"));
+            assert cooking.equals(List.of("move:land","smelt:pack:raw","continue"));
             choices.add("hunt:cow");
             rescue=new ProjectAdvisor(new ExperienceBook(),hungry,choices);
             rescue.survival(graph,Map.of(),false);
             rescue.plan("rxdr",false);
             assert choices.getFirst().equals("hunt:cow");
         }
+        graph.logs.add("birch_log");
+        graph.boards.add(new RecipePriorities.Conversion("birch_log","birch_planks",4));
+        graph.boards.add(new RecipePriorities.Conversion("pack:wood","pack:boards",3));
+        var supply=Map.of("birch_log",22,"birch_planks",63,"pack:wood",4);
+        var fed=new ProjectAdvisor.Situation(s.here(),19,18,17,2,2,0,true,false,0,0,false,false);
+        for(int shortage:List.of(7,88,89)) {
+            var choices=new ArrayList<>(List.of("gather:logs","craft:birch_planks"));
+            var builder=new ProjectAdvisor(new ExperienceBook(),fed,choices);
+            builder.boardSupply(graph,supply,Map.of("birch_planks",shortage));
+            assert builder.plan("rxdr",false).containsKey("convertInBag");
+            assert choices.getFirst().equals("craft:birch_planks");
+            assert choices.contains("gather:logs")==(shortage>88);
+        }
+        assert graph.boardsFor("pack:boards",7,supply,List.of("craft:pack:boards")).produced()==9;
+        assert graph.boardsFor("birch_planks",7,supply,List.of("craft:oak_planks"))==null;
         var repeat=new ArrayList<>(List.of("craft:furnace","move:explore","continue"));
         var station=new ProjectAdvisor(new ExperienceBook(),s,repeat);
         station.reuse("furnace",new ExperienceBook.Point("overworld",3,2,3));
@@ -248,9 +270,15 @@ final class BrainTestExperience {
             book.history.interrupt();
             book.history.finish("build:work",top,true,26);
             var sheep=new ExperienceBook.Point(home.dimension(),home.x()+32,home.y(),home.z());
+            var west=new ExperienceBook.Point(home.dimension(),home.x()-26,home.y(),home.z());
+            var east=new ExperienceBook.Point(home.dimension(),home.x()+26,home.y(),home.z());
+            book.surveyed(west,110);
             book.observeGame(home,120,List.of(new ExperienceBook.Sighting("sheep",sheep,120)));
             book.save(file);
             book=ExperienceBook.load(file);
+            assert book.nextSurvey(home,List.of(west,east),121,26).equals(east);
+            assert book.nextSurvey(home,List.of(west,east),6200,26).equals(west);
+            assert book.nextSurvey(home,List.of(),121,26)==null;
             assert book.foodTrail(home,121,26).at().equals(sheep);
             assert book.foodTrail(home,6121,26)==null && book.foodTrail(home,100,26)==null;
             assert book.foodTrail(new ExperienceBook.Point("other",5,64,-8),121,26)==null;

@@ -141,7 +141,29 @@ final class PlayerMemoryBridge {
         if(!ready(c)) return null;
         var here=point(c,c.player.getBlockPos());
         var trail=book.foodTrail(here,c.world.getTime(),day(c));
-        if(trail==null || here.distance(trail.at())<=12*12) return null;
+        if(trail==null) {
+            var targets=new ArrayList<ExperienceBook.Point>();
+            var origin=c.player.getBlockPos();
+            for(int step=0;step<16;step++) {
+                double angle=step*Math.PI/8;
+                var column=origin.add((int)Math.round(Math.cos(angle)*26),0,(int)Math.round(Math.sin(angle)*26));
+                if(!c.world.isChunkLoaded(column)) continue;
+                for(int dy=6;dy>=-6;dy--) {
+                    var pos=column.up(dy);
+                    if(!Walk.safe(c.world,pos) || !c.world.isSkyVisible(pos) ||
+                       !c.world.getFluidState(pos).isEmpty() ||
+                       c.world.getBlockState(pos.down()).isIn(net.minecraft.registry.tag.BlockTags.LEAVES)) continue;
+                    targets.add(point(c,pos));
+                    break;
+                }
+            }
+            var next=book.nextSurvey(here,targets,c.world.getTime(),day(c));
+            if(next==null) return null;
+            // Briefly remember attempted headings too, so a blocked path does not monopolize scouting.
+            book.surveyed(next,c.world.getTime());
+            return new BlockPos(next.x(),next.y(),next.z());
+        }
+        if(here.distance(trail.at())<=12*12) return null;
         var at=trail.at();
         return new BlockPos(at.x(),at.y(),at.z());
     }
@@ -206,7 +228,10 @@ final class PlayerMemoryBridge {
             slots.sort(Comparator.comparingInt(List::size));
             String target=id(out.getItem());
             if(slots.size()==1 && out.isIn(net.minecraft.registry.tag.ItemTags.PLANKS))
-                for(var log:slots.getFirst()) if(idx.logs.contains(log)) planks.put(log,out.getCount()+" "+target);
+                for(var log:slots.getFirst()) if(idx.logs.contains(log)) {
+                    planks.put(log,out.getCount()+" "+target);
+                    if(r.fits(2,2)) idx.boards.add(new RecipePriorities.Conversion(log,target,out.getCount()));
+                }
             if(out.isIn(net.minecraft.registry.tag.ItemTags.BEDS)) idx.beds.add(target);
             if(Combat.isSafeFood(out)) idx.meals.put(target,out.get(net.minecraft.component.DataComponentTypes.FOOD).nutrition());
             int tier=out.getItem() instanceof PickaxeItem?RecipeEngine.harvestTier(out):0;
@@ -241,6 +266,7 @@ final class PlayerMemoryBridge {
                 String need=e.getKey().toString();
                 advisor.material(need,n.intValue(),checked++<6?index.next(need,bag,allowed):null);
             }
+            advisor.boardSupply(index,bag,missing);
         }
         boolean localBed=context.get("localStations") instanceof Collection<?> stations &&
             stations.stream().anyMatch(v->v.toString().startsWith("bed ("));
@@ -276,6 +302,7 @@ final class PlayerMemoryBridge {
         var here=point(c,c.player.getBlockPos());
         survey(skills.ctx,here);
         observeGame(c,here);
+        if(c.world.isSkyVisible(c.player.getBlockPos())) book.surveyed(here,c.world.getTime());
         var site=mindset!=null && mindset.hasScoutedSite && here.dimension().equals("minecraft:overworld")
             ?new ExperienceBook.Point(here.dimension(),mindset.siteX,mindset.siteY,mindset.siteZ):null;
         book.updateCamp(here,site);

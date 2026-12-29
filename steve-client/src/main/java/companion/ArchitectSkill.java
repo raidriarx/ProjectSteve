@@ -51,7 +51,7 @@ final class ArchitectSkill implements Skill {
     public void onStart(SkillContext ctx) {
         scoutGoal=null; currentCell=null; currentItem=null; currentIsClear=false;
         boolean lowFood=ctx.c.player!=null && Combat.countSafeFood(ctx.c.player)==0 && ctx.c.player.getHungerManager().getFoodLevel()<=12;
-        actionsDone=0; maxActions=lowFood?6:20; retries=0; clearTicks=0; replans=0;
+        actionsDone=0; maxActions=lowFood?6:40; retries=0; clearTicks=0; replans=0;
         passSkipped.clear();
         ctx.nav.clear();
         if("scout".equals(mode)) {
@@ -341,7 +341,7 @@ final class ArchitectSkill implements Skill {
 
     // ----------------- Blueprint Analysis & Material Accounting -----------------
 
-    record BuildReport(int done,int total,int remaining,boolean canActNow,Map<String,Integer> missingMaterials) {
+    record BuildReport(int done,int total,int remaining,boolean canActNow,Map<String,Integer> missingMaterials,String craftableNote) {
         Map<String,Object> toMap(Mindset.BuildBlueprint bp) {
             var m=new LinkedHashMap<String,Object>();
             m.put("name",bp.name);
@@ -349,6 +349,7 @@ final class ArchitectSkill implements Skill {
             m.put("progress",done+"/"+total+" ("+(total>0?done*100/total:100)+"%)");
             m.put("canPlaceRightNow",canActNow);
             if(!missingMaterials.isEmpty()) m.put("missingMaterials",missingMaterials);
+            if(!craftableNote.isEmpty()) m.put("craftableFromBag",craftableNote);
             return m;
         }
     }
@@ -372,7 +373,7 @@ final class ArchitectSkill implements Skill {
 
     static BuildReport analyzeBuild(SkillContext ctx,Mindset.BuildBlueprint bp) {
         if(ctx==null || ctx.c.world==null || bp==null || !bp.valid())
-            return new BuildReport(0,0,0,false,Map.of());
+            return new BuildReport(0,0,0,false,Map.of(),"");
         var w=ctx.c.world;
         // Snap unstarted floating OR corrupted (<55, e.g. -64) blueprints onto real loaded terrain ground!
         int midX=bp.anchorX+bp.widthX()/2, midZ=bp.anchorZ+bp.depthZ()/2;
@@ -432,14 +433,21 @@ final class ArchitectSkill implements Skill {
             }
         }
         // Subtract what Steve already carries from missingMaterials so he sees exact remaining materials to gather/craft!
+        int logsInBag=0;
+        for(var s:ctx.c.player.getInventory().main) if(s.isIn(ItemTags.LOGS)) logsInBag+=s.getCount();
         var missing=new LinkedHashMap<String,Integer>();
+        boolean needsPlanks=false;
         for(var e:needed.entrySet()) {
             Item item=RecipeEngine.resolveItem(ctx.c,e.getKey());
             int have=countMatchingInBag(ctx,item);
             int deficit=e.getValue()-have;
-            if(deficit>0) missing.put(e.getKey(),deficit);
+            if(deficit>0) {
+                missing.put(e.getKey(),deficit);
+                if(item!=null && new ItemStack(item).isIn(ItemTags.PLANKS)) needsPlanks=true;
+            }
         }
-        return new BuildReport(done,total,Math.max(0,total-done),canAct,missing);
+        String craftNote=(needsPlanks && logsInBag>0)?(logsInBag+" logs in bag = "+(logsInBag*4)+" planks (craft planks in-place!)"):"";
+        return new BuildReport(done,total,Math.max(0,total-done),canAct,missing,craftNote);
     }
 
     private static NextStep pickNextStep(SkillContext ctx,Mindset.BuildBlueprint bp,Set<BlockPos> skipped) {

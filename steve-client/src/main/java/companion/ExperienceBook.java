@@ -20,6 +20,30 @@ final class ExperienceBook {
     record Landmark(String type,Point at,long day,Map<String,Integer> contents) {}
     // Moving animals are observations, never durable landmarks. Expire on game ticks,
     // including after reconnects, independently of sleep and day/night time changes.
+    record Survey(Point at,long tick) {}
+    final List<Survey> surveys=new ArrayList<>();
+    void surveyed(Point at,long tick) {
+        surveys.removeIf(v->at.distance(v.at)<=8*8);
+        surveys.addFirst(new Survey(at,tick));
+        if(surveys.size()>48) surveys.removeLast();
+    }
+    Point nextSurvey(Point here,List<Point> candidates,long tick,long day) {
+        Point camp=camps.get(here.dimension);
+        long best=Long.MIN_VALUE;
+        Point choice=null;
+        for(Point p:candidates) {
+            if(p.distance(here)>32*32) continue;
+            long novelty=surveys.stream().filter(v->tick>=v.tick && tick-v.tick<=6000)
+                .mapToLong(v->v.at.distance(p)).min().orElse(900);
+            long value=Math.min(900,novelty)-12L*Math.abs(here.y-p.y);
+            if(camp!=null && camp.dimension.equals(here.dimension))
+                value-=Math.max(0,p.distance(camp)-80*80);
+            for(var risk:risks) if(day>=risk.day && day-risk.day<=3 && risk.at.distance(p)<20*20)
+                value-=500L*risk.deaths;
+            if(value>best) { best=value; choice=p; }
+        }
+        return choice;
+    }
     record Sighting(String species,Point at,long tick) {}
     final List<Sighting> gameTracks=new ArrayList<>();
     void observeGame(Point here,long tick,Collection<Sighting> seen) {

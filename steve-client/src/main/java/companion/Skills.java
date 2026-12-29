@@ -555,7 +555,7 @@ final class Skills {
             var w=ctx.c.world;
             boolean sky=w!=null && p!=null && EscapeSkill.onOpenSurface(w,p.getBlockPos());
             LivingEntity best=null;
-            double bestDist=44.0;
+            double bestDist=64.0;
             for(var e:w.getEntities()) {
                 if(!matchesEntity(e)) continue;
                 double d=p.distanceTo(e);
@@ -809,8 +809,20 @@ final class Skills {
             }
             if(!ctx.nav.active()) {
                 var dest=goalPos!=null?goalPos:p.getBlockPos().add((int)Math.round(heading.x*24),0,(int)Math.round(heading.z*24));
-                if(!ctx.nav.plan(ctx.c.world,p.getBlockPos(),q->q.getSquaredDistance(dest)<=16,dest,2400,48))
+                if(!ctx.nav.plan(ctx.c.world,p.getBlockPos(),q->q.getSquaredDistance(dest)<=16,dest,2400,48)) {
+                    // During food/explore scouting, pivot to a fresh open direction instead of failing immediately on one blocked heading!
+                    if("explore".equals(target) && ++replans<=3) {
+                        BlockPos alt=foodScouting && ctx.playerMemory!=null?ctx.playerMemory.foodTarget(ctx.c):null;
+                        if(alt!=null && !alt.equals(goalPos)) goalPos=alt;
+                        else {
+                            double a=Math.random()*Math.PI*2;
+                            goalPos=p.getBlockPos().add((int)(Math.cos(a)*34),0,(int)(Math.sin(a)*34));
+                        }
+                        heading=Vec3d.ofBottomCenter(goalPos).subtract(p.getPos()).normalize();
+                        return Status.RUNNING;
+                    }
                     return Status.FAILED;
+                }
                 lastLegPos=p.getBlockPos();
             }
             ctx.label("Moving ("+target+")  |  "+ctx.nav.remaining()+" steps");
@@ -818,11 +830,23 @@ final class Skills {
             if(res==Walk.Navigator.StepResult.STUCK) {
                 ctx.nav.clear();
                 if(++replans>3) return Status.FAILED;
+                if("explore".equals(target)) {
+                    double a=Math.random()*Math.PI*2;
+                    goalPos=p.getBlockPos().add((int)(Math.cos(a)*34),0,(int)(Math.sin(a)*34));
+                    heading=Vec3d.ofBottomCenter(goalPos).subtract(p.getPos()).normalize();
+                }
                 return Status.RUNNING;
             }
             if(res==Walk.Navigator.StepResult.ARRIVED) {
                 boolean movedMeaningfully=lastLegPos==null || p.getBlockPos().getSquaredDistance(lastLegPos)>=9;
                 if(!isSatisfied(ctx) && !movedMeaningfully) {
+                    if("explore".equals(target) && ++replans<=3) {
+                        double a=Math.random()*Math.PI*2;
+                        goalPos=p.getBlockPos().add((int)(Math.cos(a)*34),0,(int)(Math.sin(a)*34));
+                        heading=Vec3d.ofBottomCenter(goalPos).subtract(p.getPos()).normalize();
+                        ctx.nav.clear();
+                        return Status.RUNNING;
+                    }
                     // Trapped on a tiny ledge/canopy where A* can only take 1-2 steps and makes zero real progress!
                     ctx.nav.clear();
                     return Status.FAILED;

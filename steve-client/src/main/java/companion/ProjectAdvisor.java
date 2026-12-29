@@ -65,6 +65,25 @@ final class ProjectAdvisor {
             break;
         }
     }
+    void boardSupply(RecipePriorities index,Map<String,Integer> bag,Map<?,?> missing) {
+        if(s.addressed || s.meals==0 && s.food<=14) return;
+        boolean needsLogs=missing.keySet().stream().anyMatch(index.logs::contains);
+        for(var e:missing.entrySet()) {
+            if(!(e.getValue() instanceof Number n)) continue;
+            var plan=index.boardsFor(e.getKey().toString(),n.intValue(),bag,allowed);
+            if(plan==null) continue;
+            var recipe=plan.recipe();
+            String action="craft:"+recipe.output();
+            report.put("convertInBag",Map.of("input",recipe.input(),"held",plan.held(),
+                "perInput",recipe.yield(),"output",recipe.output(),"shortBy",plan.deficit(),
+                "batches",plan.batches(),"produces",plan.produced()));
+            offer(action,102,"convert carried "+recipe.input()+" in inventory");
+            if(!needsLogs && plan.produced()>=plan.deficit() && book.experience(s.here,action,s.day)>-2)
+                allowed.remove("gather:logs");
+            // Recompute from actual inventory on the next observation before allocating more logs.
+            return;
+        }
+    }
     void wornPick(String id,int remaining,int max,int tier) {
         if(max<=0 || remaining<=0 || (long)remaining*4>max || tier<s.tier) return;
         report.put("wornPick",id+" still carried, "+remaining+"/"+max+
@@ -92,7 +111,9 @@ final class ProjectAdvisor {
         if(advancing) report.put("blueprint","+"+gain+" matching blocks above previous best. Completion still requires verification.");
     }
     void reconcileGoal(Map<String,Object> context) {
-        if(foodDetour && "build".equals(context.get("active"))) allowed.remove("continue");
+        if(foodDetour && ("build".equals(context.get("active")) || s.food<=6 &&
+           Set.of("gather","breed","place","inspect","rest").contains(String.valueOf(context.get("active")))))
+            allowed.remove("continue");
         String replacement=s.meals==0?"Secure food, then prepare irrigated farmland":"Prepare irrigated farmland";
         if(context.get("goal") instanceof Map<?,?> goal && seedStorage(String.valueOf(goal.get("text"))))
             context.put("goal",Map.of("text",replacement,"stale",true));
@@ -155,6 +176,18 @@ final class ProjectAdvisor {
         }
         foodDetour=canSource && s.food<=12;
         if(foodDetour) allowed.removeIf(a->a.equals("build:work") || a.equals("build:scout") || a.equals("mine:descend"));
+        if(foodDetour && s.food<=6) {
+            // A starving player cannot sprint. Avoid exhausting the remaining hunger
+            // on unrelated gathering. Keep the route open if the nearest hunt fails.
+            var urgent=new HashSet<>(List.of("move:land","escape","mine:surface","farm:harvest",
+                "store:withdraw","smelt:collect","continue","interact:bed"));
+            if(s.night || s.hp<=9) urgent.add("move:camp");
+            else urgent.add("move:explore");
+            if(meal!=null) urgent.add(meal.action());
+            for(String a:allowed)
+                if(a.startsWith("hunt:") && options.containsKey(a)) urgent.add(a);
+            allowed.removeIf(a->!urgent.contains(a));
+        }
     }
     void survival(RecipePriorities index,Map<String,Integer> bag,boolean hasBed) {
         boolean low=s.meals<2 || s.food<=14;

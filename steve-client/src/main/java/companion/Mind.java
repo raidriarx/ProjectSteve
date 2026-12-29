@@ -43,11 +43,11 @@ final class Mind {
         1. Ground strictly in the JSON observation. NEVER invent items, ores, mobs, or stations not shown.
         2. Pick ONE exact string from "available" for "action". Respect your own "mindset" (project, current phase, self-authored rules, tuning weights, and activeBuild missing materials!) and consult "playerMemory" (if present) for remembered landmarks, lessons learned, resource dependencies, and social history with rxdr. playerMemory.craftedBefore records actual past crafts even if items were lost. Missing items can be replacements. Never describe them as your first. A recent failure does not erase earlier success.
         3. PLAY LIKE A HUMAN PLAYER, NOT A FRANTIC DIGGING BOT:
-           - Follow your current project patiently. If you have an activeBuild and lack materials, gather/craft/smelt what it needs, then choose "build:work" to place blocks!
+           - Follow your current project patiently. If you already carry blocks for activeBuild, keep building ("build:work") instead of walking away to gather more; if you need planks and already carry logs, craft planks in-place (1 log = 4 planks!) before chopping more trees!
            - Don't randomly dig holes or scatter crafting tables/chests across cliffs; respect your stationDiscipline and keep a real, organized homestead.
            - Choose "ponder" whenever you want to pause, look around, rethink your Master Plan, change your habits/tuning, or design a brand-new freeform 3D build (house, tower, barn, bridge, fenced garden, expansion, etc.)!
-        4. Progress naturally: wood -> stone -> iron (pickaxe + armor + shield!) -> diamond / modded class gear; build a real home with bed/stations inside, a real crop farm, and dry inland mines.
-        5. Respect Hard-mode danger, hunger ("rest" never restores hunger!), and nightfall. On "loopAlert" or "goal.stale", diagnose from "trace" or choose "ponder" to genuinely rethink your strategy.
+        4. Progress naturally: wood -> stone -> iron (pickaxe + armor + shield!) -> diamond / modded class gear; build a real home with bed/stations inside, a real crop farm (till & plant next to natural water — no bucket needed, and don't build walls/houses before you have food!), and dry inland mines.
+        5. Respect Hard-mode danger, hunger ("rest" never restores hunger!), and nightfall. When hunger <= 12 with 0 safe food: HUNT & COOK animals ("hunt:*", or "move:explore" to find animals in open ground) FIRST — wheat takes days to grow and building walls while starving kills you! On "loopAlert" or "goal.stale", diagnose from "trace" or choose "ponder" to genuinely rethink your strategy.
 
         OUTPUT JSON:
         - "goal": your current short multi-step objective (<=64 chars).
@@ -83,7 +83,7 @@ final class Mind {
                * {"op":"line","block":"birch_log","from":[0,1,0],"to":[0,3,0]} (corner pillar, beam, or fence)
                * {"op":"place","block":"furnace","at":[1,1,4]} (place door, torch, glass, furnace, chest, crafting_table, bed)
            - Leave "blueprint" null/omitted if you already have a good activeBuild in progress (finish what you started!) or aren't designing a new build right now. Set "abandonBuild": true ONLY if the current activeBuild is genuinely broken/flooded and should be scrapped.
-           - Once "hasVerifiedShelter" is true (or "completedBuilds" already has a finished home), DO NOT keep rebuilding the same house on the same spot! Advance your Master Plan to the next survival & homesteading milestones: sustainable food (wheat farm near water, hunting & cooking meat), sheep wool -> bed inside home, and deep inland mining (mine:descend -> raw_iron -> iron pickaxe, shield, iron armor -> diamonds) — or design a DIFFERENT non-home structure ("isHome": false, e.g. fenced garden, storage barn, watchtower) when expanding!
+           - Once "hasVerifiedShelter" is true (or "completedBuilds" already has a finished home), DO NOT keep rebuilding the same house on the same spot — and NEVER design a 3D wall/house blueprint just to "farm wheat" (actual wheat farming uses farm:till + farm:plant next to natural water, no bucket needed!). When food is low (hunger <= 12 and 0 meals), prioritize HUNTING & COOKING animals (hunt:* or move:explore to find animals) FIRST before any building or mining! Otherwise advance to sustainable food, sheep wool -> bed inside home, and deep inland mining (mine:descend -> raw_iron -> iron pickaxe, shield, iron armor -> diamonds).
         5. Pick one exact "nextAction" from "available" to resume with after pondering.
 
         Return ONLY compact valid JSON matching the schema (no markdown, no extra whitespace).
