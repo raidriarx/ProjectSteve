@@ -87,7 +87,11 @@ final class SkillRunner {
         var p=ctx.c.player;
         var w=ctx.c.world;
         boolean sky=p!=null && w!=null && Skills.EscapeSkill.onOpenSurface(w,p.getBlockPos());
-        boolean surfaceSky=p!=null && w!=null && (sky || w.isSkyVisible(p.getBlockPos()));
+        boolean skyOverhead=p!=null && w!=null && w.isSkyVisible(p.getBlockPos());
+        boolean surfaceSky=sky || skyOverhead;
+        boolean nearSurfaceSky=p!=null && w!=null && (surfaceSky ||
+            w.isSkyVisible(p.getBlockPos().north(3)) || w.isSkyVisible(p.getBlockPos().south(3)) ||
+            w.isSkyVisible(p.getBlockPos().east(3)) || w.isSkyVisible(p.getBlockPos().west(3)));
         boolean deepOutpost=!surfaceSky && ctx.campDistance()>40;
         int discipline=ctx.mindset!=null && ctx.mindset.tuning!=null?ctx.mindset.tuning.stationDiscipline:80;
         boolean homeConsolidated=surfaceSky && discipline>=60 && (ctx.hasLocalShelter() || (ctx.mindset!=null && (ctx.mindset.hasScoutedSite || ctx.mindset.activeBuild!=null)));
@@ -151,8 +155,8 @@ final class SkillRunner {
                 choices.add("build:scout");
             }
 
-            // 3. Universal Farming affordances FIRST on surface so they are never clipped by the 18-action cap!
-            if(sky) {
+            // 3. Universal Farming affordances FIRST on surface (including under forest canopy!) so they are never clipped by the 18-action cap!
+            if(nearSurfaceSky) {
                 if(WorldSkills.FarmSkill.findMatureCrop(ctx)!=null) choices.add("farm:harvest");
                 if(ctx.hasPlantableSeeds() && WorldSkills.FarmSkill.findEmptyFarmland(ctx)!=null) choices.add("farm:plant");
                 if(ctx.hasHoe() && WorldSkills.FarmSkill.findTillablePlot(ctx)!=null) choices.add("farm:till");
@@ -211,7 +215,6 @@ final class SkillRunner {
         }
 
         // 11. Grounded movement & rest (only offer rest at night in shelter or as last-resort fallback — resting doesn't restore hunger!)
-        boolean skyOverhead=p!=null && w!=null && w.isSkyVisible(p.getBlockPos());
         if(p!=null && (p.isTouchingWater() || (skyOverhead && !sky))) choices.add("move:land");
         if(!nightOrSunset && ctx.hasRecentDeathLoot()) choices.add("move:death_loot");
         var campPos=ctx.campAnchor();
@@ -224,9 +227,6 @@ final class SkillRunner {
             ctx.hasFurnaceWithin(18) || ctx.hasChestWithin(18) || ctx.hasWorkbenchWithin(18)
         );
         if(ctx.campDistance()>16 && campVerticallyReachable && (!atActiveHomestead || (p!=null && p.getHealth()<=9f))) choices.add("move:camp");
-        boolean nearSurfaceSky=p!=null && w!=null && (sky || skyOverhead ||
-            w.isSkyVisible(p.getBlockPos().north(3)) || w.isSkyVisible(p.getBlockPos().south(3)) ||
-            w.isSkyVisible(p.getBlockPos().east(3)) || w.isSkyVisible(p.getBlockPos().west(3)));
         boolean safeToExplore=!nightOrSunset || (p!=null && Combat.totalArmorScore(p)>=8);
         if(nearSurfaceSky && safeToExplore) {
             choices.add("move:explore");

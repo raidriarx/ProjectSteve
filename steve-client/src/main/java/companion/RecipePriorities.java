@@ -165,6 +165,21 @@ final class RecipePriorities {
             if(allowed.contains("smelt:"+input)) return "smelt:"+input;
         return null;
     }
+    /** Universal check: does any missing upgrade ingredient actually come from mining/smelting ores/minerals (vs mob/animal drops like leather)? */
+    boolean requiresMining(Map<String,Integer> deficits) {
+        if(deficits==null || deficits.isEmpty()) return false;
+        for(var e:deficits.entrySet()) {
+            if(e.getValue()==null || e.getValue()<=0) continue;
+            String id=e.getKey();
+            if(smeltInputs.containsKey(id)) return true;
+            if(id.endsWith("_ore") || id.endsWith("_ingot") || id.endsWith("_gem") || id.endsWith("_shard") ||
+               id.contains("diamond") || id.contains("emerald") || id.contains("quartz") || id.contains("redstone") ||
+               id.contains("lapis") || id.contains("coal") || id.contains("netherite") ||
+               stone.contains(id) || "cobblestone".equals(id) || "cobbled_deepslate".equals(id)) return true;
+        }
+        return false;
+    }
+
     String next(String out,Map<String,Integer> bag,List<String> allowed) {
         var queue=new ArrayDeque<String>();
         var visited=new HashSet<String>();

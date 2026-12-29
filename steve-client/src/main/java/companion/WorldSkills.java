@@ -385,8 +385,13 @@ final class WorldSkills {
             var stepPos=pos.offset(heading).up(dyStep);
 
             // Safety check: never step into an unguarded pit or fluid!
+            // Allow smoothly re-entering an existing descending staircase (1 extra air step onto solid non-hazard floor).
             var floor=stepPos.down();
-            if(!w.isChunkLoaded(floor) || w.getBlockState(floor).getCollisionShape(w,floor).isEmpty() || Walk.hazard(w.getBlockState(floor))) {
+            boolean safeFloor=w.isChunkLoaded(floor) && !w.getBlockState(floor).getCollisionShape(w,floor).isEmpty() && !Walk.hazard(w.getBlockState(floor));
+            boolean existingStairStep=dyStep<0 && w.isChunkLoaded(floor.down()) && w.getBlockState(floor).isAir() &&
+                w.getFluidState(floor).isEmpty() && !w.getBlockState(floor.down()).getCollisionShape(w,floor.down()).isEmpty() &&
+                !Walk.hazard(w.getBlockState(floor.down()));
+            if(!safeFloor && !existingStairStep) {
                 // When climbing up in an open cavern where the block ahead is air, step forward flat to reach a wall first!
                 if(dyStep>0 && Walk.safe(w,pos.offset(heading))) {
                     return digStep(ctx,0);
@@ -568,9 +573,12 @@ final class WorldSkills {
                     if(ctx.rejected.contains(q) || ctx.isProtected(q)) continue;
                     var st=w.getBlockState(q);
                     if(!(st.isOf(Blocks.GRASS_BLOCK) || st.isOf(Blocks.DIRT) || st.isOf(Blocks.DIRT_PATH))) continue;
-                    if(!w.getBlockState(q.up()).isReplaceable() || !w.isSkyVisible(q.up())) continue;
+                    // Never pick submerged riverbed blocks (WATER is replaceable!); allow forested riverbanks with sky light >= 9.
+                    if(!w.getFluidState(q.up()).isEmpty() || !w.getBlockState(q.up()).isReplaceable()) continue;
+                    boolean openSky=w.isSkyVisible(q.up());
+                    if(!openSky && w.getLightLevel(LightType.SKY,q.up())<9) continue;
                     if(!isNearWater(ctx,q)) continue;
-                    double sq=origin.getSquaredDistance(q);
+                    double sq=origin.getSquaredDistance(q)+(openSky?0:16);
                     if(sq<bestSq) { bestSq=sq; best=q; }
                 }
             }
@@ -610,6 +618,32 @@ final class WorldSkills {
                 }
             }
             return best;
+        }
+
+        static int countPlantedCrops(SkillContext ctx,int radius) {
+            var w=ctx.c.world;
+            if(w==null || ctx.c.player==null) return 0;
+            var origin=ctx.c.player.getBlockPos();
+            var seen=new HashSet<BlockPos>();
+            countCropsAround(w,origin,radius,seen);
+            if(ctx.farm!=null && origin.getSquaredDistance(ctx.farm)<=96*96 && w.isChunkLoaded(ctx.farm))
+                countCropsAround(w,ctx.farm,12,seen);
+            return seen.size();
+        }
+
+        private static void countCropsAround(net.minecraft.world.World w,BlockPos center,int radius,Set<BlockPos> seen) {
+            for(int dx=-radius;dx<=radius;dx++) {
+                for(int dz=-radius;dz<=radius;dz++) {
+                    if(dx*dx+dz*dz>radius*radius) continue;
+                    int x=center.getX()+dx, z=center.getZ()+dz;
+                    if(!w.isChunkLoaded(new BlockPos(x,center.getY(),z))) continue;
+                    int topY=w.getTopY(net.minecraft.world.Heightmap.Type.MOTION_BLOCKING_NO_LEAVES,x,z);
+                    if(Math.abs(topY-center.getY())>18) continue;
+                    var q=new BlockPos(x,topY,z);
+                    var st=w.getBlockState(q);
+                    if(st.getBlock() instanceof CropBlock || st.isOf(Blocks.NETHER_WART)) seen.add(q);
+                }
+            }
         }
 
         static BlockPos findMatureCrop(SkillContext ctx) {
@@ -676,9 +710,9 @@ final class WorldSkills {
                 };
                 if(targetPlot==null) return done>0?Status.SUCCEEDED:Status.FAILED;
                 aimTicks=0;
-                if(p.getEyePos().distanceTo(targetPlot.toCenterPos())>3.6) {
+                if(p.getEyePos().distanceTo(targetPlot.toCenterPos())>3.6 || p.getBlockPos().equals(targetPlot.up())) {
                     boolean planned=ctx.nav.plan(w,p.getBlockPos(),
-                        q->q.toCenterPos().distanceTo(targetPlot.toCenterPos())<=3.2,targetPlot,4500,96);
+                        q->!q.equals(targetPlot.up()) && q.toCenterPos().distanceTo(targetPlot.toCenterPos())<=3.2,targetPlot,4500,96);
                     BlockPos endCell=planned?ctx.nav.route.peekLast():null;
                     boolean reaches=endCell!=null && endCell.toCenterPos().distanceTo(targetPlot.toCenterPos())<=4.2;
                     if(!planned || !reaches) {
@@ -710,25 +744,36 @@ final class WorldSkills {
             }
 
             if("till".equals(mode)) {
-                if(!ctx.selectMatching(s->s.getItem() instanceof HoeItem)) return Status.FAILED;
                 if(w.getBlockState(targetPlot).isOf(Blocks.FARMLAND)) {
-                    if(ctx.farm==null) {
+                    if(ctx.farm==null || p.getBlockPos().getSquaredDistance(ctx.farm)>128*128) {
                         ctx.farm=targetPlot;
                         ctx.b.memory.setProperty("farm",targetPlot.toShortString());
                         ctx.b.remember("Started a crop farm by the water at "+targetPlot.toShortString()+".");
                     }
-                    // Immediately plant a carried seed onto the freshly tilled farmland (just like a human player with hoe + seeds!).
-                    if(w.isAir(targetPlot.up()) && ctx.selectMatching(SkillContext::isCropSeed)) {
+                    // Immediately plant a carried seed onto the freshly tilled farmland (syncing hotbar first so server receives exact slot!).
+                    if(w.isAir(targetPlot.up()) && ctx.hasPlantableSeeds() && aimTicks<8) {
+                        if(!SkillContext.isCropSeed(p.getMainHandStack())) {
+                            ctx.selectMatching(SkillContext::isCropSeed);
+                            ctx.waitUntil=ctx.ticks+2;
+                            return Status.RUNNING;
+                        }
                         Vec3d top=Vec3d.ofCenter(targetPlot).add(0,0.47,0);
                         Walk.face(ctx.c,top);
                         ctx.c.interactionManager.interactBlock(p,Hand.MAIN_HAND,new BlockHitResult(top,Direction.UP,targetPlot,false));
                         p.swingHand(Hand.MAIN_HAND);
-                        ctx.waitUntil=ctx.ticks+6;
+                        ctx.waitUntil=ctx.ticks+5;
+                        aimTicks++;
+                        return Status.RUNNING;
+                    }
+                    if(!w.isAir(targetPlot.up())) {
+                        System.out.println("FARM tilled+planted at "+targetPlot.toShortString());
                     }
                     done++;
                     targetPlot=null;
+                    aimTicks=0;
                     return done>=maxBatch?Status.SUCCEEDED:Status.RUNNING;
                 }
+                if(!ctx.selectMatching(s->s.getItem() instanceof HoeItem)) return Status.FAILED;
                 // Clear tall grass above target plot first if present.
                 if(!w.isAir(targetPlot.up()) && w.getBlockState(targetPlot.up()).isReplaceable()) {
                     Walk.face(ctx.c,targetPlot.up().toCenterPos());
@@ -747,10 +792,15 @@ final class WorldSkills {
             }
 
             if("plant".equals(mode)) {
-                if(!ctx.selectMatching(SkillContext::isCropSeed)) return done>0?Status.SUCCEEDED:Status.FAILED;
                 if(!w.isAir(targetPlot.up())) {
-                    done++; targetPlot=null;
+                    System.out.println("FARM planted crop at "+targetPlot.toShortString());
+                    done++; targetPlot=null; aimTicks=0;
                     return done>=maxBatch?Status.SUCCEEDED:Status.RUNNING;
+                }
+                if(!SkillContext.isCropSeed(p.getMainHandStack())) {
+                    if(!ctx.selectMatching(SkillContext::isCropSeed)) return done>0?Status.SUCCEEDED:Status.FAILED;
+                    ctx.waitUntil=ctx.ticks+2;
+                    return Status.RUNNING;
                 }
                 ctx.label("Planting crops ("+done+"/"+maxBatch+")");
                 Vec3d top=Vec3d.ofCenter(targetPlot).add(0,0.47,0);

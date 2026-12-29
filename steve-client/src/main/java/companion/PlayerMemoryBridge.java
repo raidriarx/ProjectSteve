@@ -367,6 +367,22 @@ final class PlayerMemoryBridge {
             book.places.stream().anyMatch(l->"bed".equals(l.type()) && dim.equals(l.at().dimension()));
         boolean ownsBed=knownBed || index.beds.stream().anyMatch(bag::containsKey);
         var bedRoute=ownsBed?null:index.bed(bag);
+        // Always surface high-value direct farming affordances when ready (harvest mature crops, plant/till carried seeds near water).
+        if(allowed.contains("farm:harvest")) {
+            advisor.offer("farm:harvest",115,"harvest mature crops for renewable food");
+        } else if(allowed.contains("farm:plant") && skills!=null && skills.ctx.countPlantableSeeds()>0) {
+            advisor.offer("farm:plant",112,"plant carried seeds on irrigated farmland");
+        } else if(allowed.contains("farm:till") && skills!=null && skills.ctx.countPlantableSeeds()>=3 && foodLvl>=10) {
+            advisor.offer("farm:till",104,"till and plant seeds near water");
+        }
+
+        // Sync reusable closed-loop objective with unified prerequisite dependency chains:
+        // 1. Food recovery stays active whenever actual safe nutrition < 12 (even for 2+ low-nutrition items totaling <12!).
+        // 2. Next gate: Bed setup when no known bed exists in this dimension and carrying wool (or frequent deaths).
+        // 3. Renewable farm gate: Plant a real verified crop plot (>=3 live crops in world) when carrying seeds + hoe/farmland.
+        // 4. Otherwise: Non-food gear upgrade (ore upgrades -> torch prep + mining; animal-drop upgrades -> hunt/explore!).
+        int liveCrops=skills!=null?WorldSkills.FarmSkill.countPlantedCrops(skills.ctx,48):0;
+        boolean farmEstablished=liveCrops>=3 || book.progress.achievements.stream().anyMatch(m->m.contains("Plant a renewable crop plot"));
         if(safeNutrition<12) {
             var prereqs=new ArrayList<String>();
             if(allowed.contains("smelt:collect")) prereqs.add("smelt:collect");
@@ -393,12 +409,6 @@ final class PlayerMemoryBridge {
                 // Keep fallback approaches behind the direct cooking prerequisite chain in case cooking is blocked!
                 if(allowed.stream().anyMatch(a->a.startsWith("hunt:"))) viable.add("hunt");
                 if(allowed.stream().anyMatch(a->a.equals("move:explore") || a.equals("move:camp"))) viable.add("explore");
-            }
-            // Prioritize direct planting/tilling when carrying seeds near irrigated farmland, alongside immediate food sources!
-            if(allowed.contains("farm:plant") && skills!=null && skills.ctx.countPlantableSeeds()>0) {
-                advisor.offer("farm:plant",112,"plant carried seeds on irrigated farmland");
-            } else if(allowed.contains("farm:till") && skills!=null && skills.ctx.countPlantableSeeds()>=3 && foodLvl>=10) {
-                advisor.offer("farm:till",104,"till and plant seeds near water");
             }
             lastViableApproaches=List.copyOf(viable);
             book.progress.syncObjective("food_recovery","Secure safe food reserve",
@@ -432,38 +442,59 @@ final class PlayerMemoryBridge {
             lastViableApproaches=List.of();
             book.progress.syncObjective("bed_setup","Craft and place a bed",
                 "bed placed at home",4,4,0,foodLvl,book.totalDeaths,day(c),List.of(),"",List.of());
+        } else if(!farmEstablished && skills!=null && skills.ctx.countPlantableSeeds()>0 &&
+                  (allowed.contains("farm:plant") || allowed.contains("farm:till"))) {
+            var prereqs=new ArrayList<String>();
+            if(allowed.contains("farm:plant")) prereqs.add("farm:plant");
+            if(allowed.contains("farm:till")) prereqs.add("farm:till");
+            String exactNext=prereqs.getFirst();
+            lastViableApproaches=List.of("farm");
+            book.progress.syncObjective("farm_setup","Plant a renewable crop plot",
+                "crops>=3 planted near water",liveCrops,3,0,foodLvl,book.totalDeaths,day(c),
+                List.of("farm"),exactNext,prereqs);
+        } else if(liveCrops>=3 && book.progress.activeObjective!=null && "farm_setup".equals(book.progress.activeObjective.id)) {
+            lastViableApproaches=List.of();
+            book.progress.syncObjective("farm_setup","Plant a renewable crop plot",
+                "crops>=3 planted near water",liveCrops,3,0,foodLvl,book.totalDeaths,day(c),List.of(),"",List.of());
         } else if(goal!=null) {
             int held=goal.reserved().values().stream().mapToInt(Integer::intValue).sum();
             int missing=goal.deficits().values().stream().mapToInt(Integer::intValue).sum();
             int targetTotal=Math.max(1,held+missing);
+            boolean needsMining=index.requiresMining(goal.deficits());
             var prereqs=new ArrayList<String>();
             if(allowed.contains("craft:"+goal.output())) prereqs.add("craft:"+goal.output());
             String nextDep=index.next(goal.output(),bag,allowed);
             if(nextDep!=null && !prereqs.contains(nextDep)) prereqs.add(nextDep);
-            // If deep mining is needed for ore and torches < 4, include torch preparation right in the prerequisite chain!
-            int torches=bag.getOrDefault("torch",0);
-            if(prereqs.isEmpty() && torches<4 && missing>0) {
-                if(allowed.contains("craft:torch")) prereqs.add("craft:torch");
-                else if(allowed.contains("gather:coal_ore")) prereqs.add("gather:coal_ore");
-                else if(allowed.contains("smelt:collect")) prereqs.add("smelt:collect");
-                else {
-                    allowed.stream().filter(a->a.startsWith("smelt:") && a.endsWith("_log")).findFirst().ifPresent(prereqs::add);
+            if(needsMining) {
+                // Only add underground torch prep & deep mining when the missing ingredient actually comes from mining/ores!
+                int torches=bag.getOrDefault("torch",0);
+                if(prereqs.isEmpty() && torches<4 && missing>0) {
+                    if(allowed.contains("craft:torch")) prereqs.add("craft:torch");
+                    else if(allowed.contains("gather:coal_ore")) prereqs.add("gather:coal_ore");
+                    else if(allowed.contains("smelt:collect")) prereqs.add("smelt:collect");
+                    else {
+                        allowed.stream().filter(a->a.startsWith("smelt:") && a.endsWith("_log")).findFirst().ifPresent(prereqs::add);
+                    }
                 }
-            }
-            if(prereqs.isEmpty() && torches>=4) {
-                if(allowed.contains("mine:vein")) prereqs.add("mine:vein");
-                else if(allowed.contains("mine:descend") && c.player.getBlockY()>40) prereqs.add("mine:descend");
-                else if(allowed.contains("mine:branch")) prereqs.add("mine:branch");
-                else if(allowed.contains("mine:descend")) prereqs.add("mine:descend");
+                if(prereqs.isEmpty() && torches>=4) {
+                    if(allowed.contains("mine:vein")) prereqs.add("mine:vein");
+                    else if(allowed.contains("mine:descend") && c.player.getBlockY()>40) prereqs.add("mine:descend");
+                    else if(allowed.contains("mine:branch")) prereqs.add("mine:branch");
+                    else if(allowed.contains("mine:descend")) prereqs.add("mine:descend");
+                }
             }
             String exactNext=prereqs.isEmpty()?"":prereqs.getFirst();
             var viable=new ArrayList<String>();
             if(!exactNext.isEmpty()) viable.add(ProjectProgress.approachOf(exactNext));
             if(allowed.contains("craft:"+goal.output())) viable.add("craft");
-            if(allowed.stream().anyMatch(a->a.startsWith("smelt:"))) viable.add("smelt");
-            if(allowed.stream().anyMatch(a->a.startsWith("gather:") && a.endsWith("_ore"))) viable.add("mine_ore");
-            if(allowed.stream().anyMatch(a->a.equals("mine:descend") || a.equals("mine:branch") || a.equals("mine:vein")))
-                viable.add("mine_descend");
+            if(needsMining) {
+                if(allowed.stream().anyMatch(a->a.startsWith("smelt:"))) viable.add("smelt");
+                if(allowed.stream().anyMatch(a->a.startsWith("gather:") && a.endsWith("_ore"))) viable.add("mine_ore");
+                if(allowed.stream().anyMatch(a->a.equals("mine:descend") || a.equals("mine:branch") || a.equals("mine:vein")))
+                    viable.add("mine_descend");
+            } else {
+                if(allowed.stream().anyMatch(a->a.startsWith("hunt:"))) viable.add("hunt");
+            }
             if(allowed.contains("move:explore")) viable.add("explore");
             lastViableApproaches=List.copyOf(viable);
             book.progress.syncObjective("upgrade:"+goal.output(),"Upgrade to "+goal.output(),

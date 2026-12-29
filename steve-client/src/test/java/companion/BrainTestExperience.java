@@ -592,6 +592,27 @@ final class BrainTestExperience {
                 List.of("hunt","explore"),"",List.of());
             assert "hunt".equals(book.progress.activeObjective.approach)
                 : "Direct hunt approach should immediately preempt explore fallback when prey appears";
+            // 9. World-verified farm_setup objective promotes farm:till/farm:plant and completes at >=3 live crops!
+            book.progress.activeObjective=null;
+            book.progress.syncObjective("farm_setup","Plant a renewable crop plot","crops>=3 planted near water",
+                0,3,0,18,book.totalDeaths,31,List.of("farm"),"farm:till",List.of("farm:till"));
+            var farmAvail=new ArrayList<>(List.of("gather:logs","farm:till","move:explore"));
+            var farmAdv=new ProjectAdvisor(book,new ProjectAdvisor.Situation(here,31,20,18,3,2,0,true,false,10,0,false,false),farmAvail);
+            farmAdv.applyObjective();
+            farmAdv.plan("rxdr",false);
+            assert farmAvail.getFirst().equals("farm:till") : "farm_setup should prioritize farm:till: "+farmAvail;
+            book.progress.syncObjective("farm_setup","Plant a renewable crop plot","crops>=3 planted near water",
+                3,3,0,18,book.totalDeaths,31,List.of(),"",List.of());
+            assert book.progress.activeObjective==null && book.progress.achievements.stream().anyMatch(m->m.contains("Plant a renewable crop plot"));
+            // 10. Non-ore upgrade deficits (leather) must NOT request mining, while ore/smeltable metals DO!
+            var oreIdx=new RecipePriorities();
+            oreIdx.smeltInputs.put("mod:cobalt_ingot",List.of("mod:raw_cobalt"));
+            assert !oreIdx.requiresMining(Map.of("leather",1))
+                : "Leather boots deficit must not trigger mine:descend";
+            assert oreIdx.requiresMining(Map.of("iron_ingot",3))
+                : "Iron ingot deficit must trigger mining route";
+            assert oreIdx.requiresMining(Map.of("mod:cobalt_ingot",2))
+                : "Modded smeltable metal deficit must trigger mining route";
             System.out.println("Closed-loop objective, respawn guard, and strategy-switch tests passed");
         } finally {
             Files.deleteIfExists(file);
