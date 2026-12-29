@@ -1,0 +1,549 @@
+package companion;
+
+import java.util.*;
+import net.minecraft.block.*;
+import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.world.ClientWorld;
+import net.minecraft.item.*;
+import net.minecraft.registry.Registries;
+import net.minecraft.registry.tag.BlockTags;
+import net.minecraft.registry.tag.ItemTags;
+import net.minecraft.util.Hand;
+import net.minecraft.util.hit.BlockHitResult;
+import net.minecraft.util.math.*;
+import net.minecraft.world.Heightmap;
+
+/**
+ * Universal freeform 3D building engine + inland homestead site scout + real shelter integrity check
+ * + top-down 2D ASCII terrain map for Long Think mode (zero hard-coded house blueprints!).
+ */
+final class ArchitectSkill implements Skill {
+    private final String mode; // "scout" | "work"
+    private BlockPos scoutGoal;
+    private BlockPos currentCell;
+    private boolean currentIsClear;
+    private Item currentItem;
+    private int actionsDone, maxActions, retries, replans;
+    private final Set<BlockPos> passSkipped=new HashSet<>();
+
+    ArchitectSkill(String mode) {
+        String m=Objects.toString(mode,"work").toLowerCase(Locale.ROOT).strip();
+        this.mode="scout".equals(m)?"scout":"work";
+    }
+
+    public String id() { return "build"; }
+    public String project() { return "scout".equals(mode)?"Scout homestead site":"Work on custom build"; }
+    public boolean worldModifying() { return "work".equals(mode); }
+
+    public boolean canRun(SkillContext ctx) {
+        if("scout".equals(mode)) return ctx.c.player!=null && ctx.c.world!=null && ctx.c.world.isSkyVisible(ctx.c.player.getBlockPos());
+        if(!ctx.allowWorldModify || ctx.mindset==null || ctx.mindset.activeBuild==null) return false;
+        var report=analyzeBuild(ctx,ctx.mindset.activeBuild);
+        return report.canActNow() || report.remaining()==0;
+    }
+
+    public boolean isSatisfied(SkillContext ctx) {
+        if("scout".equals(mode)) return scoutGoal!=null && ctx.c.player.getBlockPos().getSquaredDistance(scoutGoal)<=9;
+        if(ctx.mindset==null || ctx.mindset.activeBuild==null) return true;
+        return actionsDone>=maxActions;
+    }
+
+    public void onStart(SkillContext ctx) {
+        scoutGoal=null; currentCell=null; currentItem=null; currentIsClear=false;
+        actionsDone=0; maxActions=20; retries=0; replans=0;
+        passSkipped.clear();
+        ctx.nav.clear();
+        if("scout".equals(mode)) {
+            scoutGoal=findBestInlandSite(ctx.c.world,ctx.c.player.getBlockPos());
+            ctx.intent(project(),"Searching for flat, dry inland ground for a real base.");
+        } else {
+            String nm=ctx.mindset!=null && ctx.mindset.activeBuild!=null?ctx.mindset.activeBuild.name:"custom build";
+            ctx.intent("Build: "+nm,"Working patiently on "+nm+".");
+        }
+    }
+
+    public void onStop(SkillContext ctx) {
+        ctx.c.options.attackKey.setPressed(false);
+        ctx.c.options.jumpKey.setPressed(false);
+    }
+
+    public Status tick(SkillContext ctx) {
+        if("scout".equals(mode)) return tickScout(ctx);
+        return tickWork(ctx);
+    }
+
+    private Status tickScout(SkillContext ctx) {
+        if(scoutGoal==null) return Status.FAILED;
+        var p=ctx.c.player;
+        if(p.getBlockPos().getSquaredDistance(scoutGoal)<=9) {
+            if(ctx.mindset!=null) {
+                ctx.mindset.hasScoutedSite=true;
+                ctx.mindset.siteX=scoutGoal.getX();
+                ctx.mindset.siteY=scoutGoal.getY();
+                ctx.mindset.siteZ=scoutGoal.getZ();
+                ctx.mindset.save();
+            }
+            ctx.b.remember("Scouted a flat, dry inland homestead site at "+scoutGoal.toShortString()+".");
+            Journal.say("Homestead","Found a great flat inland building site at "+scoutGoal.toShortString()+"!");
+            ctx.b.reward(30);
+            return Status.SUCCEEDED;
+        }
+        if(!ctx.nav.active()) {
+            if(++replans>4 || !ctx.nav.plan(ctx.c.world,p.getBlockPos(),q->q.getSquaredDistance(scoutGoal)<=9,scoutGoal,3500,64))
+                return Status.FAILED;
+        }
+        ctx.label("Scouting flat inland site  |  "+ctx.nav.remaining()+" steps");
+        var res=ctx.nav.follow(ctx.c,true);
+        if(res==Walk.Navigator.StepResult.STUCK) {
+            ctx.nav.clear();
+            if(++replans>4) return Status.FAILED;
+        }
+        return Status.RUNNING;
+    }
+
+    private Status tickWork(SkillContext ctx) {
+        if(ctx.mindset==null || ctx.mindset.activeBuild==null) return Status.SUCCEEDED;
+        var bp=ctx.mindset.activeBuild;
+        var p=ctx.c.player;
+        var w=ctx.c.world;
+
+        // First walk close to build site if far away.
+        var center=new BlockPos(bp.anchorX+bp.widthX()/2,bp.anchorY,bp.anchorZ+bp.depthZ()/2);
+        if(p.getBlockPos().getSquaredDistance(center)>22*22) {
+            if(!ctx.nav.active()) {
+                if(++replans>4 || !ctx.nav.plan(w,p.getBlockPos(),q->q.getSquaredDistance(center)<=100,center,3500,80))
+                    return Status.FAILED;
+            }
+            ctx.label("Heading to "+bp.name+"  |  "+ctx.nav.remaining()+" steps");
+            if(ctx.nav.follow(ctx.c,true)==Walk.Navigator.StepResult.STUCK && ++replans>4) return Status.FAILED;
+            return Status.RUNNING;
+        }
+
+        if(actionsDone>=maxActions) return Status.SUCCEEDED;
+
+        if(currentCell==null) {
+            var next=pickNextStep(ctx,bp,passSkipped);
+            if(next==null) {
+                var report=analyzeBuild(ctx,bp);
+                if(report.remaining()==0 || (report.total()>0 && report.done()*100/report.total()>=95 && passSkipped.size()>=report.remaining())) {
+                    completeBuild(ctx,bp);
+                    return Status.SUCCEEDED;
+                }
+                return actionsDone>0?Status.SUCCEEDED:Status.FAILED;
+            }
+            currentCell=next.pos;
+            currentIsClear=next.clear;
+            currentItem=next.item;
+            retries=0;
+            ctx.nav.clear();
+        }
+
+        // Verify cell still needs action.
+        var st=w.getBlockState(currentCell);
+        if(currentIsClear) {
+            if(st.isAir() || st.isReplaceable()) {
+                actionsDone++;
+                currentCell=null;
+                return Status.RUNNING;
+            }
+        } else {
+            if(matchesDesiredBlock(st,currentItem)) {
+                registerPlacedLandmark(ctx,currentCell,st);
+                actionsDone++;
+                currentCell=null;
+                return Status.RUNNING;
+            }
+        }
+
+        // Step aside if standing inside the exact block we want to place!
+        if(!currentIsClear && (p.getBlockPos().equals(currentCell) || p.getBlockPos().up().equals(currentCell))) {
+            var away=p.getPos().subtract(currentCell.toCenterPos());
+            Vec3d escape=away.horizontalLengthSquared()<0.01
+                ? Vec3d.ofBottomCenter(currentCell.east(2))
+                : p.getPos().add(away.normalize().multiply(2.0));
+            ctx.label("Stepping clear for "+bp.name);
+            Walk.moveToward(ctx.c,escape,false);
+            if(++retries>30) { passSkipped.add(currentCell); currentCell=null; }
+            return Status.RUNNING;
+        }
+
+        // Navigate within comfortable reach (<=3.9m).
+        double dist=p.getEyePos().distanceTo(currentCell.toCenterPos());
+        if(dist>4.1) {
+            if(!ctx.nav.active()) {
+                final BlockPos target=currentCell;
+                boolean planned=ctx.nav.plan(w,p.getBlockPos(),
+                    q->q.toCenterPos().distanceTo(target.toCenterPos())<=3.6 && !q.equals(target) && !q.up().equals(target),
+                    target,1800,28);
+                if(!planned) {
+                    passSkipped.add(currentCell);
+                    currentCell=null;
+                    return Status.RUNNING;
+                }
+            }
+            ctx.label("Building "+bp.name+"  |  "+ctx.nav.remaining()+" steps");
+            if(ctx.nav.follow(ctx.c,false)==Walk.Navigator.StepResult.STUCK) {
+                ctx.nav.clear();
+                passSkipped.add(currentCell);
+                currentCell=null;
+            }
+            return Status.RUNNING;
+        }
+
+        ctx.nav.clear();
+        if(currentIsClear) {
+            ctx.selectBestToolFor(st);
+            ctx.label("Clearing site for "+bp.name);
+            Walk.face(ctx.c,currentCell.toCenterPos());
+            if(ctx.c.crosshairTarget instanceof BlockHitResult hit && (hit.getBlockPos().equals(currentCell) || w.getBlockState(hit.getBlockPos()).isReplaceable())) {
+                ctx.c.options.attackKey.setPressed(true);
+                retries=0;
+            } else if(++retries>45) {
+                passSkipped.add(currentCell);
+                currentCell=null;
+            }
+            return Status.RUNNING;
+        }
+
+        // If a non-replaceable unwanted block occupies the target cell, break it first!
+        if(!st.isAir() && !st.isReplaceable()) {
+            if(st.getHardness(w,currentCell)<0 || SkillContext.isStationBlock(st)) {
+                passSkipped.add(currentCell);
+                currentCell=null;
+                return Status.RUNNING;
+            }
+            ctx.selectBestToolFor(st);
+            ctx.label("Clearing block for "+bp.name);
+            Walk.face(ctx.c,currentCell.toCenterPos());
+            ctx.c.options.attackKey.setPressed(true);
+            if(++retries>60) { passSkipped.add(currentCell); currentCell=null; }
+            return Status.RUNNING;
+        }
+
+        // Find a solid adjacent support face to click against.
+        var support=findSupportFace(w,currentCell);
+        if(support==null) {
+            passSkipped.add(currentCell);
+            currentCell=null;
+            return Status.RUNNING;
+        }
+
+        Item heldItem=findInventoryBlockItem(ctx,currentItem);
+        if(heldItem==null || !ctx.select(heldItem)) {
+            currentCell=null;
+            return actionsDone>0?Status.SUCCEEDED:Status.FAILED;
+        }
+
+        var report=analyzeBuild(ctx,bp);
+        ctx.label("Building "+bp.name+" ("+report.done()+"/"+report.total()+")");
+        Vec3d aim=support.anchor.toCenterPos().offset(support.side,0.5);
+        Walk.face(ctx.c,aim);
+        if(ctx.c.crosshairTarget instanceof BlockHitResult hit && hit.getBlockPos().equals(support.anchor) && hit.getSide()==support.side) {
+            ctx.c.interactionManager.interactBlock(p,Hand.MAIN_HAND,hit);
+            p.swingHand(Hand.MAIN_HAND);
+            ctx.waitUntil=ctx.ticks+6;
+            retries=0;
+        } else if(++retries>40) {
+            // Try direct interactBlock fallback if within reach & unobstructed
+            var fallbackHit=new BlockHitResult(aim,support.side,support.anchor,false);
+            ctx.c.interactionManager.interactBlock(p,Hand.MAIN_HAND,fallbackHit);
+            p.swingHand(Hand.MAIN_HAND);
+            ctx.waitUntil=ctx.ticks+6;
+            if(retries>55) {
+                passSkipped.add(currentCell);
+                currentCell=null;
+            }
+        }
+        return Status.RUNNING;
+    }
+
+    private void completeBuild(SkillContext ctx,Mindset.BuildBlueprint bp) {
+        if(bp.isHome) {
+            var center=new BlockPos(bp.anchorX+bp.widthX()/2,bp.anchorY+1,bp.anchorZ+bp.depthZ()/2);
+            ctx.home=center;
+            ctx.b.memory.setProperty("shelter",center.toShortString());
+        }
+        ctx.mindset.completedBuilds.add(bp.name);
+        ctx.mindset.activeBuild=null;
+        if(ctx.mindset.phaseIndex+1<ctx.mindset.phases.size()) ctx.mindset.phaseIndex++;
+        ctx.mindset.save();
+        ctx.b.remember("Finished building "+bp.name+"!");
+        Journal.say("Architect","Finished building "+bp.name+"!");
+        ctx.b.reward(85);
+    }
+
+    private static void registerPlacedLandmark(SkillContext ctx,BlockPos q,BlockState st) {
+        if(st.isOf(Blocks.CRAFTING_TABLE)) { ctx.table=q; ctx.b.memory.setProperty("camp",q.toShortString()); }
+        else if(st.isOf(Blocks.FURNACE)) { ctx.furnace=q; ctx.b.memory.setProperty("furnace",q.toShortString()); }
+        else if(SkillContext.isStorageBlock(st)) { ctx.chest=q; ctx.b.memory.setProperty("chest",q.toShortString()); }
+        else if(st.isIn(BlockTags.BEDS)) { ctx.bed=q; ctx.b.memory.setProperty("bed",q.toShortString()); }
+    }
+
+    private record SupportFace(BlockPos anchor,Direction side) {}
+
+    private static SupportFace findSupportFace(ClientWorld w,BlockPos q) {
+        // Prefer placing on top of block below, then cardinal walls, then underside of ceiling.
+        Direction[] order={Direction.DOWN,Direction.NORTH,Direction.SOUTH,Direction.EAST,Direction.WEST,Direction.UP};
+        for(var d:order) {
+            var nb=q.offset(d);
+            var st=w.getBlockState(nb);
+            if(!st.isAir() && !st.isReplaceable() && !st.getCollisionShape(w,nb).isEmpty()) {
+                return new SupportFace(nb,d.getOpposite());
+            }
+        }
+        return null;
+    }
+
+    // ----------------- Blueprint Analysis & Material Accounting -----------------
+
+    record BuildReport(int done,int total,int remaining,boolean canActNow,Map<String,Integer> missingMaterials) {
+        Map<String,Object> toMap(Mindset.BuildBlueprint bp) {
+            var m=new LinkedHashMap<String,Object>();
+            m.put("name",bp.name);
+            m.put("anchor",bp.anchorX+","+bp.anchorY+","+bp.anchorZ);
+            m.put("progress",done+"/"+total+" ("+(total>0?done*100/total:100)+"%)");
+            m.put("canPlaceRightNow",canActNow);
+            if(!missingMaterials.isEmpty()) m.put("missingMaterials",missingMaterials);
+            return m;
+        }
+    }
+
+    private record NextStep(BlockPos pos,boolean clear,Item item) {}
+
+    static BuildReport analyzeBuild(SkillContext ctx,Mindset.BuildBlueprint bp) {
+        if(ctx==null || ctx.c.world==null || bp==null || !bp.valid())
+            return new BuildReport(0,0,0,false,Map.of());
+        var w=ctx.c.world;
+        int total=0, done=0;
+        boolean canAct=false;
+        var needed=new LinkedHashMap<String,Integer>();
+        for(int dy=0;dy<bp.layers.size();dy++) {
+            var rows=bp.layers.get(dy);
+            for(int dz=0;dz<rows.size();dz++) {
+                String row=rows.get(dz);
+                for(int dx=0;dx<row.length();dx++) {
+                    char ch=row.charAt(dx);
+                    if(ch==' ') continue;
+                    var q=new BlockPos(bp.anchorX+dx,bp.anchorY+dy,bp.anchorZ+dz);
+                    var st=w.getBlockState(q);
+                    String rawId=ch=='.'?"air":bp.palette.get(String.valueOf(ch));
+                    if(rawId==null) continue;
+                    if("air".equalsIgnoreCase(rawId)) {
+                        if(!st.isAir() && !st.isReplaceable() && st.getHardness(w,q)>=0 && !SkillContext.isStationBlock(st)) {
+                            total++;
+                            canAct=true;
+                        }
+                        continue;
+                    }
+                    Item item=RecipeEngine.resolveItem(ctx.c,rawId);
+                    if(!(item instanceof BlockItem)) continue;
+                    total++;
+                    if(matchesDesiredBlock(st,item)) {
+                        done++;
+                    } else {
+                        String key=Registries.ITEM.getId(item).getPath();
+                        needed.merge(key,1,Integer::sum);
+                        if(!canAct && findInventoryBlockItem(ctx,item)!=null && findSupportFace(w,q)!=null) canAct=true;
+                    }
+                }
+            }
+        }
+        // Subtract what Steve already carries from missingMaterials so he sees exact remaining materials to gather/craft!
+        var missing=new LinkedHashMap<String,Integer>();
+        for(var e:needed.entrySet()) {
+            Item item=RecipeEngine.resolveItem(ctx.c,e.getKey());
+            int have=countMatchingInBag(ctx,item);
+            int deficit=e.getValue()-have;
+            if(deficit>0) missing.put(e.getKey(),deficit);
+        }
+        return new BuildReport(done,total,Math.max(0,total-done),canAct,missing);
+    }
+
+    private static NextStep pickNextStep(SkillContext ctx,Mindset.BuildBlueprint bp,Set<BlockPos> skipped) {
+        var w=ctx.c.world;
+        var playerPos=ctx.c.player.getBlockPos();
+        // Bottom-up layer scan: finish lower layers first so walls support upper walls & roof!
+        for(int dy=0;dy<bp.layers.size();dy++) {
+            var rows=bp.layers.get(dy);
+            NextStep bestInLayer=null;
+            double bestSq=Double.POSITIVE_INFINITY;
+            for(int dz=0;dz<rows.size();dz++) {
+                String row=rows.get(dz);
+                for(int dx=0;dx<row.length();dx++) {
+                    char ch=row.charAt(dx);
+                    if(ch==' ') continue;
+                    var q=new BlockPos(bp.anchorX+dx,bp.anchorY+dy,bp.anchorZ+dz);
+                    if(skipped.contains(q) || !w.isChunkLoaded(q)) continue;
+                    var st=w.getBlockState(q);
+                    String rawId=ch=='.'?"air":bp.palette.get(String.valueOf(ch));
+                    if(rawId==null) continue;
+                    if("air".equalsIgnoreCase(rawId)) {
+                        if(!st.isAir() && !st.isReplaceable() && st.getHardness(w,q)>=0 && !SkillContext.isStationBlock(st)) {
+                            double sq=playerPos.getSquaredDistance(q);
+                            if(sq<bestSq) { bestSq=sq; bestInLayer=new NextStep(q,true,null); }
+                        }
+                        continue;
+                    }
+                    Item item=RecipeEngine.resolveItem(ctx.c,rawId);
+                    if(!(item instanceof BlockItem)) continue;
+                    if(matchesDesiredBlock(st,item)) continue;
+                    if(findInventoryBlockItem(ctx,item)==null) continue;
+                    if(findSupportFace(w,q)==null) continue;
+                    double sq=playerPos.getSquaredDistance(q);
+                    if(sq<bestSq) { bestSq=sq; bestInLayer=new NextStep(q,false,item); }
+                }
+            }
+            if(bestInLayer!=null) return bestInLayer;
+        }
+        return null;
+    }
+
+    /** Matches exact block OR same structural wood/stone/bed/door family so a birch forest still builds an oak blueprint! */
+    static boolean matchesDesiredBlock(BlockState st,Item desired) {
+        if(st==null || desired==null) return false;
+        if(desired instanceof BlockItem bi && st.isOf(bi.getBlock())) return true;
+        var ds=new ItemStack(desired);
+        if(ds.isIn(ItemTags.PLANKS) && st.isIn(BlockTags.PLANKS)) return true;
+        if(ds.isIn(ItemTags.LOGS) && st.isIn(BlockTags.LOGS)) return true;
+        if(ds.isIn(ItemTags.DOORS) && st.isIn(BlockTags.DOORS)) return true;
+        if(ds.isIn(ItemTags.FENCES) && st.isIn(BlockTags.FENCES)) return true;
+        if(ds.isIn(ItemTags.BEDS) && st.isIn(BlockTags.BEDS)) return true;
+        if(ds.isIn(ItemTags.STAIRS) && st.isIn(BlockTags.STAIRS)) return true;
+        if(ds.isIn(ItemTags.SLABS) && st.isIn(BlockTags.SLABS)) return true;
+        if((desired==Items.COBBLESTONE || desired==Items.STONE) && (st.isOf(Blocks.COBBLESTONE) || st.isOf(Blocks.STONE) || st.isOf(Blocks.COBBLED_DEEPSLATE))) return true;
+        return false;
+    }
+
+    static Item findInventoryBlockItem(SkillContext ctx,Item desired) {
+        if(ctx==null || desired==null) return null;
+        if(ctx.count(desired)>0) return desired;
+        var ds=new ItemStack(desired);
+        for(var s:ctx.c.player.getInventory().main) {
+            if(s.isEmpty() || !(s.getItem() instanceof BlockItem)) continue;
+            if(ds.isIn(ItemTags.PLANKS) && s.isIn(ItemTags.PLANKS)) return s.getItem();
+            if(ds.isIn(ItemTags.LOGS) && s.isIn(ItemTags.LOGS)) return s.getItem();
+            if(ds.isIn(ItemTags.DOORS) && s.isIn(ItemTags.DOORS)) return s.getItem();
+            if(ds.isIn(ItemTags.FENCES) && s.isIn(ItemTags.FENCES)) return s.getItem();
+            if(ds.isIn(ItemTags.BEDS) && s.isIn(ItemTags.BEDS)) return s.getItem();
+            if(ds.isIn(ItemTags.STAIRS) && s.isIn(ItemTags.STAIRS)) return s.getItem();
+            if(ds.isIn(ItemTags.SLABS) && s.isIn(ItemTags.SLABS)) return s.getItem();
+            if(desired==Items.COBBLESTONE && s.isOf(Items.COBBLED_DEEPSLATE)) return s.getItem();
+        }
+        return null;
+    }
+
+    private static int countMatchingInBag(SkillContext ctx,Item desired) {
+        if(ctx==null || desired==null) return 0;
+        int total=ctx.count(desired);
+        if(total>0) return total;
+        var ds=new ItemStack(desired);
+        for(var s:ctx.c.player.getInventory().main) {
+            if(s.isEmpty()) continue;
+            if((ds.isIn(ItemTags.PLANKS) && s.isIn(ItemTags.PLANKS)) ||
+               (ds.isIn(ItemTags.LOGS) && s.isIn(ItemTags.LOGS)) ||
+               (ds.isIn(ItemTags.DOORS) && s.isIn(ItemTags.DOORS)) ||
+               (ds.isIn(ItemTags.FENCES) && s.isIn(ItemTags.FENCES)) ||
+               (ds.isIn(ItemTags.BEDS) && s.isIn(ItemTags.BEDS))) total+=s.getCount();
+        }
+        return total;
+    }
+
+    // ----------------- Real Shelter Integrity & Inland Homestead Site Scoring -----------------
+
+    /** True ONLY when a genuine roofed, dry, wall-enclosed shelter exists at home (not 5 leftover cobble blocks!). */
+    static boolean verifyShelterIntegrity(ClientWorld w,BlockPos home) {
+        if(w==null || home==null) return false;
+        if(!w.isChunkLoaded(home)) return true; // trust saved home when unloaded
+        if(w.isSkyVisible(home)) return false;
+        if(!w.getFluidState(home).isEmpty() || !w.getFluidState(home.down()).isEmpty()) return false;
+        int walledSides=0;
+        for(var d:Direction.Type.HORIZONTAL) {
+            boolean hasWall=false;
+            for(int r=1;r<=4;r++) {
+                var q=home.offset(d,r);
+                if(!w.getBlockState(q).getCollisionShape(w,q).isEmpty() &&
+                   !w.getBlockState(q.up()).getCollisionShape(w,q.up()).isEmpty()) {
+                    hasWall=true; break;
+                }
+            }
+            if(hasWall) walledSides++;
+        }
+        return walledSides>=3;
+    }
+
+    /** Scores surrounding terrain to find the best flat, dry, inland building site away from ocean cliffs & ravines! */
+    static BlockPos findBestInlandSite(ClientWorld w,BlockPos origin) {
+        if(w==null || origin==null) return null;
+        BlockPos best=null;
+        double bestScore=-1e9;
+        for(int dx=-48;dx<=48;dx+=6) {
+            for(int dz=-48;dz<=48;dz+=6) {
+                int x=origin.getX()+dx, z=origin.getZ()+dz;
+                if(!w.isChunkLoaded(new BlockPos(x,64,z))) continue;
+                int y=w.getTopY(Heightmap.Type.MOTION_BLOCKING_NO_LEAVES,x,z);
+                if(y<62 || y>120) continue;
+                var cand=new BlockPos(x,y,z);
+                if(!Walk.safe(w,cand)) continue;
+                var ground=w.getBlockState(cand.down());
+                if(ground.isOf(Blocks.WATER) || ground.isOf(Blocks.SAND) || ground.isOf(Blocks.GRAVEL) || ground.isOf(Blocks.ICE)) continue;
+
+                String biome=w.getBiome(cand).getKey().map(k->k.getValue().getPath()).orElse("");
+                if(biome.contains("ocean") || biome.contains("river") || biome.contains("beach")) continue;
+
+                // Measure 7x7 flatness & check for water/ravines within 9x9
+                int minY=y, maxY=y, waterCount=0, grassCount=0, cliffCount=0;
+                for(int sx=-4;sx<=4;sx+=2) {
+                    for(int sz=-4;sz<=4;sz+=2) {
+                        int sy=w.getTopY(Heightmap.Type.MOTION_BLOCKING_NO_LEAVES,x+sx,z+sz);
+                        var g=w.getBlockState(new BlockPos(x+sx,sy-1,z+sz));
+                        if(g.isOf(Blocks.WATER) || !w.getFluidState(new BlockPos(x+sx,sy,z+sz)).isEmpty()) waterCount++;
+                        if(Math.abs(sx)<=3 && Math.abs(sz)<=3) {
+                            minY=Math.min(minY,sy);
+                            maxY=Math.max(maxY,sy);
+                            if(g.isOf(Blocks.GRASS_BLOCK) || g.isOf(Blocks.DIRT)) grassCount++;
+                        }
+                        if(y-sy>=4) cliffCount++;
+                    }
+                }
+                int spread=maxY-minY;
+                if(spread>3 || waterCount>1 || cliffCount>1) continue;
+
+                double dist=Math.sqrt(dx*dx+dz*dz);
+                double score=100.0 - spread*22.0 - waterCount*35.0 - cliffCount*30.0 + grassCount*2.5 - dist*0.35;
+                if(biome.contains("plains") || biome.contains("meadow") || biome.contains("forest") || biome.contains("birch")) score+=20.0;
+                if(score>bestScore) { bestScore=score; best=cand; }
+            }
+        }
+        return best;
+    }
+
+    /** Generates a compact 11x11 top-down ASCII map (4-block stride = 44x44m, N=top, W=left) for Long Think spatial awareness! */
+    static List<String> buildAsciiTerrainMap(ClientWorld w,BlockPos center,SkillContext ctx) {
+        if(w==null || center==null) return List.of();
+        var lines=new ArrayList<String>();
+        lines.add("Legend: @=you H=home/site W=water T=trees ^=hill v=pit .=flat dry (N=up, 4m/cell)");
+        int baseY=center.getY();
+        for(int gz=-5;gz<=5;gz++) {
+            var sb=new StringBuilder();
+            for(int gx=-5;gx<=5;gx++) {
+                if(gx==0 && gz==0) { sb.append('@'); continue; }
+                int wx=center.getX()+gx*4, wz=center.getZ()+gz*4;
+                if(ctx!=null && ((ctx.home!=null && Math.abs(ctx.home.getX()-wx)<=2 && Math.abs(ctx.home.getZ()-wz)<=2) ||
+                   (ctx.mindset!=null && ctx.mindset.hasScoutedSite && Math.abs(ctx.mindset.siteX-wx)<=2 && Math.abs(ctx.mindset.siteZ-wz)<=2))) {
+                    sb.append('H'); continue;
+                }
+                if(!w.isChunkLoaded(new BlockPos(wx,64,wz))) { sb.append('?'); continue; }
+                int topNoLeaves=w.getTopY(Heightmap.Type.MOTION_BLOCKING_NO_LEAVES,wx,wz);
+                int topAll=w.getTopY(Heightmap.Type.MOTION_BLOCKING,wx,wz);
+                var g=w.getBlockState(new BlockPos(wx,topNoLeaves-1,wz));
+                if(g.isOf(Blocks.WATER) || !w.getFluidState(new BlockPos(wx,topNoLeaves,wz)).isEmpty()) sb.append('W');
+                else if(topAll>topNoLeaves+1) sb.append('T');
+                else if(topNoLeaves>=baseY+4) sb.append('^');
+                else if(topNoLeaves<=baseY-4) sb.append('v');
+                else sb.append('.');
+            }
+            lines.add(sb.toString());
+        }
+        return lines;
+    }
+}

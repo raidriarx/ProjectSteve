@@ -77,7 +77,7 @@ public class Probe implements ClientModInitializer {
                 if(live && ticks%4==0) {
                     try(var shot=net.minecraft.client.util.ScreenshotRecorder.takeScreenshot(c.getFramebuffer())) {
                         picture=shot.getBytes();
-                        if(Mind.VISION) Mind.gameFrame=picture;
+                        Mind.gameFrame=picture;
                     } catch(java.io.IOException ex) { throw new RuntimeException(ex); }
                 }
                 frame(c);

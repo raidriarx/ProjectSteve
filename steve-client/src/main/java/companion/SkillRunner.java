@@ -29,6 +29,7 @@ final class SkillRunner {
     boolean hasActiveSkill() { return active!=null; }
     String activeSkillId() { return active==null?"idle":active.id(); }
     boolean isResting() { return active instanceof Skills.RestSkill; }
+    boolean isPondering() { return active instanceof Skills.PonderSkill; }
 
     boolean isProductiveTask() {
         return active instanceof Skills.GatherSkill || active instanceof Skills.CraftSkill ||
@@ -36,17 +37,20 @@ final class SkillRunner {
                active instanceof Skills.HuntSkill || active instanceof Skills.InteractSkill ||
                active instanceof Skills.BuildShelterSkill || active instanceof Skills.EscapeSkill ||
                active instanceof WorldSkills.MineSkill || active instanceof WorldSkills.FarmSkill ||
-               active instanceof WorldSkills.BreedSkill || active instanceof WorldSkills.StoreSkill;
+               active instanceof WorldSkills.BreedSkill || active instanceof WorldSkills.StoreSkill ||
+               active instanceof ArchitectSkill;
     }
 
     boolean isIdleExpected() {
         return active instanceof Skills.RestSkill ||
+               active instanceof Skills.PonderSkill ||
                (!ctx.nav.active() && (active instanceof Skills.CraftSkill ||
                 active instanceof Skills.SmeltSkill || active instanceof Skills.InteractSkill ||
                 active instanceof WorldSkills.StoreSkill)) ||
                (ctx.c.options.attackKey.isPressed() &&
                 (active instanceof Skills.GatherSkill || active instanceof WorldSkills.MineSkill ||
-                 active instanceof WorldSkills.FarmSkill || active instanceof Skills.EscapeSkill));
+                 active instanceof WorldSkills.FarmSkill || active instanceof Skills.EscapeSkill ||
+                 active instanceof ArchitectSkill));
     }
 
     int campDistance() { return ctx.campDistance(); }
@@ -82,12 +86,17 @@ final class SkillRunner {
         var w=ctx.c.world;
         boolean sky=p!=null && w!=null && Skills.EscapeSkill.onOpenSurface(w,p.getBlockPos());
         boolean deepOutpost=!sky && ctx.campDistance()>40;
-        boolean nearTable=ctx.hasWorkbenchWithin(deepOutpost?16:24);
-        boolean nearFurnace=ctx.hasFurnaceWithin(deepOutpost?16:24);
-        boolean nearBed=ctx.hasBedWithin(32);
-        boolean nearChest=ctx.hasChestWithin(deepOutpost?16:24);
+        int discipline=ctx.mindset!=null && ctx.mindset.tuning!=null?ctx.mindset.tuning.stationDiscipline:80;
+        boolean homeConsolidated=sky && discipline>=60 && (ctx.hasLocalShelter() || (ctx.mindset!=null && (ctx.mindset.hasScoutedSite || ctx.mindset.activeBuild!=null)));
+        int stationRadius=deepOutpost?16:(homeConsolidated?96:24);
+        boolean nearTable=ctx.hasWorkbenchWithin(stationRadius);
+        boolean nearFurnace=ctx.hasFurnaceWithin(stationRadius);
+        boolean nearBed=ctx.hasBedWithin(homeConsolidated?96:32);
+        boolean nearChest=ctx.hasChestWithin(stationRadius);
 
         if(active!=null && loopWatch.activeAlert.isEmpty()) choices.add("continue");
+        // Voluntary Long Think ("ponder"): agent can pause to reflect, revise behavior/tuning, or design a custom build anytime!
+        if(!isPondering() && (ctx.mindset==null || seconds-ctx.mindset.lastPonderSec>=35)) choices.add("ponder");
         if(new Skills.LevelUpSkill(arch,caution).canRun(ctx)) choices.add("levelup");
 
         // 1. Live nearby animals -> breed:<animal> (when >=2 adults + breeding food) & hunt:<animal>
@@ -120,6 +129,16 @@ final class SkillRunner {
         }
 
         if(ctx.allowWorldModify) {
+            // 2b. Freeform Architect building & inland homestead site scouting!
+            Map<String,Integer> buildMissing=Map.of();
+            if(ctx.mindset!=null && ctx.mindset.activeBuild!=null) {
+                var rep=ArchitectSkill.analyzeBuild(ctx,ctx.mindset.activeBuild);
+                buildMissing=rep.missingMaterials();
+                if(rep.canActNow() || rep.remaining()==0) choices.add("build:work");
+            } else if(sky && !ctx.hasLocalShelter() && (ctx.mindset==null || !ctx.mindset.hasScoutedSite)) {
+                choices.add("build:scout");
+            }
+
             // 3. Universal Farming affordances FIRST on surface so they are never clipped by the 18-action cap!
             if(sky) {
                 if(WorldSkills.FarmSkill.findMatureCrop(ctx)!=null) choices.add("farm:harvest");
@@ -149,8 +168,8 @@ final class SkillRunner {
             if(!sky && !(p!=null && w!=null && p.isTouchingWater() && w.isSkyVisible(p.getBlockPos())))
                 choices.add("mine:surface");
 
-            // 7. Universal RecipeManager craftables (pruned for dominance & station dedup, capped to 6!)
-            var craftables=RecipeEngine.craftableNow(ctx.c,ctx.hasLocalWorkbench(),nearTable,nearFurnace,nearBed,nearChest,6);
+            // 7. Universal RecipeManager craftables (pruned for dominance & station dedup, boosted for active custom build materials!)
+            var craftables=RecipeEngine.craftableNow(ctx.c,ctx.hasLocalWorkbench(),nearTable,nearFurnace,nearBed,nearChest,6,buildMissing);
             for(var item:craftables) choices.add("craft:"+item);
 
             // 8. Placeable utility blocks in bag
@@ -167,8 +186,9 @@ final class SkillRunner {
                 }
             }
 
-            // 10. Cobblestone shelter
-            if(sky && ctx.count(Items.COBBLESTONE)>=16 && !ctx.hasLocalShelter()) choices.add("shelter");
+            // 10. Emergency quick shelter ONLY at night/sunset if no custom home build is already underway
+            if(sky && nightOrSunset && ctx.count(Items.COBBLESTONE)>=16 && !ctx.hasLocalShelter() &&
+               (ctx.mindset==null || ctx.mindset.activeBuild==null)) choices.add("shelter");
         }
 
         // 11. Grounded movement & rest (only offer rest at night in shelter or as last-resort fallback — resting doesn't restore hunger!)
@@ -205,6 +225,8 @@ final class SkillRunner {
            ("move".equals(action) || ("mine".equals(action) && "surface".equals(target)))) return true;
 
         Skill candidate=switch(action) {
+            case "ponder" -> new Skills.PonderSkill();
+            case "build" -> new ArchitectSkill(target);
             case "gather" -> new Skills.GatherSkill(target);
             case "mine" -> new WorldSkills.MineSkill(target);
             case "craft" -> new Skills.CraftSkill(target);

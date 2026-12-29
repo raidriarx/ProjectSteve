@@ -51,7 +51,9 @@ final class Journal {
         for(var item:p.getInventory().main)
             if(!item.isEmpty()) inventory.merge(item.getName().getString(),item.getCount(),Integer::sum);
         var data=new LinkedHashMap<String,Object>();
+        data.put("name",Mind.BOT_NAME);
         data.put("model",model);
+        data.put("modelId",Mind.MODEL);
         data.put("activity",activity);
         data.put("project",project);
         data.put("want",needs.topWant);

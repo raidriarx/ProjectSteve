@@ -1,14 +1,18 @@
 """Continuous third-person gameplay with read-only local viewer for this Windows development machine.
 
-Supports vanilla mode (default, `build/record/server` + `build/record/client`) and non-destructive
-modpack mode (`--modpack` or `STEVE_MODPACK=1`, `build/record/server-modded` + `build/record/client-modded`)
+Supports:
+- Default vanilla world (`build/record/server` + `build/record/client`)
+- Isolated named worlds via `--world <id> --name <BotName> --seed <seed>` (e.g. Alden on a fresh inland world)
+- Non-destructive modpack mode (`--modpack` or `STEVE_MODPACK=1`, `build/record/server-modded` + `build/record/client-modded`)
 while keeping the exact same `http://127.0.0.1:18485/` live viewer endpoint.
 """
 import argparse
+import json
 import os
 import subprocess
 import threading
 import time
+import urllib.request
 from _launcher import (
     JAVAW,
     ROOT,
@@ -24,14 +28,36 @@ from _launcher import (
 PORT = 25893
 
 
+def detect_best_local_model() -> str:
+    """Auto-selects qwen3-vl:8b if installed in local Ollama, falling back to qwen3-vl:4b."""
+    if os.environ.get("STEVE_MODEL"):
+        return os.environ["STEVE_MODEL"]
+    try:
+        data = json.loads(urllib.request.urlopen("http://127.0.0.1:11434/api/tags", timeout=2).read())
+        names = [m.get("name", "") for m in data.get("models", [])]
+        for pref in ("qwen3-vl:8b", "qwen3-vl:8b-instruct", "qwen3:8b", "qwen3-vl:4b"):
+            if pref in names:
+                return pref
+    except Exception:
+        pass
+    return "qwen3-vl:4b"
+
+
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Run Steve Live local server + client.")
+    parser = argparse.ArgumentParser(description="Run local Minecraft AI companion server + client.")
     parser.add_argument("--modpack", action="store_true", help="Launch in isolated modded Dungeon Heroes PLUS Dev world.")
+    parser.add_argument("--name", default=os.environ.get("STEVE_NAME", "Steve"), help="Bot username & persona name.")
+    parser.add_argument("--world", default=os.environ.get("STEVE_WORLD", ""), help="Isolated world folder suffix (e.g. alden).")
+    parser.add_argument("--seed", default=os.environ.get("STEVE_SEED", "1"), help="World level-seed.")
+    parser.add_argument("--keep-inventory", action="store_true", help="Enable gamerule keepInventory true on boot.")
     args = parser.parse_args()
     modpack = args.modpack or os.environ.get("STEVE_MODPACK", "").lower() in ("1", "true", "yes")
+    keep_inv = args.keep_inventory or modpack or os.environ.get("STEVE_KEEP_INVENTORY", "").lower() in ("1", "true", "yes")
+    bot_name = args.name.strip() or "Steve"
+    suffix = f"-{args.world.strip()}" if args.world.strip() else ("-modded" if modpack else "")
 
-    client = ROOT / ("build/record/client-modded" if modpack else "build/record/client")
-    server = ROOT / ("build/record/server-modded" if modpack else "build/record/server")
+    client = ROOT / f"build/record/client{suffix}"
+    server = ROOT / f"build/record/server{suffix}"
     options = (
         "pauseOnLostFocus:false\njoinedFirstServer:true\nskipMultiplayerWarning:true\n"
         "onboardAccessibility:false\nrenderDistance:8\nmaxFps:60\nfullscreen:false\n"
@@ -40,7 +66,7 @@ def main() -> int:
     difficulty = os.environ.get("STEVE_DIFFICULTY", "hard")
     server_props = (
         f"server-ip=127.0.0.1\nserver-port={PORT}\nonline-mode=false\n"
-        "enforce-secure-profile=false\nlevel-type=minecraft:normal\nlevel-seed=1\n"
+        f"enforce-secure-profile=false\nlevel-type=minecraft:normal\nlevel-seed={args.seed}\n"
         f"spawn-protection=0\ndifficulty={difficulty}\nview-distance=8\nsimulation-distance=6\n"
     )
 
@@ -60,11 +86,17 @@ def main() -> int:
         client_xmx = os.environ.get("STEVE_CLIENT_XMX", "3G")
         boot_timeout = 120
 
-    jvm_args = ["-Dsteve.demo=true", "-Dsteve.live=true"]
+    model = detect_best_local_model()
+    jvm_args = [
+        "-Dsteve.demo=true",
+        "-Dsteve.live=true",
+        f"-Dsteve.name={bot_name}",
+        f"-Dsteve.model={model}",
+    ]
+    if os.environ.get("STEVE_THINK_MODEL"):
+        jvm_args.append(f"-Dsteve.thinkModel={os.environ['STEVE_THINK_MODEL']}")
     if os.environ.get("STEVE_VISION", "").lower() in ("1", "true", "yes"):
         jvm_args.append("-Dsteve.vision=true")
-    if os.environ.get("STEVE_MODEL"):
-        jvm_args.append(f"-Dsteve.model={os.environ['STEVE_MODEL']}")
 
     def watch_server_commands(srv: subprocess.Popen, cmd_file):
         while srv.poll() is None:
@@ -90,15 +122,13 @@ def main() -> int:
         )
         try:
             wait_for_server(srv, server_log, timeout_sec=boot_timeout)
-            # Ensure keepInventory true on modded or when requested via STEVE_KEEP_INVENTORY.
-            if modpack or os.environ.get("STEVE_KEEP_INVENTORY", "").lower() in ("1", "true", "yes"):
-                if srv.stdin:
-                    srv.stdin.write(b"gamerule keepInventory true\n")
-                    srv.stdin.flush()
+            if keep_inv and srv.stdin:
+                srv.stdin.write(b"gamerule keepInventory true\n")
+                srv.stdin.flush()
             threading.Thread(target=watch_server_commands, args=(srv, cmd_file), daemon=True).start()
             with (client / "live-console.txt").open("w") as out:
                 run = subprocess.run(
-                    client_cmd(JAVAW, client_xmx, jvm_args, game, loader, client, "Steve", 1280, 720, PORT),
+                    client_cmd(JAVAW, client_xmx, jvm_args, game, loader, client, bot_name, 1280, 720, PORT),
                     cwd=client, stdout=out, stderr=subprocess.STDOUT, timeout=None,
                 )
             print("Client exit", run.returncode)

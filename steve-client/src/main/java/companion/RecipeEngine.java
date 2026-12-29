@@ -250,6 +250,12 @@ final class RecipeEngine {
     static List<String> craftableNow(MinecraftClient c,boolean hasLocalWorkbench,
                                      boolean hasNearTable,boolean hasNearFurnace,boolean hasNearBed,boolean hasNearChest,
                                      int maxItems) {
+        return craftableNow(c,hasLocalWorkbench,hasNearTable,hasNearFurnace,hasNearBed,hasNearChest,maxItems,Map.of());
+    }
+
+    static List<String> craftableNow(MinecraftClient c,boolean hasLocalWorkbench,
+                                     boolean hasNearTable,boolean hasNearFurnace,boolean hasNearBed,boolean hasNearChest,
+                                     int maxItems,Map<String,Integer> buildNeeds) {
         if(c.world==null || c.player==null) return List.of();
         var p=c.player;
         var reg=c.world.getRegistryManager();
@@ -278,15 +284,16 @@ final class RecipeEngine {
             Identifier id=Registries.ITEM.getId(result.getItem());
             String path=id.getPath();
             String fullKey=id.getNamespace().equals("minecraft")?path:id.toString();
+            boolean neededForBuild=isNeededForBuild(result,path,buildNeeds);
 
-            // Station & intermediate deduplication so Qwen sees clean high-signal choices.
-            if(path.equals("crafting_table") && (hasNearTable || hasTableInBag)) continue;
-            if(path.equals("furnace") && (hasNearFurnace || hasFurnaceInBag)) continue;
-            if(result.isIn(ItemTags.BEDS) && (hasNearBed || hasBedInBag)) continue;
-            if((path.equals("chest") || path.equals("barrel")) && (hasNearChest || hasChestInBag)) continue;
-            if(path.equals("stick") && sticks>=8) continue;
-            if(result.isIn(ItemTags.PLANKS) && planks>=16) continue;
-            if(path.equals("torch") && torches>=32) continue;
+            // Station & intermediate deduplication (relaxed when the active custom build explicitly needs that material!).
+            if(path.equals("crafting_table") && !neededForBuild && (hasNearTable || hasTableInBag)) continue;
+            if(path.equals("furnace") && !neededForBuild && (hasNearFurnace || hasFurnaceInBag)) continue;
+            if(result.isIn(ItemTags.BEDS) && !neededForBuild && (hasNearBed || hasBedInBag)) continue;
+            if((path.equals("chest") || path.equals("barrel")) && !neededForBuild && (hasNearChest || hasChestInBag)) continue;
+            if(path.equals("stick") && !neededForBuild && sticks>=8) continue;
+            if(result.isIn(ItemTags.PLANKS) && !neededForBuild && planks>=16) continue;
+            if(path.equals("torch") && !neededForBuild && torches>=32) continue;
 
             int freeSlots=0;
             boolean hasSeeds=false, hasHoe=false;
@@ -298,6 +305,7 @@ final class RecipeEngine {
                 }
             }
             int score=categoryUtilityScore(result,id,hasNearTable,hasNearFurnace,hasNearBed,hasNearChest,freeSlots,hasSeeds && !hasHoe);
+            if(neededForBuild) score=Math.max(score,90);
             if(score>0) scored.merge(fullKey,score,Math::max);
         }
 
@@ -306,6 +314,20 @@ final class RecipeEngine {
             .limit(maxItems)
             .map(Map.Entry::getKey)
             .toList();
+    }
+
+    private static boolean isNeededForBuild(ItemStack result,String path,Map<String,Integer> buildNeeds) {
+        if(buildNeeds==null || buildNeeds.isEmpty()) return false;
+        if(buildNeeds.getOrDefault(path,0)>0) return true;
+        for(var e:buildNeeds.entrySet()) {
+            if(e.getValue()<=0) continue;
+            String k=e.getKey();
+            if(k.endsWith("_planks") && result.isIn(ItemTags.PLANKS)) return true;
+            if(k.endsWith("_door") && result.isIn(ItemTags.DOORS)) return true;
+            if(k.endsWith("_fence") && result.isIn(ItemTags.FENCES)) return true;
+            if(k.endsWith("_bed") && result.isIn(ItemTags.BEDS)) return true;
+        }
+        return false;
     }
 
     /**
@@ -349,11 +371,11 @@ final class RecipeEngine {
                                             int freeSlots,boolean needsHoeForSeeds) {
         Item item=stack.getItem();
         String path=id.getPath();
-        // 1. Direct gear / tool / weapon / armor / shield upgrades (tier-scaled!).
-        if(item instanceof PickaxeItem) return 90+toolMaterialRank(stack)/2;
+        // 1. Direct gear / tool / weapon / armor / shield upgrades (tier-scaled; prioritize iron+ pickaxe & armor!).
+        if(item instanceof PickaxeItem) return (harvestTier(stack)>=3?97:90)+toolMaterialRank(stack)/2;
         if(item instanceof SwordItem) return 88+(int)(weaponRank(stack)*4);
-        if(item instanceof ShieldItem) return 92;
-        if(item instanceof ArmorItem a) return 82+a.getProtection()*3;
+        if(item instanceof ArmorItem a) return 86+a.getProtection()*3;
+        if(item instanceof ShieldItem) return 89;
         if(item instanceof AxeItem) return 70+toolMaterialRank(stack)/3;
         if(item instanceof HoeItem) return needsHoeForSeeds?85:68;
         if(item instanceof BowItem || item instanceof CrossbowItem) return 72;

@@ -13,6 +13,7 @@ public class BrainTest {
         testNeedsAndAdaptation();
         testClassBrainScoring();
         testLoopWatchSelfDetection();
+        testMindsetAndLongThink();
         System.out.println("Companion tests passed");
     }
 
@@ -236,5 +237,43 @@ public class BrainTest {
         lw5.recordCompletedLabel(110,"move:camp");
         String cyc=lw5.checkMacro(120,false,40,"north (20m)");
         assert cyc.contains("MACRO_CYCLE") : "Expected MACRO_CYCLE, got: "+cyc;
+    }
+
+    private static void testMindsetAndLongThink() throws Exception {
+        String raw="<think>I should move inland and build a cozy cabin with planks and cobble.</think>\n" +
+            "{\"reflection\":\"This meadow is flat and dry, great for a home.\",\"projectTitle\":\"Build Oak Cabin\"," +
+            "\"phases\":[\"Gather oak logs\",\"Build cabin walls and roof\",\"Place bed and chests inside\"]," +
+            "\"phaseIndex\":1,\"rules\":[\"Keep chests inside cabin\",\"Save iron for pickaxe and armor\"]," +
+            "\"tuning\":{\"homeFocus\":85,\"buildFocus\":95,\"stationDiscipline\":95,\"ponderIntervalSec\":240}," +
+            "\"abandonBuild\":false,\"blueprint\":{\"name\":\"Oak Cabin\",\"isHome\":true," +
+            "\"palette\":{\"W\":\"oak_planks\",\"C\":\"cobblestone\",\"D\":\"oak_door\",\".\":\"air\"}," +
+            "\"layers\":[[\"CCCCC\",\"CCCCC\",\"CCCCC\"],[\"WWWWW\",\"W...W\",\"WWDWW\"],[\"WWWWW\",\"WWWWW\",\"WWWWW\"]]}," +
+            "\"nextAction\":\"build:work\"}";
+        var res=Mind.parsePonder(raw);
+        assert res.reflection().contains("meadow");
+        assert res.projectTitle().equals("Build Oak Cabin");
+        assert res.phases().size()==3 && res.phaseIndex()==1;
+        assert res.rules().size()==2;
+        assert res.tuning().get("buildFocus")==95;
+        assert res.blueprint()!=null && res.blueprint().valid() && res.blueprint().isHome;
+        assert res.nextAction().equals("build:work");
+
+        Path dir=Files.createTempDirectory("alden-mindset");
+        Path file=dir.resolve("mindset.json");
+        Mindset m=Mindset.load(file);
+        m.hasScoutedSite=true; m.siteX=100; m.siteY=65; m.siteZ=200;
+        m.applyPonder(res,120,10,64,10);
+        assert m.tuning.buildFocus==95 && m.tuning.stationDiscipline==95;
+        assert m.activeBuild!=null && m.activeBuild.hasAnchor && m.activeBuild.anchorY==65;
+
+        Mindset reloaded=Mindset.load(file);
+        assert reloaded.projectTitle.equals("Build Oak Cabin");
+        assert reloaded.activeBuild!=null && reloaded.activeBuild.name.equals("Oak Cabin");
+        assert reloaded.rules.contains("Keep chests inside cabin");
+
+        var ltReq=Mind.requestLongThink(Map.of("available",List.of("build:work","gather:logs","rest")),null);
+        assert ltReq.uri().getPath().equals("/api/chat");
+
+        Files.delete(file); Files.delete(dir);
     }
 }

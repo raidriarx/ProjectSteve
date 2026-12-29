@@ -54,7 +54,7 @@ final class AdaptiveMemory {
     }
 
     private static boolean escape(String a) {
-        return Set.of("move:land","mine:surface","move:camp","camp","sleep","interact:bed","escape").contains(a);
+        return Set.of("move:land","mine:surface","move:camp","camp","sleep","interact:bed","escape","ponder").contains(a);
     }
     private static boolean travel(String a) {
         return a.startsWith("move:") || a.startsWith("head") || a.equals("explore") || a.equals("camp");
@@ -191,6 +191,7 @@ final class AdaptiveMemory {
         if(a.startsWith("craft:") && a.endsWith("_pickaxe") && s.count(a.substring(6))==0) return 85;
         if(s.tier==1 && s.count("cobblestone")<3 && a.equals("gather:stone")) return 82;
         if(a.startsWith("craft:") && s.count(a.substring(6))>0) return -1;
+        if(a.startsWith("build:")) return 75;
         if(a.startsWith("craft") || a.startsWith("smelt") || a.startsWith("place:")) return 60;
         if(a.startsWith("gather") || a.startsWith("mine") || a.startsWith("farm") || a.startsWith("breed")) return 50;
         if(travel(a)) return 30;

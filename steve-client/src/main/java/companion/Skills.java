@@ -1013,4 +1013,33 @@ final class Skills {
             return isSatisfied(ctx)?Status.SUCCEEDED:Status.RUNNING;
         }
     }
+
+    /** Calm Long Think pause: stands still, gazes gently around to take in the scenery while deep reasoning runs. */
+    static final class PonderSkill implements Skill {
+        private int startTick;
+        private float baseYaw;
+        public String id() { return "ponder"; }
+        public String project() { return "Ponder & plan"; }
+        public boolean worldModifying() { return false; }
+        public boolean canRun(SkillContext ctx) { return true; }
+        public boolean isSatisfied(SkillContext ctx) { return ctx.ticks-startTick>=2400; }
+        public void onStart(SkillContext ctx) {
+            ctx.nav.clear();
+            startTick=ctx.ticks;
+            baseYaw=ctx.c.player!=null?ctx.c.player.getYaw():0f;
+            ctx.intent(project(),"Pausing to look around and think deeply about my next steps.");
+            ctx.label("Pondering & planning...");
+        }
+        public Status tick(SkillContext ctx) {
+            ctx.label("Pondering & planning...");
+            var p=ctx.c.player;
+            if(p!=null) {
+                // Slow, natural gaze sweep while thinking
+                double phase=(ctx.ticks-startTick)*0.025;
+                p.setYaw(baseYaw+(float)(Math.sin(phase)*32.0));
+                p.setPitch((float)(Math.sin(phase*0.7)*8.0-4.0));
+            }
+            return isSatisfied(ctx)?Status.SUCCEEDED:Status.RUNNING;
+        }
+    }
 }

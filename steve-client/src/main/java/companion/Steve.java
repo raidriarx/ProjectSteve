@@ -30,9 +30,10 @@ import static companion.Brain.Act.*;
 
 public final class Steve implements ClientModInitializer {
     private static final String FRIEND="rxdr";
-    private static final Pattern ADDRESS=Pattern.compile("(?i)^@?steve\\b[ ,:!?-]*(.*)$");
+    private static final Pattern ADDRESS=Pattern.compile("(?i)^@?(?:steve|"+Pattern.quote(Mind.BOT_NAME)+")\\b[ ,:!?-]*(.*)$");
     private final MinecraftClient c=MinecraftClient.getInstance();
     private Brain b;
+    private Mindset mindset;
     private Needs needs=new Needs();
     private LoopWatch loopWatch=new LoopWatch();
     private ClassBrain.Archetype archetype=ClassBrain.Archetype.PALADIN;
@@ -49,6 +50,7 @@ public final class Steve implements ClientModInitializer {
     private Brain.Act last;
     private boolean crouch;
     private CompletableFuture<Mind.Idea> thought;
+    private CompletableFuture<Mind.PonderResult> longThought;
     private final Deque<String> conversation=new ArrayDeque<>();
     private final Deque<String> recentCaptions=new ArrayDeque<>();
     private final List<String> nearbyEntities=new ArrayList<>();
@@ -82,6 +84,7 @@ public final class Steve implements ClientModInitializer {
         String msg=m.group(1).strip().replaceFirst("[.!?]+$","");
         String low=msg.toLowerCase(Locale.ROOT);
         if(thought!=null) { thought.cancel(false); thought=null; answering=false; }
+        if(longThought!=null) { longThought.cancel(false); longThought=null; }
         b.social=0;
 
         if(low.matches("(?:be|play|switch to|class|build)\\s+(?:a\\s+)?(paladin|warrior|rogue|archer|wizard|mage|priest|healer|tank|knight|ranger|assassin)")) {
@@ -166,8 +169,106 @@ public final class Steve implements ClientModInitializer {
         return out;
     }
 
+    private Map<String,Object> buildProgressMap() {
+        if(mindset==null || mindset.activeBuild==null || skills==null) return Map.of();
+        var rep=ArchitectSkill.analyzeBuild(skills.ctx,mindset.activeBuild);
+        return rep.toMap(mindset.activeBuild);
+    }
+
+    boolean startLongThink(String reason) {
+        if(longThought!=null || b==null || c.player==null || c.world==null) return false;
+        if(thought!=null) { thought.cancel(false); thought=null; answering=false; }
+        var p=c.player;
+        var pos=p.getBlockPos();
+        String phase=dayPhase(c.world.getTimeOfDay());
+        boolean nightOrSunset="night".equals(phase) || "sunset".equals(phase);
+        var self=new LinkedHashMap<String,Object>();
+        self.put("hp",(int)Math.ceil(p.getHealth()));
+        self.put("food",p.getHungerManager().getFoodLevel());
+        self.put("pos",pos.toShortString());
+        self.put("y",pos.getY());
+        self.put("sky",c.world.isSkyVisible(pos));
+        self.put("pickTier",skills!=null?skills.ctx.bestPickaxeTier():0);
+        self.put("armor",Combat.totalArmorScore(p));
+        self.put("shield",combat!=null && combat.hasShield());
+        self.put("edible",Combat.countSafeFood(p));
+        self.put("phase",phase);
+        self.put("biome",c.world.getBiome(pos).getKey().map(k->k.getValue().getPath()).orElse("unknown"));
+        self.put("terrain",terrainKind());
+
+        var allowed=new ArrayList<>(skills!=null
+            ?skills.availableActions(archetype,needs.caution,loopWatch,b.seconds,nightOrSunset)
+            :List.of("move:explore","rest"));
+        allowed.remove("ponder");
+        if(allowed.isEmpty()) allowed.add("rest");
+
+        var context=new LinkedHashMap<String,Object>();
+        context.put("reason",reason);
+        context.put("self",self);
+        context.put("mood",Map.of("joy",b.joy,"boredom",b.boredom,"atHomeSec",b.homeSeconds));
+        context.put("mindset",mindset!=null?mindset.toLongThinkMap(buildProgressMap()):Map.of());
+        context.put("localStations",skills!=null?skills.ctx.localStationsSummary():List.of());
+        context.put("hasVerifiedShelter",skills!=null && skills.ctx.hasLocalShelter());
+        context.put("inv",compactInventory(24));
+        context.put("nearbyBlocks",skills!=null?skills.ctx.scanNearbyBlocks(44):List.of());
+        if(!nearbyEntities.isEmpty()) context.put("nearbyEntities",List.copyOf(nearbyEntities));
+        if(skills!=null && !skills.recentTrace.isEmpty()) context.put("recentTrace",List.copyOf(skills.recentTrace));
+        if(!b.recent.isEmpty()) context.put("recentMemories",List.copyOf(b.recent));
+        context.put("terrainMap",ArchitectSkill.buildAsciiTerrainMap(c.world,pos,skills!=null?skills.ctx:null));
+        context.put("available",allowed);
+
+        if(skills!=null) skills.direct("ponder","",archetype,needs.caution,loopWatch,b.seconds,true);
+        Journal.say("Long Think","Pausing to look around and think deeply ("+reason+")...");
+        longThought=Mind.askLongThink(context);
+        if(mindset!=null) mindset.lastPonderSec=b.seconds;
+        return true;
+    }
+
+    void finishLongThink() {
+        if(longThought==null || !longThought.isDone()) return;
+        try {
+            var res=longThought.join();
+            Journal.model="Online";
+            var pos=c.player.getBlockPos();
+            if(mindset!=null) {
+                mindset.applyPonder(res,b.seconds,pos.getX(),pos.getY(),pos.getZ());
+                currentGoal=mindset.currentPhase();
+                goalSetSec=b.seconds;
+                needs.topWant=currentGoal;
+                b.memory.setProperty("goal",currentGoal);
+            }
+            if(!res.reflection().isBlank()) {
+                Journal.say("Long Think",res.reflection());
+            }
+            if(mindset!=null && mindset.activeBuild!=null && res.blueprint()!=null) {
+                Journal.say("Architect","Designed new build: "+mindset.activeBuild.name+" at ("+
+                    mindset.activeBuild.anchorX+","+mindset.activeBuild.anchorY+","+mindset.activeBuild.anchorZ+").");
+            }
+            boolean danger=combat!=null && combat.danger();
+            if(skills!=null && skills.isPondering()) skills.stopActive();
+            if(!danger && !res.nextAction().isBlank() && !"continue".equals(res.nextAction()) && !"ponder".equals(res.nextAction())) {
+                String full=res.nextAction();
+                int colon=full.indexOf(':');
+                String act=colon>0?full.substring(0,colon):full;
+                String tgt=colon>0?full.substring(colon+1):"";
+                if(skills!=null && skills.direct(act,tgt,archetype,needs.caution,loopWatch,b.seconds,true)) {
+                    planner.chosen(full);
+                    b.choose(SCOUT,20);
+                }
+            }
+            nextIdea=b.seconds+12;
+        } catch(Exception ex) {
+            System.err.println(Mind.BOT_NAME+" long think failed: "+ex.getClass().getSimpleName()+" / "+
+                (ex.getCause()==null?ex.getMessage():ex.getCause().getMessage()));
+            if(skills!=null && skills.isPondering()) skills.stopActive();
+            nextIdea=b.seconds+10;
+        } finally {
+            longThought=null;
+        }
+    }
+
     boolean think(String msg) {
-        if(thought!=null) return false;
+        if(thought!=null || longThought!=null) return false;
         boolean isLoop=msg.startsWith("LOOP_ALERT:");
         boolean isTaskEvent=msg.startsWith("TASK_");
         answering=!msg.isEmpty() && !isLoop && !isTaskEvent;
@@ -213,6 +314,7 @@ public final class Steve implements ClientModInitializer {
         context.put("mood",mood);
         context.put("goal",goalMap);
         context.put("needs",needs.toMap());
+        if(mindset!=null) context.put("mindset",mindset.toFastMap(buildProgressMap()));
         if(skills!=null && !skills.recentTrace.isEmpty()) context.put("trace",List.copyOf(skills.recentTrace));
         if(!loopWatch.activeAlert.isEmpty()) context.put("loopAlert",loopWatch.activeAlert);
         if(!conversation.isEmpty()) context.put("chat",List.copyOf(conversation));
@@ -279,12 +381,13 @@ public final class Steve implements ClientModInitializer {
             if(!idea.journal().isBlank() && !isDuplicateCaption(idea.journal())) {
                 recentCaptions.addLast(idea.journal());
                 while(recentCaptions.size()>4) recentCaptions.removeFirst();
-                Journal.say("Qwen3-VL 4B",idea.journal());
+                Journal.say(Mind.BOT_NAME+" ("+Mind.MODEL+")",idea.journal());
             }
             if(wasAnswering && !idea.speech().isBlank()) b.line=idea.speech();
             if(wasLoopBreak) loopWatch.clearAlert();
             switch(idea.action()) {
-                case "gather","mine","craft","place","smelt","farm","breed","hunt","store","interact","move","shelter","levelup" -> {
+                case "ponder" -> startLongThink("self_initiated");
+                case "build","gather","mine","craft","place","smelt","farm","breed","hunt","store","interact","move","shelter","levelup" -> {
                     if(!wasLoopBreak && planner.underway(idea.rawAction()) && skills!=null && !skills.activeSkillId().equals("idle")) return;
                     if(skills!=null && skills.direct(idea.action(),idea.target(),archetype,needs.caution,loopWatch,b.seconds,wasLoopBreak)) {
                         planner.chosen(idea.rawAction());
@@ -315,11 +418,12 @@ public final class Steve implements ClientModInitializer {
         } finally { thought=null; }
     }
 
-    void notice(String s) { c.inGameHud.getChatHud().addMessage(Text.literal("[Steve] "+s)); }
+    void notice(String s) { c.inGameHud.getChatHud().addMessage(Text.literal("["+Mind.BOT_NAME+"] "+s)); }
 
     void off() {
         if(b==null) return;
         needs.save(b.memory);
+        if(mindset!=null) mindset.save();
         if(skills!=null) { skills.stopActive(); skills=null; }
         tacticalNav.clear();
         Walk.release(c);
@@ -327,7 +431,8 @@ public final class Steve implements ClientModInitializer {
         if(previous>=0 && c.player!=null) c.player.getInventory().selectedSlot=previous;
         previous=-1;
         if(thought!=null) thought.cancel(false);
-        thought=null; answering=false; b=null; friend=null; animal=null; combat=null; lastEngaged=null;
+        if(longThought!=null) longThought.cancel(false);
+        thought=null; longThought=null; answering=false; b=null; mindset=null; friend=null; animal=null; combat=null; lastEngaged=null;
         destination=null; last=null; conversation.clear(); recentCaptions.clear(); nearbyEntities.clear();
         ticks=gesture=nextWave=nextSpeech=hurtTicks=0;
         notice("Manual control.");
@@ -355,19 +460,23 @@ public final class Steve implements ClientModInitializer {
             String name=c.player.getGameProfile().getName();
             if(FRIEND.equalsIgnoreCase(name)) { notice("Use a separate account for Steve."); return; }
             String server=c.getCurrentServerEntry()==null?"local":c.getCurrentServerEntry().address;
-            b=new Brain(FabricLoader.getInstance().getConfigDir().resolve("steve/"+name+"-"+Integer.toHexString(server.hashCode())+".properties"));
+            String hash=Integer.toHexString(server.hashCode());
+            var cfgDir=FabricLoader.getInstance().getConfigDir().resolve("steve");
+            b=new Brain(cfgDir.resolve(name+"-"+hash+".properties"));
+            mindset=Mindset.load(cfgDir.resolve(name+"-"+hash+"-mindset.json"));
             needs=new Needs();
             needs.load(b.memory);
-            currentGoal=b.memory.getProperty("goal","");
+            currentGoal=b.memory.getProperty("goal",mindset.currentPhase());
             goalSetSec=0; lastProgressSec=0; lastProgressHash=0;
             loopWatch=new LoopWatch();
             archetype=ClassBrain.Archetype.parse(b.memory.getProperty("archetype","paladin"));
             Journal.start(); nextIdea=3; lastHealth=c.player.getHealth();
             memory=b.memory.getProperty("last","");
-            Journal.say("Memory",memory.isEmpty()?"New world. I'll survey and plan my survival.":memory);
+            Journal.say("Memory",memory.isEmpty()?"New world! I'll look around, find a great inland site, and plan my homestead.":memory);
             boolean allowBuild=(Boolean.getBoolean("steve.live") && server.equals("127.0.0.1:25893"))
                 || Boolean.getBoolean("steve.allowBuild");
             skills=new SkillRunner(c,b,allowBuild);
+            skills.ctx.mindset=mindset;
             notice("Autonomous play on ("+archetype.id+"). F8 to stop.");
         }
         if(b==null) return;
@@ -411,6 +520,7 @@ public final class Steve implements ClientModInitializer {
             combat=Combat.assess(c,archetype,hurtTicks>0);
             if(combat.threat()!=null) lastEngaged=combat.threat();
             if(combat.danger() && b.act!=EVADE && b.act!=DEFEND) {
+                if(longThought!=null) { longThought.cancel(false); longThought=null; }
                 if(skills!=null) skills.stopActive();
                 planner.interrupted();
                 float retreatHp=needs.retreatHealthThreshold(hardMode,combat.hasShield(),combat.armorScore());
@@ -518,7 +628,8 @@ public final class Steve implements ClientModInitializer {
         boolean healthy=p.getHealth()>=18f && p.getHungerManager().getFoodLevel()>=16;
         b.updateHomeMood(atHome,nightOrSunset,healthy);
         if(atHome && !combat.danger() && healthy && b.homeSeconds>0 && b.homeSeconds%15==0) {
-            needs.calmAtHome(hardMode?25:15);
+            int calmFloor=mindset!=null?Math.max(15,mindset.tuning.cautionBias/2):(hardMode?25:15);
+            needs.calmAtHome(calmFloor);
         }
 
         boolean idleExpected=b.act==REST || b.act==EAT || p.isSleeping() || (skills!=null && skills.isIdleExpected());
@@ -531,11 +642,21 @@ public final class Steve implements ClientModInitializer {
             alert=loopWatch.checkMacro(b.seconds,nightOrSunset,b.boredom,campDirection());
         }
 
+        finishLongThink();
         finishThought();
-        if(!alert.isEmpty() && thought==null && !b.tagging && b.seconds>=b.quietUntil) {
-            Journal.say("Self-Check","Loop detected — asking Qwen to adapt.");
+        // Gentle natural Long Think triggers: after scouting a new site, completing a build, or after ponderIntervalSec while safe & idle!
+        boolean naturalPonder=mindset!=null && longThought==null && thought==null && !combat.danger() && !b.tagging && b.seconds>=b.quietUntil && (
+            (mindset.ponderCount==0 && b.seconds>=12) ||
+            (skills!=null && skills.lastOutcome.startsWith("Scout homestead site -> OK") && b.seconds-mindset.lastPonderSec>=15) ||
+            (skills!=null && skills.lastOutcome.startsWith("Build:") && skills.lastOutcome.endsWith("-> OK") && mindset.activeBuild==null && b.seconds-mindset.lastPonderSec>=20) ||
+            (skills!=null && !skills.hasActiveSkill() && b.seconds-mindset.lastPonderSec>=mindset.tuning.ponderIntervalSec)
+        );
+        if(naturalPonder) {
+            startLongThink(mindset.ponderCount==0?"first_survey":skills!=null && !skills.lastOutcome.isEmpty()?skills.lastOutcome:"periodic_reflection");
+        } else if(!alert.isEmpty() && thought==null && longThought==null && !b.tagging && b.seconds>=b.quietUntil) {
+            Journal.say("Self-Check","Loop detected — asking "+Mind.BOT_NAME+" to adapt.");
             think("LOOP_ALERT: "+alert);
-        } else if(thought==null && !combat.danger() && !b.tagging && b.seconds>=b.quietUntil) {
+        } else if(thought==null && longThought==null && !combat.danger() && !b.tagging && b.seconds>=b.quietUntil) {
             if(skills!=null && skills.readyForNextDecision && b.seconds>=lastThoughtSec+2) {
                 skills.readyForNextDecision=false;
                 think(skills.lastOutcome.isEmpty()?"TASK_READY":"TASK_DONE: "+skills.lastOutcome);
@@ -558,12 +679,12 @@ public final class Steve implements ClientModInitializer {
                c.getNetworkHandler().getPlayerListEntry(FRIEND)!=null) {
                 c.getNetworkHandler().sendChatCommand("msg "+FRIEND+" "+b.line);
                 Journal.say("To rxdr",b.line);
-                log("Steve: "+b.line);
+                log(Mind.BOT_NAME+": "+b.line);
                 nextSpeech=b.seconds+3;
             }
             b.line="";
         }
-        c.inGameHud.setOverlayMessage(Text.literal("Steve ["+archetype.id+"]  "+b.act+"   HP "+(int)Math.ceil(p.getHealth())+"   Goal: "+needs.topWant),false);
+        c.inGameHud.setOverlayMessage(Text.literal(Mind.BOT_NAME+" ["+archetype.id+"]  "+b.act+"   HP "+(int)Math.ceil(p.getHealth())+"   Goal: "+needs.topWant),false);
     }
 
     void act() {

@@ -30,6 +30,7 @@ final class SkillContext {
     final Walk.Navigator nav=new Walk.Navigator();
     final Set<BlockPos> rejected=new HashSet<>();
     final boolean allowWorldModify;
+    Mindset mindset;
 
     BlockPos home, table, furnace, bed, chest, mineEntrance, farm, deathPos;
     long deathEpochSec;
@@ -125,6 +126,12 @@ final class SkillContext {
     }
 
     boolean isProtected(BlockPos q) {
+        if(mindset!=null && mindset.activeBuild!=null && mindset.activeBuild.hasAnchor) {
+            var bp=mindset.activeBuild;
+            if(q.getX()>=bp.anchorX-1 && q.getX()<=bp.anchorX+bp.widthX() &&
+               q.getY()>=bp.anchorY-1 && q.getY()<=bp.anchorY+bp.layers.size() &&
+               q.getZ()>=bp.anchorZ-1 && q.getZ()<=bp.anchorZ+bp.depthZ()) return true;
+        }
         return home!=null && q.getSquaredDistance(home)<17 ||
                table!=null && q.getSquaredDistance(table)<7 ||
                furnace!=null && q.getSquaredDistance(furnace)<5 ||
@@ -193,7 +200,13 @@ final class SkillContext {
 
     boolean hasLocalShelter() {
         loadLandmarks();
-        return home!=null && c.player!=null && c.player.getBlockPos().getSquaredDistance(home)<=85*85;
+        if(home==null || c.player==null || c.player.getBlockPos().getSquaredDistance(home)>96*96) return false;
+        if(!ArchitectSkill.verifyShelterIntegrity(c.world,home)) {
+            home=null;
+            b.memory.remove("shelter");
+            return false;
+        }
+        return true;
     }
 
     List<String> localStationsSummary() {
@@ -383,7 +396,7 @@ final class SkillContext {
             phase=activity;
             System.out.println("OUTING "+phase+" at "+c.player.getBlockPos().toShortString());
         }
-        if(ticks%10==1) c.inGameHud.setOverlayMessage(Text.literal("Steve  |  "+phase),false);
+        if(ticks%10==1) c.inGameHud.setOverlayMessage(Text.literal(Mind.BOT_NAME+"  |  "+phase),false);
     }
 
     void intent(String task,String caption) {

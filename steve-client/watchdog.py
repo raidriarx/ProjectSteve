@@ -1,12 +1,13 @@
 """
-Zero-token 24/7 local watchdog and compact telemetry summarizer for Steve Live.
+Zero-token 24/7 local watchdog and compact telemetry summarizer for Live companion runs.
 
 - Keeps `steve-client/live.py` running continuously on local hardware (auto-restarts on crashes).
-- Pause/rebuild friendly: touch `steve-client/build/record/client/stop.live` to stop Minecraft
-  for a mod rebuild; remove `stop.live` (or run `offline.py`) and watchdog automatically relaunches.
+- Supports default vanilla Steve, isolated named worlds (`--name Alden --world alden --seed ...`),
+  and `--modpack` with automatic RAM check + vanilla fallback.
+- Pause/rebuild friendly: touch `<client_dir>/stop.live` (or `client/stop.live`) to stop Minecraft
+  for a mod rebuild; remove `stop.live` and watchdog automatically relaunches.
 - Touch `steve-client/build/record/client/stop.watchdog` to exit the watchdog completely.
-- Writes a compact ~25-line summary every 30s to `steve-client/build/record/client/steve-digest.txt`
-  so scheduled AI engineering check-ins consume minimal tokens.
+- Writes a compact ~25-line summary every 30s to `steve-client/build/record/client/steve-digest.txt`.
 """
 from __future__ import annotations
 
@@ -33,7 +34,7 @@ STOP_WATCHDOG = CLIENT_DIR / "stop.watchdog"
 JOURNAL_URL = "http://127.0.0.1:18485/journal.json"
 MIN_MODPACK_RAM_GB = 7.5
 
-ACTION_RE = re.compile(r"Steve \S+ action=(\S+)(?: goal=\[(.*?)\])? ms=(\d+)")
+ACTION_RE = re.compile(r"(?:Steve|Alden|[A-Z][a-zA-Z0-9_]+) \S+ action=(\S+)(?: goal=\[(.*?)\])? ms=(\d+)")
 CRAFT_RE = re.compile(r"OUTING crafted (.+)")
 
 
@@ -55,12 +56,20 @@ def tail_lines(path: Path, max_lines: int = 400) -> list[str]:
         return []
 
 
-def write_digest(start_ts: float, restarts: int, live_running: bool, modpack: bool = False) -> None:
+def write_digest(
+    start_ts: float,
+    restarts: int,
+    live_running: bool,
+    modpack: bool = False,
+    active_client_dir: Path | None = None,
+    bot_name: str = "Steve",
+) -> None:
     CLIENT_DIR.mkdir(parents=True, exist_ok=True)
     now = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     uptime_min = int((time.time() - start_ts) // 60)
     j = fetch_journal()
-    console_path = (MODDED_CLIENT_DIR if modpack else CLIENT_DIR) / "live-console.txt"
+    cdir = active_client_dir or (MODDED_CLIENT_DIR if modpack else CLIENT_DIR)
+    console_path = cdir / "live-console.txt"
     lines = tail_lines(console_path, 400)
 
     action_counts: collections.Counter[str] = collections.Counter()
@@ -80,13 +89,14 @@ def write_digest(start_ts: float, restarts: int, live_running: bool, modpack: bo
             crafted.append(mc.group(1).strip())
         if "Loop detected" in line:
             loop_alerts += 1
-        if "model request failed" in line or "Exception" in line:
+        if "model request failed" in line or "long think failed" in line or "Exception" in line:
             errors.append(line.strip()[-110:])
 
     avg_ms = int(sum(ms_samples) / len(ms_samples)) if ms_samples else 0
     mode_tag = "MODDED" if modpack else "VANILLA"
+    display_name = (j.get("name") if j else None) or bot_name
     out: list[str] = [
-        f"# Steve Live Digest ({now}) [{mode_tag}]",
+        f"# {display_name} Live Digest ({now}) [{mode_tag}]",
         f"Status: {'LIVE' if live_running else 'PAUSED/STARTING'} | Uptime: {uptime_min}m | Restarts: {restarts} | ModelAvg: {avg_ms}ms | RecentLoopAlerts: {loop_alerts}",
     ]
 
@@ -95,7 +105,7 @@ def write_digest(start_ts: float, restarts: int, live_running: bool, modpack: bo
         inv_str = ", ".join(f"{k}:{v}" for k, v in list(inv.items())[:14]) or "(empty)"
         out.append(
             f"State: Day {j.get('day','?')} | Pos ({j.get('position','?')}) | HP {j.get('health','?')} | Food {j.get('food','?')} | "
-            f"Armor {j.get('armor',0)} | Shield {j.get('shield',False)} | K/D {j.get('kills',0)}/{j.get('deaths',0)} | Model {j.get('model','?')}"
+            f"Armor {j.get('armor',0)} | Shield {j.get('shield',False)} | K/D {j.get('kills',0)}/{j.get('deaths',0)} | Model {j.get('model','?')} ({j.get('modelId','')})"
         )
         out.append(f"Goal: {j.get('want','')} | Project: {j.get('project','')} | Activity: {j.get('activity','')}")
         out.append(f"Inventory: {inv_str}")
@@ -120,12 +130,23 @@ def write_digest(start_ts: float, restarts: int, live_running: bool, modpack: bo
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="24/7 local Steve Live watchdog.")
+    parser = argparse.ArgumentParser(description="24/7 local companion Live watchdog.")
     parser.add_argument("--modpack", action="store_true", help="Launch modded Dungeon Heroes PLUS Dev world with automatic vanilla fallback.")
+    parser.add_argument("--name", default=os.environ.get("STEVE_NAME", "Steve"), help="Bot username & persona name.")
+    parser.add_argument("--world", default=os.environ.get("STEVE_WORLD", ""), help="Isolated world folder suffix (e.g. alden).")
+    parser.add_argument("--seed", default=os.environ.get("STEVE_SEED", "1"), help="World level-seed.")
+    parser.add_argument("--keep-inventory", action="store_true", help="Enable keepInventory true.")
     args = parser.parse_args()
     want_modpack = args.modpack or os.environ.get("STEVE_MODPACK", "").lower() in ("1", "true", "yes")
     active_modpack = want_modpack
     modpack_quick_fails = 0
+    world_suffix = args.world.strip()
+    bot_name = args.name.strip() or "Steve"
+
+    def current_client_dir() -> Path:
+        if world_suffix:
+            return ROOT / "build" / "record" / f"client-{world_suffix}"
+        return MODDED_CLIENT_DIR if active_modpack else CLIENT_DIR
 
     start_ts = time.time()
     restarts = 0
@@ -133,11 +154,12 @@ def main() -> int:
     proc_started_ts = 0.0
     last_digest = 0.0
 
-    print(f"[watchdog] Starting Steve 24/7 watchdog (mode={'MODDED' if active_modpack else 'VANILLA'}, digest -> {DIGEST_FILE})", flush=True)
+    print(f"[watchdog] Starting {bot_name} 24/7 watchdog (mode={'MODDED' if active_modpack else 'VANILLA'}, world='{world_suffix or 'default'}', digest -> {DIGEST_FILE})", flush=True)
     while not STOP_WATCHDOG.exists():
+        cdir = current_client_dir()
         if STOP_LIVE.exists():
-            if active_modpack:
-                (MODDED_CLIENT_DIR / "stop.live").write_text("stop", encoding="utf-8")
+            if cdir != CLIENT_DIR and cdir.is_dir():
+                (cdir / "stop.live").write_text("stop", encoding="utf-8")
             if proc is not None and proc.poll() is None:
                 try:
                     proc.wait(timeout=15)
@@ -161,23 +183,28 @@ def main() -> int:
                     if avail > 0 and avail < MIN_MODPACK_RAM_GB:
                         print(f"[watchdog] Only {avail:.1f} GB RAM free (< {MIN_MODPACK_RAM_GB} GB required for modpack); falling back to vanilla!", flush=True)
                         active_modpack = False
-                cmd = [sys.executable, "-u", str(ROOT / "live.py")]
+                cmd = [sys.executable, "-u", str(ROOT / "live.py"), "--name", bot_name, "--seed", str(args.seed)]
+                if world_suffix:
+                    cmd.extend(["--world", world_suffix])
+                if args.keep_inventory:
+                    cmd.append("--keep-inventory")
                 if active_modpack:
                     cmd.append("--modpack")
                 proc = subprocess.Popen(cmd, cwd=str(ROOT.parent))
                 proc_started_ts = time.time()
-                print(f"[watchdog] Launched {'modpack ' if active_modpack else ''}live.py (pid={proc.pid})", flush=True)
+                print(f"[watchdog] Launched {bot_name} {'modpack ' if active_modpack else ''}live.py (pid={proc.pid})", flush=True)
 
         now = time.time()
         if now - last_digest >= 30.0:
-            write_digest(start_ts, restarts, proc is not None and proc.poll() is None, modpack=active_modpack)
+            write_digest(start_ts, restarts, proc is not None and proc.poll() is None, modpack=active_modpack, active_client_dir=current_client_dir(), bot_name=bot_name)
             last_digest = now
         time.sleep(2.0)
 
     print("[watchdog] stop.watchdog detected; stopping live.py cleanly...", flush=True)
     STOP_LIVE.write_text("stop", encoding="utf-8")
-    if active_modpack and MODDED_CLIENT_DIR.is_dir():
-        (MODDED_CLIENT_DIR / "stop.live").write_text("stop", encoding="utf-8")
+    cdir = current_client_dir()
+    if cdir != CLIENT_DIR and cdir.is_dir():
+        (cdir / "stop.live").write_text("stop", encoding="utf-8")
     if proc is not None and proc.poll() is None:
         try:
             proc.wait(timeout=15)
