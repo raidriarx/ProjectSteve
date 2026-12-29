@@ -214,7 +214,14 @@ final class SkillRunner {
         if(!nightOrSunset && ctx.hasRecentDeathLoot()) choices.add("move:death_loot");
         var campPos=ctx.campAnchor();
         boolean campVerticallyReachable=sky || (p!=null && campPos!=null && Math.abs(campPos.getY()-p.getBlockY())<=6);
-        if(ctx.campDistance()>12 && campVerticallyReachable) choices.add("move:camp");
+        boolean atActiveHomestead=p!=null && (
+            (ctx.mindset!=null && ctx.mindset.activeBuild!=null &&
+                p.getBlockPos().getSquaredDistance(ctx.mindset.activeBuild.anchorX,ctx.mindset.activeBuild.anchorY,ctx.mindset.activeBuild.anchorZ)<=22*22) ||
+            (ctx.mindset!=null && ctx.mindset.hasScoutedSite &&
+                p.getBlockPos().getSquaredDistance(ctx.mindset.siteX,ctx.mindset.siteY,ctx.mindset.siteZ)<=22*22) ||
+            ctx.hasFurnaceWithin(18) || ctx.hasChestWithin(18) || ctx.hasWorkbenchWithin(18)
+        );
+        if(ctx.campDistance()>16 && campVerticallyReachable && (!atActiveHomestead || (p!=null && p.getHealth()<=9f))) choices.add("move:camp");
         boolean nearSurfaceSky=p!=null && w!=null && (sky || skyOverhead ||
             w.isSkyVisible(p.getBlockPos().north(3)) || w.isSkyVisible(p.getBlockPos().south(3)) ||
             w.isSkyVisible(p.getBlockPos().east(3)) || w.isSkyVisible(p.getBlockPos().west(3)));

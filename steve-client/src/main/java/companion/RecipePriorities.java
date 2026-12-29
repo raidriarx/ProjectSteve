@@ -64,8 +64,9 @@ final class RecipePriorities {
             boolean now=available.contains("craft:"+n.output);
             boolean hasMaterial=n.reserved.keySet().stream().anyMatch(id->!id.equals("stick"));
             boolean smelt=n.deficits.keySet().stream().anyMatch(id->canSmelt(id,available)!=null);
-            if(!now && !hasMaterial && !smelt) continue;
-            int value=(now?1000:0)+(smelt?35:0)+(n.tier>tier?60:0)+10*n.held/recipe.slots.size()
+            boolean source=n.deficits.keySet().stream().anyMatch(id->sourceStep(id,bag,available)!=null);
+            if(!now && !hasMaterial && !smelt && !source) continue;
+            int value=(now?1000:0)+(smelt?35:source?18:0)+(n.tier>tier?60:0)+10*n.held/recipe.slots.size()
                 -n.missing*9 + Math.min(8,n.armor)+Math.min(4,n.tier);
             if(value>score) { score=value; best=n; }
         }
@@ -143,6 +144,22 @@ final class RecipePriorities {
         }
         return new SmeltingGoal(target,bag.getOrDefault(target,0),inputs.stream().limit(5).toList(),count,option);
     }
+    // Walk backwards through the furnace edge even before the first ingot is held.
+    // Only use actions exposed by the scanner for this inventory and harvest tier.
+    private String sourceStep(String material,Map<String,Integer> bag,List<String> allowed) {
+        var inputs=smeltInputs.getOrDefault(material,List.of());
+        if(inputs.isEmpty()) return null;
+        if(inputs.stream().anyMatch(id->bag.getOrDefault(id,0)>0)) {
+            if(allowed.contains("smelt:collect")) return "smelt:collect";
+            if(allowed.contains("place:furnace")) return "place:furnace";
+            return null;
+        }
+        for(String input:inputs) {
+            String key="gather:"+input.substring(input.lastIndexOf(':')+1);
+            if(allowed.contains(key)) return key;
+        }
+        return null;
+    }
     private String canSmelt(String out,List<String> allowed) {
         for(String input:smeltInputs.getOrDefault(out,List.of()))
             if(allowed.contains("smelt:"+input)) return "smelt:"+input;
@@ -158,6 +175,8 @@ final class RecipePriorities {
             if(allowed.contains("craft:"+id)) return "craft:"+id;
             String smelt=canSmelt(id,allowed);
             if(smelt!=null) return smelt;
+            String source=sourceStep(id,bag,allowed);
+            if(source!=null) return source;
             String gather="gather:"+(logs.contains(id)?"logs":stone.contains(id)?"stone":id);
             if(allowed.contains(gather)) return gather;
             // Explore the cheapest known variants before deeper intermediates. Avoid recycling loops.

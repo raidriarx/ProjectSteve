@@ -37,6 +37,19 @@ final class BrainTestExperience {
         assert graph.nearestUpgrade(3,bag,Set.of(),actions)==null;
         assert graph.nearestUpgrade(2,bag,Set.of("mod:pick"),actions)==null;
         assert graph.nearestUpgrade(1,Map.of("stick",3),Set.of(),List.of("move:camp"))==null;
+        var ingot=List.of("iron_ingot");
+        graph.add(new RecipePriorities.Recipe("iron_pickaxe",List.of(ingot,ingot,ingot,sticks,sticks),3,0,true));
+        var tools=Map.of("stick",2);
+        var ore=List.of("gather:iron_ore","gather:stone");
+        assert graph.nearestUpgrade(2,tools,Set.of(),ore).output().equals("iron_pickaxe");
+        assert graph.next("iron_pickaxe",tools,ore).equals("gather:iron_ore");
+        assert graph.next("iron_pickaxe",Map.of("raw_iron",3,"stick",2),
+            List.of("place:furnace","gather:iron_ore")).equals("place:furnace");
+        assert graph.next("iron_pickaxe",Map.of("raw_iron",3,"stick",2),
+            List.of("smelt:raw_iron","place:furnace")).equals("smelt:raw_iron");
+        graph.smeltInputs.put("mod:alloy",List.of("mod:raw","mod:alloy_ore"));
+        assert graph.next("mod:pick",tools,List.of("gather:alloy_ore")).equals("gather:alloy_ore");
+        assert graph.nearestUpgrade(2,tools,Set.of(),List.of("gather:stone"))==null;
         System.out.println("Recipe dependencies and resource allocation passed");
     }
 

@@ -238,6 +238,16 @@ public class BrainTest {
         lw5.recordCompletedLabel(110,"move:camp");
         String cyc=lw5.checkMacro(120,false,40,"north (20m)");
         assert cyc.contains("MACRO_CYCLE") : "Expected MACRO_CYCLE, got: "+cyc;
+
+        // 7. 90-second ABAB shuttle (e.g. move:camp <-> build:work 30m apart) caught by STATE_PINGPONG!
+        LoopWatch lw6=new LoopWatch();
+        lw6.recordAction(10,"move");
+        lw6.recordAction(32,"build");
+        lw6.recordAction(55,"move");
+        lw6.recordAction(78,"build");
+        String shuttle=lw6.check(80,"open_land","south (30m)","build");
+        assert shuttle.contains("STATE_PINGPONG") && lw6.isBanned(90,"build") && lw6.isBanned(90,"move")
+            : "Expected 90s shuttle STATE_PINGPONG ban, got: "+shuttle;
     }
 
     private static void testMindsetAndLongThink() throws Exception {

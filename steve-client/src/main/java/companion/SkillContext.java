@@ -230,6 +230,15 @@ final class SkillContext {
     PlayerMemoryBridge playerMemory;
     BlockPos campAnchor() {
         loadLandmarks();
+        // If the player has moved to a newer scouted homestead with stations/builds >20m away from an old starter box, anchor camp there!
+        if(mindset!=null && mindset.hasScoutedSite && mindset.siteY>=55) {
+            var site=new BlockPos(mindset.siteX,mindset.siteY,mindset.siteZ);
+            boolean hasSiteActivity=(mindset.activeBuild!=null && mindset.activeBuild.isHome) ||
+                (furnace!=null && furnace.getSquaredDistance(site)<=24*24) ||
+                (chest!=null && chest.getSquaredDistance(site)<=24*24) ||
+                (table!=null && table.getSquaredDistance(site)<=24*24);
+            if(hasSiteActivity && (home==null || home.getSquaredDistance(site)>20*20)) return site;
+        }
         if(home!=null) return home;
         var base=playerMemory==null?null:playerMemory.camp(c);
         if(base!=null) return base;

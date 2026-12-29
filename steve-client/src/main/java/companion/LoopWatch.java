@@ -50,7 +50,7 @@ final class LoopWatch {
 
     private void prune(int sec) {
         while(!events.isEmpty() && sec-events.peekFirst().sec>50) events.removeFirst();
-        while(!recentActions.isEmpty() && sec-recentActions.peekFirst().sec>45) recentActions.removeFirst();
+        while(!recentActions.isEmpty() && sec-recentActions.peekFirst().sec>130) recentActions.removeFirst();
         while(!macroSamples.isEmpty() && sec-macroSamples.peekFirst().sec>300) macroSamples.removeFirst();
         while(!macroCompleted.isEmpty() && sec-macroCompleted.peekFirst().sec>360) macroCompleted.removeFirst();
         if(sec>=bannedUntilSec) bannedAction="";
@@ -115,7 +115,7 @@ final class LoopWatch {
             }
         }
 
-        // 3. ABAB action ping-pong within the last 35 seconds.
+        // 3. ABAB action ping-pong within the last 120 seconds (catches both fast reflexes AND 30m shuttle loops!).
         if(recentActions.size()>=4) {
             var list=new ArrayList<>(recentActions);
             int n=list.size();
@@ -123,10 +123,12 @@ final class LoopWatch {
             var e2=list.get(n-3);
             var e3=list.get(n-2);
             var e4=list.get(n-1);
-            if(e4.sec-e1.sec<=35 && e1.action.equals(e3.action) && e2.action.equals(e4.action) && !e1.action.equals(e2.action)) {
+            if(e4.sec-e1.sec<=120 && e1.action.equals(e3.action) && e2.action.equals(e4.action) && !e1.action.equals(e2.action)) {
                 lastAlertSec=sec;
                 bannedAction=e4.action;
-                bannedUntilSec=sec+45;
+                bannedUntilSec=sec+75;
+                secondBannedAction=e3.action;
+                secondBannedUntilSec=sec+45;
                 activeAlert="STATE_PINGPONG: Oscillating between '"+e1.action+"' and '"+e2.action+
                     "' (terrain="+terrain+"). Break the cycle with a concrete step (gather logs/stone, hunt animals, craft/place gear, or move)!";
                 return activeAlert;
@@ -190,31 +192,33 @@ final class LoopWatch {
             }
         }
 
-        // 2. MACRO_CYCLE: period-2 or period-3 completed-skill cycle over 45-300s without capability gain.
-        if(macroCompleted.size()>=6 && macroSamples.size()>=4) {
+        // 2. MACRO_CYCLE: period-2 (4 completions) or period-3 (6 completions) cycle over 45-300s without capability gain.
+        if(macroCompleted.size()>=4 && macroSamples.size()>=4) {
             var done=new ArrayList<>(macroCompleted);
             int n=done.size();
             var newest=macroSamples.peekLast();
-            int startSec=done.get(n-6).sec;
+            boolean period2=done.get(n-4).action.equals(done.get(n-2).action) &&
+                done.get(n-3).action.equals(done.get(n-1).action) &&
+                !done.get(n-4).action.equals(done.get(n-3).action);
+            boolean period3=n>=6 && done.get(n-6).action.equals(done.get(n-3).action) &&
+                done.get(n-5).action.equals(done.get(n-2).action) &&
+                done.get(n-4).action.equals(done.get(n-1).action) &&
+                !(done.get(n-6).action.equals(done.get(n-5).action) && done.get(n-5).action.equals(done.get(n-4).action));
+            int startSec=period3?done.get(n-6).sec:done.get(n-4).sec;
             boolean progressed=false;
             for(var s:macroSamples) {
                 if(s.sec>=startSec && s.progressHash!=newest.progressHash) { progressed=true; break; }
             }
-            if(!progressed && done.get(n-1).sec-startSec<=300) {
-                String a=done.get(n-6).action, b=done.get(n-5).action, c=done.get(n-4).action;
-                String d=done.get(n-3).action, e=done.get(n-2).action, f=done.get(n-1).action;
-                boolean period3=a.equals(d) && b.equals(e) && c.equals(f) && !(a.equals(b) && b.equals(c));
-                boolean period2=c.equals(e) && d.equals(f) && !c.equals(d);
-                if(period3 || period2) {
-                    lastMacroAlertSec=sec;
-                    lastAlertSec=sec;
-                    String loopAction=f.contains(":")?f.substring(0,f.indexOf(':')):f;
-                    bannedAction=f; bannedUntilSec=sec+75;
-                    secondBannedAction=loopAction; secondBannedUntilSec=sec+45;
-                    String pattern=period3?(a+" -> "+b+" -> "+c):(c+" -> "+d);
-                    activeAlert="MACRO_CYCLE: Repeating macro loop ["+pattern+"] with no progress! Break out and commit to a genuinely different progression step (craft tools, mine deeper, farm, or explore).";
-                    return activeAlert;
-                }
+            if(!progressed && (period2 || period3) && done.get(n-1).sec-startSec<=300) {
+                lastMacroAlertSec=sec;
+                lastAlertSec=sec;
+                String f=done.get(n-1).action;
+                String prev=done.get(n-2).action;
+                bannedAction=f; bannedUntilSec=sec+90;
+                secondBannedAction=prev; secondBannedUntilSec=sec+60;
+                String pattern=period3?(done.get(n-6).action+" -> "+done.get(n-5).action+" -> "+done.get(n-4).action):(prev+" -> "+f);
+                activeAlert="MACRO_CYCLE: Repeating macro loop ["+pattern+"] with no progress! Break out and commit to a genuinely different progression step (craft tools, mine deeper, farm, or explore).";
+                return activeAlert;
             }
         }
 
