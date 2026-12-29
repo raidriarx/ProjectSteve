@@ -72,11 +72,16 @@ final class Mind {
            - Only output a "blueprint" when you want to start or revise a real build AND you are on/near a good dry flat site (if not on good flat inland ground yet, plan "build:scout" first!).
            - You can build ANYTHING: a cozy plank-and-log cottage with windows/door/roof/bed/furnace/chest, a stone watchtower, a fenced wheat garden, a barn, a porch, a bridge, a minehead shelter, or a room expansion!
            - Keep footprints practical and human-scale (e.g. 5x5 to 9x9, 3 to 6 layers tall, <=13x13x10 max) using materials you can realistically gather/craft (e.g. oak_planks, birch_planks, oak_log, cobblestone, oak_door, torch, glass, oak_fence, crafting_table, furnace, chest, white_bed, dirt).
-           - Format for "blueprint":
+           - Format for "blueprint" (use composable 3D "ops" in relative [x,y,z] coords from [0,0,0] up to [12,9,12]):
              - "name": short build title
              - "isHome": true if this is your living house/base (only design an isHome build once on surface/scouted site, NEVER underground!)
-             - "palette": map of single-char symbols -> block id (use "." for air/clear interior, " " for leave unchanged)
-             - "layers": array of Y-layers from bottom (dy=0, floor) upward; each layer MUST be a 2D grid of >=4 equal-length rows of >=4 chars (example 5x5 wall layer: ["WWWWW","W...W","W...W","W...W","WWDWW"]). Always include a clear 2-tall doorway and interior "."!
+             - "ops": ordered list of freeform 3D primitives:
+               * {"op":"fill","block":"cobblestone","from":[0,0,0],"to":[5,0,5]} (solid floor/platform/roof/bridge)
+               * {"op":"walls","block":"birch_planks","from":[0,1,0],"to":[5,3,5]} (hollow perimeter walls with clear interior)
+               * {"op":"hollow","block":"cobblestone","from":[0,0,0],"to":[5,4,5]} (full floor+walls+roof shell)
+               * {"op":"clear","from":[2,1,0],"to":[2,2,0]} (carve doorway or windows to air)
+               * {"op":"line","block":"birch_log","from":[0,1,0],"to":[0,3,0]} (corner pillar, beam, or fence)
+               * {"op":"place","block":"furnace","at":[1,1,4]} (place door, torch, glass, furnace, chest, crafting_table, bed)
            - Leave "blueprint" null/omitted if you already have a good activeBuild in progress or aren't designing a new build right now. Set "abandonBuild": true ONLY if the current activeBuild is in a bad/flooded spot and should be scrapped.
         5. Pick one exact "nextAction" from "available" to resume with after pondering.
 
@@ -350,15 +355,22 @@ final class Mind {
             tuningProps.put(k,Map.of("type","integer","minimum",0,"maximum",100));
         tuningProps.put("ponderIntervalSec",Map.of("type","integer","minimum",60,"maximum",600));
 
+        var vec3Schema=Map.of("type","array","items",Map.of("type","integer","minimum",0,"maximum",12),"minItems",3,"maxItems",3);
+        var opProps=new LinkedHashMap<String,Object>();
+        opProps.put("op",Map.of("type","string","enum",List.of("fill","walls","hollow","clear","line","place")));
+        opProps.put("block",Map.of("type","string","maxLength",40));
+        opProps.put("from",vec3Schema);
+        opProps.put("to",vec3Schema);
+        opProps.put("at",vec3Schema);
+        var opSchema=Map.of("type","object","properties",opProps,"required",List.of("op"));
         var bpSchema=Map.of(
             "type",List.of("object","null"),
             "properties",Map.of(
                 "name",Map.of("type","string","maxLength",48),
                 "isHome",Map.of("type","boolean"),
-                "palette",Map.of("type","object","additionalProperties",Map.of("type","string")),
-                "layers",Map.of("type","array","items",Map.of("type","array","items",Map.of("type","string")))
+                "ops",Map.of("type","array","items",opSchema,"minItems",1,"maxItems",16)
             ),
-            "required",List.of("name","isHome","palette","layers")
+            "required",List.of("name","isHome","ops")
         );
 
         var props=new LinkedHashMap<String,Object>();

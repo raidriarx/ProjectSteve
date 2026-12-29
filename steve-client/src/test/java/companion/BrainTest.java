@@ -266,6 +266,23 @@ public class BrainTest {
         badBp.layers.add(List.of("#","#","#","#"));
         assert !badBp.valid();
 
+        // Freeform 3D ops (fill/walls/clear/place) compile cleanly into valid habitable 3D layers!
+        String opsRaw="{\"reflection\":\"Building a cozy timber cabin.\",\"projectTitle\":\"Build Cabin\"," +
+            "\"phases\":[\"Build cabin\"],\"phaseIndex\":0,\"rules\":[\"Keep stations inside\"]," +
+            "\"tuning\":{\"buildFocus\":90},\"abandonBuild\":false," +
+            "\"blueprint\":{\"name\":\"Birch Cabin\",\"isHome\":true,\"ops\":[" +
+            "{\"op\":\"fill\",\"block\":\"cobblestone\",\"from\":[0,0,0],\"to\":[4,0,4]}," +
+            "{\"op\":\"walls\",\"block\":\"birch_planks\",\"from\":[0,1,0],\"to\":[4,3,4]}," +
+            "{\"op\":\"fill\",\"block\":\"birch_planks\",\"from\":[0,4,0],\"to\":[4,4,4]}," +
+            "{\"op\":\"clear\",\"from\":[2,1,0],\"to\":[2,2,0]}," +
+            "{\"op\":\"place\",\"block\":\"furnace\",\"at\":[1,1,3]}" +
+            "]},\"nextAction\":\"build:work\"}";
+        var opsRes=Mind.parsePonder(opsRaw);
+        assert opsRes.blueprint()!=null;
+        opsRes.blueprint().sanitize();
+        assert opsRes.blueprint().valid() && opsRes.blueprint().widthX()==5 && opsRes.blueprint().depthZ()==5 && opsRes.blueprint().layers.size()==5;
+        assert opsRes.blueprint().layers.get(1).get(0).charAt(2)=='.'; // carved doorway!
+
         Path dir=Files.createTempDirectory("alden-mindset");
         Path file=dir.resolve("mindset.json");
         Mindset m=Mindset.load(file);

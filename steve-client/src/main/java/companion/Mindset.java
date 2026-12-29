@@ -52,17 +52,26 @@ final class Mindset {
         }
     }
 
+    /** One freeform 3D architectural primitive (fill, walls, hollow, clear, line, place) in relative [0..12, 0..9, 0..12] coords. */
+    static final class BuildOp {
+        String op="";     // "fill" | "walls" | "hollow" | "clear" | "line" | "place"
+        String block="";  // e.g. "cobblestone", "birch_planks", "oak_door", "torch", "furnace", "chest", "glass"
+        List<Integer> from;
+        List<Integer> to;
+        List<Integer> at;
+    }
+
     /**
      * Freeform LLM-authored 3D voxel blueprint:
-     * - palette: single-char token -> Minecraft block/item id (e.g. "W":"oak_planks", "L":"oak_log", "D":"oak_door", ".":"air").
-     * - layers: layers.get(dy) = list of Z rows (north->south), each string of X chars (west->east).
-     *   Spaces (' ') leave existing world blocks untouched; '.' clears to air.
+     * Supports EITHER composable 3D ops (fill/walls/hollow/clear/line/place — super reliable for 4B-8B models!)
+     * OR explicit palette + Y-layers. Ops are rasterized cleanly into palette + layers inside sanitize().
      */
     static final class BuildBlueprint {
         String name="Custom Build";
         int anchorX, anchorY, anchorZ;
         boolean hasAnchor;
         boolean isHome;
+        List<BuildOp> ops=new ArrayList<>();
         Map<String,String> palette=new LinkedHashMap<>();
         List<List<String>> layers=new ArrayList<>();
 
@@ -97,6 +106,9 @@ final class Mindset {
         void sanitize() {
             if(name==null || name.isBlank()) name="Custom Build";
             if(name.length()>48) name=name.substring(0,48).strip();
+            if(ops!=null && !ops.isEmpty() && (layers==null || layers.isEmpty() || widthX()<3 || depthZ()<3)) {
+                compileOpsToLayers();
+            }
             if(palette==null) palette=new LinkedHashMap<>();
             var cleanPal=new LinkedHashMap<String,String>();
             for(var e:palette.entrySet()) {
@@ -130,6 +142,96 @@ final class Mindset {
             int max=0;
             for(var l:layers) max=Math.max(max,l.size());
             return max;
+        }
+
+        private static int coord(List<Integer> v,int idx,int max) {
+            if(v==null || idx>=v.size() || v.get(idx)==null) return 0;
+            return Math.clamp(v.get(idx),0,max);
+        }
+
+        /** Rasterizes composable freeform 3D ops (fill/walls/hollow/clear/line/place) into palette + Y-layers. */
+        void compileOpsToLayers() {
+            int maxX=0, maxY=0, maxZ=0;
+            for(var op:ops) {
+                if(op==null || op.op==null) continue;
+                var a=op.at!=null?op.at:op.from;
+                var b=op.to!=null?op.to:a;
+                if(a==null) continue;
+                maxX=Math.max(maxX,Math.max(coord(a,0,MAX_XZ-1),coord(b,0,MAX_XZ-1)));
+                maxY=Math.max(maxY,Math.max(coord(a,1,MAX_Y-1),coord(b,1,MAX_Y-1)));
+                maxZ=Math.max(maxZ,Math.max(coord(a,2,MAX_XZ-1),coord(b,2,MAX_XZ-1)));
+            }
+            int w=maxX+1, h=maxY+1, d=maxZ+1;
+            if(w<1 || h<1 || d<1) return;
+            char[][][] grid=new char[h][d][w];
+            for(int y=0;y<h;y++) for(int z=0;z<d;z++) Arrays.fill(grid[y][z],' ');
+
+            var blockToChar=new LinkedHashMap<String,Character>();
+            var pal=new LinkedHashMap<String,String>();
+            pal.put(".","air");
+            String tokens="ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+            int nextTok=0;
+
+            for(var op:ops) {
+                if(op==null || op.op==null) continue;
+                String kind=op.op.toLowerCase(Locale.ROOT).strip();
+                String rawBlock=op.block==null?"":op.block.toLowerCase(Locale.ROOT).strip().replace(' ','_');
+                char ch;
+                if("clear".equals(kind) || "air".equals(rawBlock)) {
+                    ch='.';
+                } else {
+                    if(rawBlock.isEmpty()) continue;
+                    Character existing=blockToChar.get(rawBlock);
+                    if(existing==null) {
+                        if(nextTok>=tokens.length()) continue;
+                        existing=tokens.charAt(nextTok++);
+                        blockToChar.put(rawBlock,existing);
+                        pal.put(String.valueOf(existing),rawBlock);
+                    }
+                    ch=existing;
+                }
+                var p1=op.at!=null?op.at:op.from;
+                var p2=op.to!=null?op.to:p1;
+                if(p1==null) continue;
+                int x1=Math.min(coord(p1,0,w-1),coord(p2,0,w-1)), x2=Math.max(coord(p1,0,w-1),coord(p2,0,w-1));
+                int y1=Math.min(coord(p1,1,h-1),coord(p2,1,h-1)), y2=Math.max(coord(p1,1,h-1),coord(p2,1,h-1));
+                int z1=Math.min(coord(p1,2,d-1),coord(p2,2,d-1)), z2=Math.max(coord(p1,2,d-1),coord(p2,2,d-1));
+
+                if("place".equals(kind)) {
+                    grid[y1][z1][x1]=ch;
+                } else if("walls".equals(kind)) {
+                    for(int y=y1;y<=y2;y++) for(int z=z1;z<=z2;z++) for(int x=x1;x<=x2;x++) {
+                        boolean edge=(x==x1 || x==x2 || z==z1 || z==z2);
+                        grid[y][z][x]=edge?ch:'.';
+                    }
+                } else if("hollow".equals(kind)) {
+                    for(int y=y1;y<=y2;y++) for(int z=z1;z<=z2;z++) for(int x=x1;x<=x2;x++) {
+                        boolean shell=(x==x1 || x==x2 || z==z1 || z==z2 || y==y1 || y==y2);
+                        grid[y][z][x]=shell?ch:'.';
+                    }
+                } else if("line".equals(kind)) {
+                    int steps=Math.max(1,Math.max(Math.abs(x2-x1),Math.max(Math.abs(y2-y1),Math.abs(z2-z1))));
+                    int sx1=coord(p1,0,w-1), sy1=coord(p1,1,h-1), sz1=coord(p1,2,d-1);
+                    int sx2=coord(p2,0,w-1), sy2=coord(p2,1,h-1), sz2=coord(p2,2,d-1);
+                    for(int i=0;i<=steps;i++) {
+                        int x=(int)Math.round(sx1+(sx2-sx1)*(i/(double)steps));
+                        int y=(int)Math.round(sy1+(sy2-sy1)*(i/(double)steps));
+                        int z=(int)Math.round(sz1+(sz2-sz1)*(i/(double)steps));
+                        grid[y][z][x]=ch;
+                    }
+                } else { // "fill" or "clear"
+                    for(int y=y1;y<=y2;y++) for(int z=z1;z<=z2;z++) for(int x=x1;x<=x2;x++) grid[y][z][x]=ch;
+                }
+            }
+
+            var outLayers=new ArrayList<List<String>>();
+            for(int y=0;y<h;y++) {
+                var rows=new ArrayList<String>();
+                for(int z=0;z<d;z++) rows.add(new String(grid[y][z]));
+                outLayers.add(rows);
+            }
+            this.palette=pal;
+            this.layers=outLayers;
         }
     }
 

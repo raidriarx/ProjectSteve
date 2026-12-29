@@ -3,7 +3,39 @@ package companion;
 import java.util.*;
 
 final class BrainTestAdaptive {
+    static void testCraftEvidence() {
+        var memory=new Properties();
+        var planner=new AdaptiveMemory();
+        var context=new HashMap<String,Object>();
+        var options=List.of("craft:stone_pickaxe","move:explore","continue");
+        context.put("localStations",List.of("crafting_table (12m)"));
+        context.put("active","idle");
+        planner.observe(context,new ArrayList<>(options),memory,0);
+        planner.chosen("craft:stone_pickaxe");
+        context.put("active","craft");
+        context.put("inv",Map.of("stick",4));
+        context.put("localStations",List.of("crafting_table (11m)"));
+        planner.observe(context,new ArrayList<>(options),memory,2);
+        assert planner.underway("craft:stone_pickaxe") && !memory.containsKey("adaptive.last");
+        planner.completed(false);
+        context.put("active","idle");
+        context.put("localStations",List.of("crafting_table (10m)","chest (5m)"));
+        planner.observe(context,new ArrayList<>(options),memory,3);
+        assert memory.getProperty("adaptive.last").equals("craft:stone_pickaxe failed");
+        context.put("localStations",List.of("crafting_table (9m)","chest (4m)"));
+        var allowed=new ArrayList<>(options);
+        planner.observe(context,allowed,memory,4);
+        assert !allowed.contains("craft:stone_pickaxe");
+        context.put("inv",Map.of("stick",6,"stone_pickaxe",1));
+        planner.observe(context,new ArrayList<>(options),memory,70);
+        planner.chosen("craft:stone_pickaxe");
+        planner.completed(true);
+        context.put("inv",Map.of("stick",4,"stone_pickaxe",2));
+        planner.observe(context,new ArrayList<>(options),memory,73);
+        assert memory.getProperty("adaptive.last").equals("craft:stone_pickaxe +1 stone_pickaxe");
+    }
     static void run() {
+        testCraftEvidence();
         var planner=new AdaptiveMemory();
         var memory=new Properties();
         var ctx=new HashMap<String,Object>();

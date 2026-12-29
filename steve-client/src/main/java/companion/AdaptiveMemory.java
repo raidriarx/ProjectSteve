@@ -17,7 +17,11 @@ final class AdaptiveMemory {
                 bag.forEach((key,n)->items.put(key.toString(),number(n,0)));
             var stations=new TreeSet<String>();
             if(observation.get("localStations") instanceof Collection<?> list)
-                for(Object s:list) stations.add(s.toString());
+                for(Object s:list) {
+                    // Station summaries include distance ("crafting_table (11m)"). Walking one
+                    // step changes that suffix but does not create a station or clear a failure.
+                    stations.add(s.toString().replaceFirst(" [(][0-9]+m[)]$",""));
+                }
             return new State(Map.copyOf(items),number(self.get("pickTier"),0),
                 number(self.get("armor"),number(self.get("armorScore"),0)),
                 number(self.get("food"),20),number(self.get("hp"),number(self.get("health"),20)),
@@ -88,8 +92,19 @@ final class AdaptiveMemory {
         boolean movement=travel(a) && changedArea;
         boolean production=a.startsWith("craft") || a.startsWith("gather") || a.startsWith("mine") || a.startsWith("smelt");
         boolean effect=improved || gained || movement || (verified && !production && !travel(a));
-        if(a.startsWith("craft:") && before.count(a.substring(6))>0 &&
-           a.endsWith("_pickaxe") && now.tier<=before.tier) effect=false;
+        if(a.startsWith("craft:")) {
+            String target=a.substring(6);
+            int produced=now.count(target)-before.count(target);
+            // Inventory intermediates and incidental pickups cannot stand in for a requested tool.
+            // Verified comes from CraftSkill checking the resolved item's count (including aliases).
+            effect=!failed && (produced>0 || verified);
+            improved=false;
+            gained=produced>0;
+            gains.clear();
+            if(gained) gains.add("+"+produced+" "+target);
+        } else if(failed && !gained) {
+            effect=false;
+        }
         if(!effect && !alert && !finished && !failed && seconds-pending.started<75) return;
 
         if(effect) {
