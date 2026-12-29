@@ -139,10 +139,12 @@ final class SkillRunner {
             for(int i=0;i<Math.min(4,gatherable.size());i++) choices.add("gather:"+gatherable.get(i));
 
             // 6. Universal underground mining affordances (on surface, gather:<ore> already gives exact ore identity!)
-            if(ctx.hasPickaxe()) {
+            // Don't burn a tier-1 wooden pickaxe branch-mining or descending once Steve already has cobble to upgrade!
+            int pickTier=ctx.bestPickaxeTier();
+            if(pickTier>0) {
                 if(!sky && WorldSkills.MineSkill.findNearbyOre(ctx,12)!=null) choices.add("mine:vein");
-                if(p!=null && p.getBlockY()>-54) choices.add("mine:descend");
-                if(!sky) choices.add("mine:branch");
+                if(p!=null && p.getBlockY()>-54 && (pickTier>=2 || ctx.count(Items.COBBLESTONE)<3)) choices.add("mine:descend");
+                if(!sky && pickTier>=2) choices.add("mine:branch");
             }
             if(!sky && !(p!=null && w!=null && p.isTouchingWater() && w.isSkyVisible(p.getBlockPos())))
                 choices.add("mine:surface");

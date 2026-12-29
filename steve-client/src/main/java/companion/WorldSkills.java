@@ -47,8 +47,11 @@ final class WorldSkills {
         public boolean canRun(SkillContext ctx) {
             if(!ctx.allowWorldModify) return false;
             if("surface".equals(mode)) return !Skills.EscapeSkill.onOpenSurface(ctx.c.world,ctx.c.player.getBlockPos());
-            if(!ctx.hasPickaxe()) return false;
+            int pickTier=ctx.bestPickaxeTier();
+            if(pickTier<=0) return false;
             if("vein".equals(mode)) return findNearbyOre(ctx,12)!=null;
+            if("branch".equals(mode)) return pickTier>=2;
+            if("descend".equals(mode)) return pickTier>=2 || ctx.count(Items.COBBLESTONE)<3;
             return true;
         }
 

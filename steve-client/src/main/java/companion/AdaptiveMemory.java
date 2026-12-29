@@ -60,18 +60,30 @@ final class AdaptiveMemory {
         return a.startsWith("move:") || a.startsWith("head") || a.equals("explore") || a.equals("camp");
     }
 
+    private static boolean isBulkTerrain(String id) {
+        String p=id.contains(":")?id.substring(id.indexOf(':')+1):id;
+        return Set.of("cobblestone","cobbled_deepslate","stone","deepslate","dirt","sand",
+            "sandstone","gravel","diorite","granite","andesite","tuff","netherrack").contains(p);
+    }
+
     // A decision timer firing during an unfinished action isn't an execution failure.
     private void feedback(boolean alert,boolean finished,boolean failed,boolean verified) {
         if(pending==null) return;
         State before=pending.before;
         String a=pending.action;
         var gains=new ArrayList<String>();
+        boolean meaningfulGain=false;
         for(var e:new TreeMap<>(now.bag).entrySet()) {
-            int delta=e.getValue()-before.bag.getOrDefault(e.getKey(),0);
-            if(delta>0) gains.add("+"+delta+" "+e.getKey());
+            int prev=before.bag.getOrDefault(e.getKey(),0);
+            int delta=e.getValue()-prev;
+            if(delta>0) {
+                gains.add("+"+delta+" "+e.getKey());
+                // Surplus bulk stone/dirt/sand beyond a full stack doesn't count as real mining progress by itself!
+                if(prev<64 || !isBulkTerrain(e.getKey())) meaningfulGain=true;
+            }
         }
         boolean improved=now.betterThan(before);
-        boolean gained=!gains.isEmpty() && !travel(a);
+        boolean gained=meaningfulGain && !travel(a);
         boolean changedArea=!before.area.equals(now.area);
         boolean movement=travel(a) && changedArea;
         boolean production=a.startsWith("craft") || a.startsWith("gather") || a.startsWith("mine") || a.startsWith("smelt");

@@ -53,6 +53,24 @@ final class BrainTestAdaptive {
         ctx.put("loopAlert","stuck");
         planner.observe(ctx,only,memory,5);
         assert !only.isEmpty();
+
+        // Surplus bulk terrain (>64 cobble) should not mask unproductive branch-mining loops.
+        var bulkCtx=new HashMap<String,Object>();
+        bulkCtx.put("self",Map.of("pickTier",2));
+        bulkCtx.put("active","idle");
+        bulkCtx.put("area","mine");
+        bulkCtx.put("inv",Map.of("cobblestone",100));
+        var bulkOpts=new ArrayList<>(List.of("mine:branch","mine:descend","mine:surface"));
+        var bulkMem=new Properties();
+        planner=new AdaptiveMemory();
+        planner.observe(bulkCtx,bulkOpts,bulkMem,0);
+        planner.chosen("mine:branch");
+        planner.completed(true);
+        bulkCtx.put("inv",Map.of("cobblestone",118));
+        bulkOpts=new ArrayList<>(List.of("mine:branch","mine:descend","mine:surface"));
+        planner.observe(bulkCtx,bulkOpts,bulkMem,20);
+        assert !bulkOpts.contains("mine:branch");
+
         System.out.println("Adaptive planning scenarios passed");
     }
 }
