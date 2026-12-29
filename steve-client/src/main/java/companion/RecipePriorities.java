@@ -6,6 +6,25 @@ import java.util.*;
  * A hint describes one recipe batch; it never grants a craft or bypasses live feasibility checks. */
 final class RecipePriorities {
     record Recipe(String output,List<List<String>> slots,int tier,int armor,boolean table) {}
+    record Conversion(String input,String output,int yield) {}
+    final List<Conversion> boards=new ArrayList<>();
+    record Batch(Conversion recipe,int held,int batches,int deficit) {
+        int produced() { return batches*recipe.yield(); }
+    }
+    Batch boardsFor(String output,int deficit,Map<String,Integer> bag,List<String> allowed) {
+        if(deficit<=0 || !allowed.contains("craft:"+output)) return null;
+        Batch best=null;
+        for(var recipe:boards) {
+            if(!output.equals(recipe.output) || recipe.yield<=0) continue;
+            int held=bag.getOrDefault(recipe.input,0);
+            if(held<=0) continue;
+            int count=Math.min(held,1+(deficit-1)/recipe.yield);
+            var batch=new Batch(recipe,held,count,deficit);
+            if(best==null || Math.min(deficit,batch.produced())>Math.min(deficit,best.produced()) ||
+                batch.produced()>=deficit && count<best.batches) best=batch;
+        }
+        return best;
+    }
     record Need(String output,int tier,int armor,int held,int missing,Map<String,Integer> reserved,
                 Map<String,Integer> deficits,boolean table) {}
     final Map<String,List<Recipe>> recipes=new HashMap<>();
