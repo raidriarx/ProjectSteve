@@ -1264,7 +1264,7 @@ final class Skills {
         public String project() { return "Ponder & plan"; }
         public boolean worldModifying() { return false; }
         public boolean canRun(SkillContext ctx) { return true; }
-        public boolean isSatisfied(SkillContext ctx) { return ctx.ticks-startTick>=2400; }
+        public boolean isSatisfied(SkillContext ctx) { return ctx.ticks-startTick>=4800; }
         public void onStart(SkillContext ctx) {
             ctx.nav.clear();
             startTick=ctx.ticks;

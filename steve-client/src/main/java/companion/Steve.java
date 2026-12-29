@@ -243,6 +243,9 @@ public final class Steve implements ClientModInitializer {
             if(!res.reflection().isBlank()) {
                 Journal.say("Long Think",res.reflection());
             }
+            if(!res.dreams().isEmpty()) {
+                Journal.say("Dream",res.dreams().get(0)+(res.curiosities().isEmpty()?"":"  |  Wondering: "+res.curiosities().get(0)));
+            }
             if(mindset!=null && mindset.activeBuild!=null && mindset.activeBuild!=prevBuild) {
                 Journal.say("Architect","Designed new build: "+mindset.activeBuild.name+" at ("+
                     mindset.activeBuild.anchorX+","+mindset.activeBuild.anchorY+","+mindset.activeBuild.anchorZ+").");

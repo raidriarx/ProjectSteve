@@ -252,7 +252,11 @@ public class BrainTest {
 
     private static void testMindsetAndLongThink() throws Exception {
         String raw="<think>I should move inland and build a cozy cabin with planks and cobble.</think>\n" +
-            "{\"reflection\":\"This meadow is flat and dry, great for a home.\",\"projectTitle\":\"Build Oak Cabin\"," +
+            "{\"reflection\":\"This quiet birch meadow feels like home already — I can picture smoke rising from a timber cabin overlooking the river.\",\"persona\":\"A patient woodland builder who loves warm birch architecture and exploring valleys.\"," +
+            "\"dreams\":[\"Build a riverside homestead and cliffside watchtower\",\"Explore deep caverns for diamonds\"]," +
+            "\"curiosities\":[\"What lies beyond the eastern ridge?\"]," +
+            "\"socialNote\":\"Can't wait to show rxdr the cabin once the roof is up.\"," +
+            "\"projectTitle\":\"Build Oak Cabin\"," +
             "\"phases\":[\"Gather oak logs\",\"Build cabin walls and roof\",\"Place bed and chests inside\"]," +
             "\"phaseIndex\":1,\"rules\":[\"Keep chests inside cabin\",\"Save iron for pickaxe and armor\"]," +
             "\"tuning\":{\"homeFocus\":85,\"buildFocus\":95,\"stationDiscipline\":95,\"ponderIntervalSec\":240}," +
@@ -262,6 +266,8 @@ public class BrainTest {
             "\"nextAction\":\"build:work\"}";
         var res=Mind.parsePonder(raw);
         assert res.reflection().contains("meadow");
+        assert res.persona().contains("woodland builder");
+        assert res.dreams().size()==2 && res.curiosities().size()==1 && res.socialNote().contains("rxdr");
         assert res.projectTitle().equals("Build Oak Cabin");
         assert res.phases().size()==3 && res.phaseIndex()==1;
         assert res.rules().size()==2;
@@ -348,6 +354,7 @@ public class BrainTest {
         assert reloaded.projectTitle.equals("Build Oak Cabin");
         assert reloaded.activeBuild!=null && reloaded.activeBuild.name.equals("Oak Cabin");
         assert reloaded.rules.contains("Keep chests inside cabin");
+        assert reloaded.persona.contains("woodland builder") && !reloaded.diary.isEmpty() && reloaded.socialNote.contains("rxdr");
 
         var ltReq=Mind.requestLongThink(Map.of("available",List.of("build:work","gather:logs","rest")),null);
         assert ltReq.uri().getPath().equals("/api/chat");

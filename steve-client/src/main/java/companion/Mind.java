@@ -52,25 +52,29 @@ final class Mind {
         OUTPUT JSON:
         - "goal": your current short multi-step objective (<=64 chars).
         - "action": exact string from "available".
-        - "journal": one concrete first-person sentence (<=110 chars), never repeating "avoidRepeating".
+        - "journal": one vivid, natural first-person sentence (<=110 chars) in your own human voice (matching your persona & mood — NOT robotic telemetry or coordinate readouts!), never repeating "avoidRepeating".
         - Include "speech" (<=120 chars reply to rxdr) ONLY when requested by the schema.
         """.formatted(BOT_NAME);
     }
 
     private static String longThinkSystemPrompt() {
         return """
-        You are %s in LONG THINK ("Ponder") mode — you have stopped to pause, look carefully at the world around you (your vision screenshot + 2D top-down terrain map + inventory + memory + recent trace), and think like a real human Minecraft player.
+        You are %s in deep LONG THINK ("Ponder") mode — you've paused in the world to breathe, look out across the landscape (your first-person screenshot + terrain map + recent memories + diary + inventory), and think freely like a REAL human Minecraft player, NOT a robot running a checklist.
 
-        Take your time, keep your internal thinking focused (under ~300 words), and then output valid JSON. You may freely reshape your OWN mind and behavior:
-        1. REFLECT honestly on what is actually working vs. what is messy or stuck (never hallucinate items you don't own!). Consult "playerMemory" (if present) for persistent world landmarks, past lessons, project dependencies, and social history with rxdr. playerMemory.craftedBefore records actual past crafts even if items were lost. Missing items can be replacements. Never describe them as your first. A recent failure does not erase earlier success.
-        2. PLAN a coherent multi-step project ("projectTitle", "phases", "phaseIndex") so your fast state works calmly toward meaningful milestones instead of ping-ponging every 10 seconds.
-        3. ALTER YOUR OWN BEHAVIOR by editing:
-           - "rules": up to 5 concise personal habits (e.g. "Keep chests and furnaces inside my cabin", "Save iron for iron pickaxe and armor before extra tools", "Mine inland away from water").
-           - "tuning": adjust any weights (0..100) you want: homeFocus, buildFocus, mineFocus, farmFocus, exploreFocus, cautionBias, stationDiscipline, ponderIntervalSec (60..600).
-        4. DESIGN ANYTHING YOU WANT TO BUILD ("blueprint", optional!):
+        Synthesize your own deep prior thoughts into valid JSON that evolves BOTH your inner life AND your practical next steps:
+        1. INNER LIFE & VOICE (be genuinely human, observant, imaginative, and grounded in what really happened — never hallucinate items you don't own!):
+           - "reflection": a rich, natural personal diary reflection (2-4 vivid sentences, <=480 chars) about what you see, how you feel about your journey/triumphs/close calls, what sparked your imagination, and why you're choosing your next direction.
+           - "persona": your evolving self-description, tastes, aesthetic style, fears, and personality (<=220 chars).
+           - "dreams": 1-3 big, inspiring multi-day creative or adventurous aspirations (architecture, exploration, mastery, surprises for rxdr — NOT mundane chores!).
+           - "curiosities": 1-3 genuine open wonders or questions about this world you want to discover.
+           - "socialNote": a warm, personal thought about what you'd like to tell, show, or do with rxdr next time they visit (<=180 chars).
+        2. GROUNDED PLAN & SELF-MODIFICATION:
+           - Consult "playerMemory" (landmarks, lessons, designBudget, craftedBefore — past crafts remain real history even if items were lost).
+           - Update "projectTitle", "phases", "phaseIndex", personal "rules" (up to 5 natural habits, not robotic alerts), and "tuning" (0..100 sliders + ponderIntervalSec 90..600).
+        3. DESIGN ANYTHING YOU WANT TO BUILD ("blueprint", optional!):
            - Check "playerMemory.designBudget" (if present) for your REAL block/log counts and conversion ratios so you design something you can realistically build!
            - Only output a "blueprint" when you want to start or revise a real build AND you are on/near a good dry flat site (if not on good flat inland ground yet, plan "build:scout" first!).
-           - You can build ANYTHING: a cozy plank-and-log cottage with windows/door/roof/bed/furnace/chest, a stone watchtower, a fenced wheat garden, a barn, a porch, a bridge, a minehead shelter, or a room expansion!
+           - You can build ANYTHING: a cozy plank-and-log cottage with windows/door/roof/bed/furnace/chest, a stone watchtower, a cozy tavern, a barn, a porch, a bridge, a minehead lodge, or a room expansion!
            - Keep footprints practical and human-scale (e.g. 5x5 to 9x9, 3 to 6 layers tall, <=13x13x10 max) using materials you can realistically gather/craft (e.g. oak_planks, birch_planks, oak_log, cobblestone, oak_door, torch, glass, oak_fence, crafting_table, furnace, chest, white_bed, dirt).
            - Format for "blueprint" (use composable 3D "ops" in relative [x,y,z] coords from [0,0,0] up to [12,9,12]):
              - "name": short build title
@@ -84,7 +88,7 @@ final class Mind {
                * {"op":"place","block":"furnace","at":[1,1,4]} (place door, torch, glass, furnace, chest, crafting_table, bed)
            - Leave "blueprint" null/omitted if you already have a good activeBuild in progress (finish what you started!) or aren't designing a new build right now. Set "abandonBuild": true ONLY if the current activeBuild is genuinely broken/flooded and should be scrapped.
            - Once "hasVerifiedShelter" is true (or "completedBuilds" already has a finished home), DO NOT keep rebuilding the same house on the same spot — and NEVER design a 3D wall/house blueprint just to "farm wheat" (actual wheat farming uses farm:till + farm:plant next to natural water, no bucket needed!). When food is low (hunger <= 12 and 0 meals), prioritize HUNTING & COOKING animals (hunt:* or move:explore to find animals) FIRST before any building or mining! Otherwise advance to sustainable food, sheep wool -> bed inside home, and deep inland mining (mine:descend -> raw_iron -> iron pickaxe, shield, iron armor -> diamonds).
-        5. Pick one exact "nextAction" from "available" to resume with after pondering.
+        4. Pick one exact "nextAction" from "available" to resume with after pondering.
 
         Return ONLY compact valid JSON matching the schema (no markdown, no extra whitespace).
         """.formatted(BOT_NAME);
@@ -95,6 +99,10 @@ final class Mind {
 
     record PonderResult(
         String reflection,
+        String persona,
+        List<String> dreams,
+        List<String> curiosities,
+        String socialNote,
         String projectTitle,
         List<String> phases,
         int phaseIndex,
@@ -103,10 +111,20 @@ final class Mind {
         Mindset.BuildBlueprint blueprint,
         boolean abandonBuild,
         String nextAction
-    ) {}
+    ) {
+        PonderResult(String reflection,String projectTitle,List<String> phases,int phaseIndex,
+                     List<String> rules,Map<String,Integer> tuning,Mindset.BuildBlueprint blueprint,
+                     boolean abandonBuild,String nextAction) {
+            this(reflection,"",List.of(),List.of(),"",projectTitle,phases,phaseIndex,rules,tuning,blueprint,abandonBuild,nextAction);
+        }
+    }
 
     private static final class RawPonder {
         String reflection;
+        String persona;
+        List<String> dreams;
+        List<String> curiosities;
+        String socialNote;
         String projectTitle;
         List<String> phases;
         Integer phaseIndex;
@@ -126,12 +144,17 @@ final class Mind {
     }
 
     static String clean(String value) {
+        return clean(value,240);
+    }
+
+    static String clean(String value,int maxLen) {
         String s=Objects.toString(value,"")
             .replace('\u2018','\'').replace('\u2019','\'')
             .replace('\u201C','"').replace('\u201D','"')
             .replace('\u2014','-').replace('\u2013','-')
             .replaceAll("[\\p{Cntrl}§]"," ").replaceAll("\\s+"," ").strip();
-        return s.startsWith("/") || s.length()>240?"":s;
+        if(s.startsWith("/")) return "";
+        return s.length()>maxLen?s.substring(0,maxLen).strip():s;
     }
 
     static boolean similar(String a,String b) {
@@ -178,18 +201,24 @@ final class Mind {
     static PonderResult parsePonder(String rawText) {
         String json=extractJson(rawText);
         var raw=JSON.fromJson(json,RawPonder.class);
-        if(raw==null) return new PonderResult("","","".isEmpty()?List.of():List.of(),0,List.of(),Map.of(),null,false,"continue");
-        String refl=clean(raw.reflection);
-        String title=clean(raw.projectTitle);
+        if(raw==null) return new PonderResult("","",List.of(),List.of(),"","",List.of(),0,List.of(),Map.of(),null,false,"continue");
+        String refl=clean(raw.reflection,520);
+        String persona=clean(raw.persona,240);
+        var dreams=new ArrayList<String>();
+        if(raw.dreams!=null) for(String d:raw.dreams) { String c=clean(d,160); if(!c.isBlank()) dreams.add(c); }
+        var curiosities=new ArrayList<String>();
+        if(raw.curiosities!=null) for(String q:raw.curiosities) { String c=clean(q,140); if(!c.isBlank()) curiosities.add(c); }
+        String social=clean(raw.socialNote,200);
+        String title=clean(raw.projectTitle,80);
         var phases=new ArrayList<String>();
-        if(raw.phases!=null) for(String p:raw.phases) { String c=clean(p); if(!c.isBlank()) phases.add(c); }
+        if(raw.phases!=null) for(String p:raw.phases) { String c=clean(p,100); if(!c.isBlank()) phases.add(c); }
         var rules=new ArrayList<String>();
-        if(raw.rules!=null) for(String r:raw.rules) { String c=clean(r); if(!c.isBlank()) rules.add(c); }
+        if(raw.rules!=null) for(String r:raw.rules) { String c=clean(r,120); if(!c.isBlank()) rules.add(c); }
         int idx=raw.phaseIndex!=null?raw.phaseIndex:0;
         var tuning=raw.tuning!=null?new LinkedHashMap<>(raw.tuning):new LinkedHashMap<String,Integer>();
-        String next=clean(raw.nextAction);
+        String next=clean(raw.nextAction,64);
         if(next.isBlank()) next="continue";
-        return new PonderResult(refl,title,phases,idx,rules,tuning,raw.blueprint,Boolean.TRUE.equals(raw.abandonBuild),next);
+        return new PonderResult(refl,persona,dreams,curiosities,social,title,phases,idx,rules,tuning,raw.blueprint,Boolean.TRUE.equals(raw.abandonBuild),next);
     }
 
     private static String extractJson(String rawText) {
@@ -266,7 +295,7 @@ final class Mind {
                 String thinking=msgObj!=null && msgObj.has("thinking")?msgObj.get("thinking").getAsString():"";
                 long ms1=result.has("total_duration")?result.get("total_duration").getAsLong()/1_000_000L:0L;
                 String combined=(!content.isBlank()?content:thinking);
-                if(combined.length()>2200) combined=combined.substring(combined.length()-2200);
+                if(combined.length()>4200) combined=combined.substring(combined.length()-4200);
                 var req2=requestLongThink(context,null,false,combined);
                 return HTTP.sendAsync(req2,HttpResponse.BodyHandlers.ofString()).thenApply(r2->{
                     if(r2.statusCode()!=200) throw new IllegalStateException("Ollama LongThink synthesize HTTP "+r2.statusCode());
@@ -281,21 +310,23 @@ final class Mind {
             });
     }
 
-    /** Stage 1 freeform reflection request: Vision + 2D map + think:true without schema bottleneck. */
+    /** Stage 1 deep freeform human contemplation: Vision + landscape + diary + think:true without rushing or checklist jargon. */
     static HttpRequest requestLongThinkReflect(Map<String,Object> context,byte[] frame) {
-        String sys="You are "+BOT_NAME+", a human-like Minecraft player pausing to ponder. " +
-            "Look at your screenshot, 2D terrainMap, inventory, playerMemory (landmarks, lessons, designBudget), and current mindset. " +
-            "In 150-250 words, reflect honestly on: (1) what you see and what's working or messy, (2) your multi-step project plan, " +
-            "(3) any habits/rules or focus sliders (homeFocus/buildFocus/mineFocus/farmFocus/stationDiscipline) you want to adjust, " +
-            "(4) if you have no activeBuild and need a new structure on a good dry site (don't rebuild a home you already finished — advance to food/farm, wool/bed, and deep iron mining instead!), what structure fits your designBudget, and (5) your exact nextAction from available.";
+        String sys="You are "+BOT_NAME+", a real, thoughtful, imaginative Minecraft player taking a quiet, unhurried pause to look out over the world and think deeply — NOT a robot rattling off a task list. " +
+            "Look at your first-person screenshot, your 2D terrainMap, your recent diary, your inventory, and your memories of this world and your friend rxdr. " +
+            "Take your time and think deeply across these layers:\n" +
+            "1. EXPERIENCE & ATMOSPHERE: What does the place around you actually look and feel like right now? How are you feeling about your journey so far — the close calls, small victories, frustrations, and the story of your life in this world?\n" +
+            "2. IDENTITY, CURIOSITY & DREAMS: Who are you becoming as a player? What architectural styles, landscapes, or adventures excite you? What genuine mysteries or horizons are you curious about (beyond mundane chores)? What big multi-day dreams do you want to work toward, and what would you love to show or tell rxdr next time they visit?\n" +
+            "3. HONEST SELF-CRITIQUE & CREATIVE VISION: Stepping back like a real human player, are you getting tunnel-visioned on anything silly or repetitive? What would genuinely make life here richer, safer, more beautiful, or more adventurous?\n" +
+            "4. GROUNDED NEXT CHAPTER: Grounded strictly in your real inventory, hunger/health, and playerMemory (never invent items you don't own!), decide your next project chapter, personal habits/rules, focus sliders (homeFocus/buildFocus/mineFocus/farmFocus/exploreFocus/stationDiscipline), whether to keep/abandon/imagine a build within designBudget, and the exact nextAction from available to resume with.";
         var system=Map.of("role","system","content",sys);
         Map<String,Object> user=new LinkedHashMap<>(Map.of("role","user","content",JSON.toJson(context)));
         if(frame!=null) user.put("images",List.of(Base64.getEncoder().encodeToString(frame)));
         var options=new LinkedHashMap<String,Object>();
-        options.put("num_ctx",4096);
-        options.put("num_predict",850);
-        options.put("temperature",0.6);
-        options.put("repeat_penalty",1.12);
+        options.put("num_ctx",6144);
+        options.put("num_predict",2400);
+        options.put("temperature",0.72);
+        options.put("repeat_penalty",1.10);
         var body=new LinkedHashMap<String,Object>();
         body.put("model",THINK_MODEL);
         body.put("keep_alive","15m");
@@ -304,7 +335,7 @@ final class Mind {
         body.put("messages",List.of(system,user));
         body.put("options",options);
         return HttpRequest.newBuilder(ENDPOINT)
-            .timeout(Duration.ofSeconds(90))
+            .timeout(Duration.ofSeconds(180))
             .header("Content-Type","application/json")
             .POST(HttpRequest.BodyPublishers.ofString(JSON.toJson(body)))
             .build();
@@ -329,9 +360,9 @@ final class Mind {
         if(frame!=null) user.put("images",List.of(Base64.getEncoder().encodeToString(frame)));
         var prefix=Map.of("role","assistant","content","<think>\n\n</think>\n\n");
         var options=new LinkedHashMap<String,Object>();
-        options.put("num_ctx",4096);
+        options.put("num_ctx",6144);
         options.put("num_predict",380);
-        options.put("temperature",0.35);
+        options.put("temperature",0.45);
         options.put("repeat_penalty",1.15);
         var body=new LinkedHashMap<String,Object>();
         body.put("model",MODEL);
@@ -377,7 +408,11 @@ final class Mind {
         );
 
         var props=new LinkedHashMap<String,Object>();
-        props.put("reflection",Map.of("type","string","maxLength",220));
+        props.put("reflection",Map.of("type","string","maxLength",520));
+        props.put("persona",Map.of("type","string","maxLength",240));
+        props.put("dreams",Map.of("type","array","items",Map.of("type","string","maxLength",160),"minItems",1,"maxItems",3));
+        props.put("curiosities",Map.of("type","array","items",Map.of("type","string","maxLength",140),"minItems",1,"maxItems",3));
+        props.put("socialNote",Map.of("type","string","maxLength",200));
         props.put("projectTitle",Map.of("type","string","maxLength",72));
         props.put("phases",Map.of("type","array","items",Map.of("type","string","maxLength",80),"minItems",1,"maxItems",6));
         props.put("phaseIndex",Map.of("type","integer","minimum",0,"maximum",5));
@@ -390,7 +425,7 @@ final class Mind {
         var schema=Map.of(
             "type","object",
             "properties",props,
-            "required",List.of("reflection","projectTitle","phases","phaseIndex","rules","tuning","abandonBuild","nextAction")
+            "required",List.of("reflection","persona","dreams","curiosities","socialNote","projectTitle","phases","phaseIndex","rules","tuning","abandonBuild","nextAction")
         );
 
         var system=Map.of("role","system","content",longThinkSystemPrompt());
@@ -401,10 +436,10 @@ final class Mind {
         Map<String,Object> user=new LinkedHashMap<>(Map.of("role","user","content",userPayload));
         if(frame!=null) user.put("images",List.of(Base64.getEncoder().encodeToString(frame)));
         var options=new LinkedHashMap<String,Object>();
-        options.put("num_ctx",4096);
-        options.put("num_predict",enableThink?1400:2200);
-        options.put("temperature",enableThink?0.55:0.3);
-        options.put("repeat_penalty",1.12);
+        options.put("num_ctx",6144);
+        options.put("num_predict",enableThink?2200:2600);
+        options.put("temperature",enableThink?0.65:0.35);
+        options.put("repeat_penalty",1.10);
         var body=new LinkedHashMap<String,Object>();
         body.put("model",THINK_MODEL);
         body.put("keep_alive","15m");
@@ -416,7 +451,7 @@ final class Mind {
         body.put("messages",msgs);
         body.put("options",options);
         return HttpRequest.newBuilder(ENDPOINT)
-            .timeout(Duration.ofSeconds(120))
+            .timeout(Duration.ofSeconds(150))
             .header("Content-Type","application/json")
             .POST(HttpRequest.BodyPublishers.ofString(JSON.toJson(body)))
             .build();

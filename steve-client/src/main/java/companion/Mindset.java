@@ -318,6 +318,18 @@ final class Mindset {
         "Avoid digging mines under oceans or flooded coastal cliffs."
     ));
     String reflection="";
+    String persona="A curious, creative pioneer learning this land — appreciating cozy timber-and-stone craftsmanship, scenic views, and the thrill of exploring the unknown.";
+    List<String> dreams=new ArrayList<>(List.of(
+        "Turn this hillside into a real, lived-in homestead with a warm house, riverside farm, and lookout tower",
+        "Venture into deep caverns for iron and diamonds and forge gear I'm proud of",
+        "Build something memorable to show rxdr when they visit"
+    ));
+    List<String> curiosities=new ArrayList<>(List.of(
+        "What lies beyond the ridge and across the river?",
+        "Where do herds of sheep and cows graze in the nearby valleys?"
+    ));
+    String socialNote="Hope rxdr visits soon so I can share stories from the valley and show what I've been building.";
+    List<String> diary=new ArrayList<>();
     Tuning tuning=new Tuning();
     BuildBlueprint activeBuild;
     List<String> completedBuilds=new ArrayList<>();
@@ -369,7 +381,20 @@ final class Mindset {
         rules.removeIf(s->s==null || s.isBlank());
         if(rules.size()>5) rules=new ArrayList<>(rules.subList(0,5));
         if(reflection==null) reflection="";
-        if(reflection.length()>220) reflection=reflection.substring(0,220).strip();
+        if(reflection.length()>520) reflection=reflection.substring(0,520).strip();
+        if(persona==null || persona.isBlank()) persona="A curious, creative player exploring this world and shaping a place to call home.";
+        if(persona.length()>240) persona=persona.substring(0,240).strip();
+        if(dreams==null) dreams=new ArrayList<>();
+        dreams.removeIf(s->s==null || s.isBlank());
+        if(dreams.size()>3) dreams=new ArrayList<>(dreams.subList(0,3));
+        if(curiosities==null) curiosities=new ArrayList<>();
+        curiosities.removeIf(s->s==null || s.isBlank());
+        if(curiosities.size()>3) curiosities=new ArrayList<>(curiosities.subList(0,3));
+        if(socialNote==null) socialNote="";
+        if(socialNote.length()>200) socialNote=socialNote.substring(0,200).strip();
+        if(diary==null) diary=new ArrayList<>();
+        diary.removeIf(s->s==null || s.isBlank());
+        if(diary.size()>6) diary=new ArrayList<>(diary.subList(diary.size()-6,diary.size()));
         if(tuning==null) tuning=new Tuning();
         tuning.clamp();
         if(completedBuilds==null) completedBuilds=new ArrayList<>();
@@ -390,7 +415,17 @@ final class Mindset {
         if(res==null) return;
         lastPonderSec=nowSec;
         ponderCount++;
-        if(res.reflection()!=null && !res.reflection().isBlank()) reflection=res.reflection();
+        if(res.reflection()!=null && !res.reflection().isBlank()) {
+            reflection=res.reflection();
+            if(diary==null) diary=new ArrayList<>();
+            if(diary.isEmpty() || !Mind.similar(diary.get(diary.size()-1),reflection)) {
+                diary.add(reflection);
+            }
+        }
+        if(res.persona()!=null && !res.persona().isBlank()) persona=res.persona();
+        if(res.dreams()!=null && !res.dreams().isEmpty()) dreams=new ArrayList<>(res.dreams());
+        if(res.curiosities()!=null && !res.curiosities().isEmpty()) curiosities=new ArrayList<>(res.curiosities());
+        if(res.socialNote()!=null && !res.socialNote().isBlank()) socialNote=res.socialNote();
         if(res.projectTitle()!=null && !res.projectTitle().isBlank()) projectTitle=res.projectTitle();
         if(res.phases()!=null && !res.phases().isEmpty()) {
             phases=new ArrayList<>(res.phases());
@@ -444,9 +479,12 @@ final class Mindset {
         save();
     }
 
-    /** Compact view injected into Fast State so tactical decisions stay aligned with Long Think. */
+    /** Compact view injected into Fast State so tactical decisions carry Alden's voice, dreams, and plan. */
     Map<String,Object> toFastMap(Map<String,Object> buildProgress) {
         var m=new LinkedHashMap<String,Object>();
+        if(persona!=null && !persona.isBlank()) m.put("persona",persona);
+        if(dreams!=null && !dreams.isEmpty()) m.put("dream",dreams.get(0));
+        if(curiosities!=null && !curiosities.isEmpty()) m.put("curiosity",curiosities.get(0));
         m.put("project",projectTitle);
         m.put("phase",(phaseIndex+1)+"/"+phases.size()+": "+currentPhase());
         if(!rules.isEmpty()) m.put("rules",List.copyOf(rules));
@@ -457,9 +495,14 @@ final class Mindset {
         return m;
     }
 
-    /** Full view shown to Long Think so it can reflect on and edit its own plan, habits, tuning, and blueprint. */
+    /** Full inner world + plan shown to Long Think so Alden can genuinely evolve as a person & player. */
     Map<String,Object> toLongThinkMap(Map<String,Object> buildProgress) {
         var m=new LinkedHashMap<String,Object>();
+        if(persona!=null && !persona.isBlank()) m.put("persona",persona);
+        if(dreams!=null && !dreams.isEmpty()) m.put("dreams",List.copyOf(dreams));
+        if(curiosities!=null && !curiosities.isEmpty()) m.put("curiosities",List.copyOf(curiosities));
+        if(socialNote!=null && !socialNote.isBlank()) m.put("socialNote",socialNote);
+        if(diary!=null && !diary.isEmpty()) m.put("recentDiary",List.copyOf(diary.subList(Math.max(0,diary.size()-3),diary.size())));
         m.put("projectTitle",projectTitle);
         m.put("phases",List.copyOf(phases));
         m.put("phaseIndex",phaseIndex);
