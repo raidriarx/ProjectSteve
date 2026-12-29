@@ -71,6 +71,9 @@ final class Journal {
         data.put("position",p.getBlockPos().toShortString());
         data.put("health",Math.ceil(p.getHealth()));
         data.put("food",p.getHungerManager().getFoodLevel());
+        data.put("edible",Combat.countSafeFood(p));
+        data.put("edibleNutrition",Combat.totalSafeNutrition(p));
+        data.put("rawFood",RecipeEngine.countSmeltableFood(c));
         data.put("boredom",b.boredom);
         data.put("joy",b.joy);
         data.put("inventory",inventory);

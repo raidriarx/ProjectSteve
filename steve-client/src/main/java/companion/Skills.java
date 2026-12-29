@@ -587,14 +587,19 @@ final class Skills {
             invBefore=totalInvCount(ctx);
             bestDist=prey!=null?ctx.c.player.distanceTo(prey):Double.POSITIVE_INFINITY;
             ctx.nav.clear();
-            ctx.intent(project(),"Hunting "+(prey!=null?prey.getType().getName().getString().toLowerCase(Locale.ROOT):query)+".");
+            String species=prey!=null?prey.getType().getName().getString().toLowerCase(Locale.ROOT):query;
+            if(prey!=null) System.out.println("HUNT start "+species+" dist="+Math.round(bestDist)+"m at "+prey.getBlockPos().toShortString());
+            ctx.intent(project(),"Hunting "+species+".");
         }
         public Status tick(SkillContext ctx) {
             var p=ctx.c.player;
             if(prey==null) { failReason="no_prey"; return Status.FAILED; }
             if(!prey.isAlive()) {
                 // Minecraft mob drops spawn at end of the 20-tick death animation! Wait at killPos, then collect all drops cleanly.
-                if(killPos==null) killPos=prey.getPos();
+                if(killPos==null) {
+                    killPos=prey.getPos();
+                    System.out.println("HUNT kill "+prey.getType().getName().getString().toLowerCase(Locale.ROOT)+" after "+chaseTicks+"t at "+prey.getBlockPos().toShortString());
+                }
                 pickupTicks++;
                 var drops=ctx.c.world.getEntitiesByClass(ItemEntity.class,p.getBoundingBox().expand(8.5),e->e.isAlive());
                 if(!drops.isEmpty()) {
@@ -607,40 +612,50 @@ final class Skills {
                     if(p.getPos().distanceTo(killPos)>1.4) Walk.moveToward(ctx.c,killPos,false);
                     return Status.RUNNING;
                 }
-                if(totalInvCount(ctx)>invBefore || sawDrops) return Status.SUCCEEDED;
+                if(totalInvCount(ctx)>invBefore || sawDrops) {
+                    System.out.println("HUNT collected drops invDelta="+(totalInvCount(ctx)-invBefore));
+                    return Status.SUCCEEDED;
+                }
                 failReason="no_pickup";
+                System.out.println("HUNT fail reason="+failReason);
                 return Status.FAILED;
             }
             if(prey.getHealth()<startPreyHp-0.1f) dealtDamage=true;
             killPos=prey.getPos();
             if(++chaseTicks>1000) {
                 failReason=dealtDamage?"damage_without_kill":"timeout";
+                System.out.println("HUNT fail reason="+failReason+" dist="+Math.round(p.distanceTo(prey))+"m hp="+prey.getHealth());
                 return Status.FAILED;
             }
             double dist=p.distanceTo(prey);
             if(p.canSee(prey)) unseenTicks=0;
             else if(++unseenTicks>200 && dist>16.0) {
                 failReason=dealtDamage?"damage_without_kill":"lost_sight";
+                System.out.println("HUNT fail reason="+failReason+" dist="+Math.round(dist)+"m");
                 return Status.FAILED;
             }
             if(dist<bestDist-1.5) { bestDist=dist; staleTicks=0; }
             else if(++staleTicks>180) {
                 failReason=dealtDamage?"damage_without_kill":"unreachable";
+                System.out.println("HUNT fail reason="+failReason+" dist="+Math.round(dist)+"m best="+Math.round(bestDist)+"m");
                 return Status.FAILED;
             }
             ctx.label("Hunting "+prey.getType().getName().getString().toLowerCase(Locale.ROOT)+" ("+Math.round(dist)+"m)");
             int w=Combat.findBestWeapon(p,arch);
             if(w>=0) p.getInventory().selectedSlot=w;
             Walk.face(ctx.c,prey.getEyePos());
-            if(dist<3.3) {
+            // Only swing strictly within Minecraft server's 3.0m eye-to-box reach (<=2.85m feet) so swings never whiff!
+            if(dist<2.85 && p.canSee(prey)) {
                 staleTicks=0;
                 navFails=0;
                 if(p.getAttackCooldownProgress(0)>=0.92f) {
                     ctx.c.interactionManager.attackEntity(p,prey);
                     p.swingHand(Hand.MAIN_HAND);
+                    if(!dealtDamage) System.out.println("HUNT first_strike "+prey.getType().getName().getString().toLowerCase(Locale.ROOT)+" dist="+String.format(Locale.ROOT,"%.1f",dist));
                     dealtDamage=true;
                 }
-                Walk.moveToward(ctx.c,prey.getPos(),true);
+                if(dist>1.6) Walk.moveToward(ctx.c,prey.getPos(),true);
+                if(p.horizontalCollision && p.isOnGround()) ctx.c.options.jumpKey.setPressed(true);
                 return Status.RUNNING;
             }
             // Close-range line-of-sight pursuit: sprint directly after panicked sheep/cows/chickens so A* replans don't lag!
