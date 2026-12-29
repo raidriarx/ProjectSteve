@@ -120,6 +120,45 @@ final class BrainTestExperience {
         testPerchExit();
         testSurvival();
         testRecipes();
+        var travel=new ExperienceBook();
+        var origin=new ExperienceBook.Point("overworld",42,83,-30);
+        var standing=new ActionHistory.Snapshot(origin,Map.of("wheat_seeds",3),20,20);
+        for(int i=0;i<6;i++) {
+            travel.history.begin("move:camp",standing);
+            travel.history.finish("move:camp",standing,true,16);
+        }
+        var actions=new ArrayList<>(List.of("move:camp","farm:till","farm:seeds","ponder"));
+        var situation=new ProjectAdvisor.Situation(origin,16,20,20,0,2,0,false,false,70,30,false,false);
+        var work=new ExperienceBook();
+        work.lessons.add(new ExperienceBook.Lesson(origin.cell(),"build:work",-3,16));
+        int[] matching={113,119,119,117,119};
+        for(int i=0;i<matching.length;i++) {
+            var next=new ProjectAdvisor(work,situation,new ArrayList<>(List.of("build:work","continue")));
+            Map<String,Object> view=Map.of("mindset",Map.of("activeBuild",
+                Map.of("name","Platform","anchor","28,73,-35","progress",matching[i]+"/378 (31%)")));
+            next.observeBuild(view,42);
+            var result=next.plan("rxdr",false);
+            assert result.containsKey("blueprint")==(i==1);
+            assert result.toString().contains("build:work failed repeatedly")==(i!=1);
+        }
+        var review=new ProjectAdvisor(travel,situation,actions);
+        review.projectReview("Store wheat seeds in chest at home base","",3,false);
+        var prompt=new LinkedHashMap<String,Object>();
+        prompt.put("goal",Map.of("text","Store wheat seeds"));
+        review.reconcileGoal(prompt);
+        assert prompt.toString().contains("stale=true");
+        prompt.put("goal",Map.of("text","Plant seeds"));
+        review.reconcileGoal(prompt);
+        assert prompt.toString().contains("Plant seeds");
+        var advised=review.plan("rxdr",false);
+        assert actions.getFirst().equals("farm:till") && !actions.contains("move:camp");
+        assert advised.containsKey("blockedObjective");
+        assert !travel.history.stalledTravel("move:camp","nether",16);
+        travel.history.begin("move:explore",standing);
+        travel.history.finish("move:explore",new ActionHistory.Snapshot(new ExperienceBook.Point("overworld",6,71,-30),
+            standing.bag(),20,19),true,16);
+        assert !travel.history.stalledTravel("move:camp","overworld",16);
+        System.out.println("Camp retry and planting priorities passed");
         var stations=new ExperienceBook();
         var above=new ExperienceBook.Point("surface",22,74,-18);
         var below=new ExperienceBook.Point("surface",53,61,-51);
@@ -142,6 +181,7 @@ final class BrainTestExperience {
         stations.unstable.clear();
         assert stations.nearby(here).stream().anyMatch(l->l.at().equals(leaves));
         var progress=new ProjectProgress();
+        progress.construction("Lodge","24,74,-15",0,27);
         for(int i=0;i<8;i++) progress.finished(i%2==0?"craft:stick":"gather:logs");
         assert progress.repetitive().size()==2;
         progress.construction("Lodge","24,74,-15",3,27);
@@ -149,7 +189,9 @@ final class BrainTestExperience {
         progress.finished("build:work");
         progress.construction("Lodge","24,74,-15",3,27);
         assert progress.attempts==1;
-        progress.construction("Lodge","24,74,-15",27,27);
+        assert progress.construction("Lodge","24,74,-15",23,378)==0;
+        assert progress.attempts==1;
+        assert progress.construction("Lodge","24,74,-15",27,27)==24;
         assert progress.achievements.isEmpty();
         progress.confirm("Lodge","24,74,-15",26,27,true,true);
         progress.confirm("Lodge","24,74,-15",27,27,true,false);

@@ -78,6 +78,44 @@ final class ProjectAdvisor {
         } else if(newTier>s.tier) offer(action,92,"upgrade harvest tier "+s.tier+" to "+newTier);
         else if(protection>0) offer(action,Math.min(91,82+protection),"improve protection");
     }
+    private boolean advancing;
+    void observeBuild(Map<String,Object> context,int design) {
+        if(!(context.get("mindset") instanceof Map<?,?> state &&
+            state.get("activeBuild") instanceof Map<?,?> build &&
+            build.get("progress") instanceof String text)) return;
+        var counts=java.util.regex.Pattern.compile("^([0-9]{1,6})/([0-9]{1,6})").matcher(text);
+        if(!counts.find()) return;
+        String site=s.here.dimension()+" "+build.get("anchor")+" #"+design;
+        int gain=book.progress.construction(String.valueOf(build.get("name")),site,
+                Integer.parseInt(counts.group(1)),Integer.parseInt(counts.group(2)));
+        advancing=gain>0;
+        if(advancing) report.put("blueprint","+"+gain+" matching blocks above previous best. Completion still requires verification.");
+    }
+    void reconcileGoal(Map<String,Object> context) {
+        if(report.containsKey("blockedObjective") && context.get("goal") instanceof Map<?,?> goal &&
+           seedStorage(String.valueOf(goal.get("text"))) && !s.addressed)
+            context.put("goal",Map.of("text","Replan around current activity and available resources","stale",true));
+    }
+    private static boolean seedStorage(String objective) {
+        String text=objective.toLowerCase(Locale.ROOT);
+        return text.contains("seed") && (text.contains("store") || text.contains("deposit") || text.contains("chest"));
+    }
+    void projectReview(String phase,String goal,int seeds,boolean protectedFromWeather) {
+        if(seedStorage(phase) || seedStorage(goal)) {
+            report.put("blockedObjective","Storage keeps seeds in inventory. Revise that phase. Plantable seeds carried: "+seeds);
+            if(seeds>0 && s.meals<2) {
+                offer("farm:plant",100,"use carried seeds");
+                offer("farm:till",96,"prepare irrigated soil");
+            }
+            offer("ponder",85,"replace unsupported storage goal");
+        }
+        if(!s.addressed && s.hp>9 && s.food>8 && (!s.night || protectedFromWeather)
+           && book.history.stalledTravel("move:camp",s.here.dimension(),s.day)) {
+            report.put("route","Repeated camp trips stalled. Change position or activity first.");
+            if(allowed.stream().anyMatch(a->!Set.of("move:camp","continue","rest","ponder").contains(a)))
+                allowed.remove("move:camp");
+        }
+    }
     void survival(RecipePriorities index,Map<String,Integer> bag,boolean hasBed) {
         boolean low=s.meals<2 || s.food<=14;
         var meal=index.meal(bag,allowed);
@@ -198,7 +236,7 @@ final class ProjectAdvisor {
             offer("inspect",58,"investigate something interesting");
         }
         // Escalate only when several independent strategies keep failing in this same area.
-        var failed=book.lessons.stream().filter(l->l.cell().equals(s.here.cell()) && l.balance()<=-3 &&
+        var failed=book.lessons.stream().filter(l->!(advancing && l.action().equals("build:work")) && l.cell().equals(s.here.cell()) && l.balance()<=-3 &&
             s.day>=l.day() && s.day-l.day()<=1).map(ExperienceBook.Lesson::action).toList();
         if(!s.addressed && failed.size()>=2 && book.progress.attempts>=12) {
             report.put("failedHere",failed.stream().limit(4).toList());
@@ -222,7 +260,7 @@ final class ProjectAdvisor {
                 if(repeat.contains(a) && score<70 && (a.startsWith("craft:") || a.startsWith("gather:"))) {
                     score-=45; cautions.add(a+" repeated; check stock against project needs");
                 }
-                if(learned<=-2) { score-=95; cautions.add(a+" failed repeatedly here"); }
+                if(learned<=-2 && !(advancing && a.equals("build:work"))) { score-=95; cautions.add(a+" failed repeatedly here"); }
                 if(a.equals("move:death_loot") && danger.isPresent() && vulnerable) {
                     score-=90; cautions.add("unsafe loot recovery");
                 }

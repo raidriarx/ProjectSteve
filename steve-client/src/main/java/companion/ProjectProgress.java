@@ -23,15 +23,17 @@ final class ProjectProgress {
         attempts=0;
         recent.clear();
     }
-    void construction(String name,String anchor,int done,int total) {
-        if(total<=0 || done<0 || done>total) return;
-        String key=name+" @ "+anchor;
-        if(done>bestBuild.getOrDefault(key,0)) {
-            attempts=0; recent.clear();
+    int construction(String name,String anchor,int done,int total) {
+        if(total<=0 || done<0 || done>total) return 0;
+        String key=name+" @ "+anchor+"/"+total;
+        Integer previous=bestBuild.get(key);
+        if(previous==null || done>previous) {
+            if(previous!=null) { attempts=0; recent.clear(); }
             bestBuild.put(key,done);
             if(bestBuild.size()>16) bestBuild.remove(bestBuild.keySet().iterator().next());
-
+            return previous==null?0:done-previous;
         }
+        return 0;
     }
     static boolean canConfirm(int done,int total,boolean home,boolean habitable) {
         return total>=8 && done==total && (!home || habitable);

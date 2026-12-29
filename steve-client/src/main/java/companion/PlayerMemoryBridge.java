@@ -284,6 +284,11 @@ final class PlayerMemoryBridge {
         }
         advisor.deferDuplicates(newSite || mindset!=null && mindset.activeBuild!=null,
             mindset!=null && mindset.tuning!=null && mindset.tuning.stationDiscipline<60);
+        advisor.projectReview(book.phase,b.memory.getProperty("goal",""),skills.ctx.countPlantableSeeds(),
+            Boolean.TRUE.equals(context.get("hasVerifiedShelter")) && skills.ctx.campDistance()>=0 && skills.ctx.campDistance()<=4);
+        if(mindset!=null && mindset.activeBuild!=null)
+            advisor.observeBuild(context,Objects.hash(mindset.activeBuild.palette,mindset.activeBuild.layers));
+        advisor.reconcileGoal(context);
         var report=advisor.plan("rxdr",context.containsKey("terrainMap"));
         if(mindset!=null && mindset.hasScoutedSite) {
             String siteName=mindset.siteX+","+mindset.siteY+","+mindset.siteZ;
@@ -291,12 +296,6 @@ final class PlayerMemoryBridge {
                 book.progress.lastSite=siteName;
                 book.progress.milestone("scouted "+siteName);
             }
-        }
-        if(context.get("mindset") instanceof Map<?,?> state && state.get("activeBuild") instanceof Map<?,?> build &&
-           build.get("progress") instanceof String text) {
-            var counts=java.util.regex.Pattern.compile("^(\\d+)/(\\d+)").matcher(text);
-            if(counts.find()) book.progress.construction(String.valueOf(build.get("name")),String.valueOf(build.get("anchor")),
-                Integer.parseInt(counts.group(1)),Integer.parseInt(counts.group(2)));
         }
         if(context.containsKey("terrainMap")) {
             var blocks=new HashMap<String,Integer>();

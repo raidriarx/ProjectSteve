@@ -39,6 +39,20 @@ final class ActionHistory {
         if(episodes.size()>64) episodes.removeLast();
     }
 
+    // Previous builds called partial paths successful. A stationary replay cannot be a useful trip.
+    boolean stalledTravel(String key,String dimension,long day) {
+        int stalls=0;
+        for(var e:episodes.stream().limit(6).toList()) {
+            if(e.day>day || e.day<day-1 || !dimension.equals(e.dimension)) break;
+            if(!key.equals(e.action)) {
+                if(e.succeeded && !e.changes.equals("no measured travel or item change")) break;
+                continue;
+            }
+            if(e.succeeded && !e.changes.equals("no measured travel or item change")) break;
+            if(++stalls>=3) return true;
+        }
+        return false;
+    }
     Map<String,String> recall(String dimension,List<String> allowed,boolean ponder) {
         var result=new LinkedHashMap<String,String>();
         for(var e:episodes) {

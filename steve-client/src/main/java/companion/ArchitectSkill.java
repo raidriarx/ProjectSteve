@@ -23,7 +23,7 @@ final class ArchitectSkill implements Skill {
     private BlockPos currentCell;
     private boolean currentIsClear;
     private Item currentItem;
-    private int actionsDone, maxActions, retries, replans;
+    private int actionsDone, maxActions, retries, clearTicks, replans;
     private final Set<BlockPos> passSkipped=new HashSet<>();
 
     ArchitectSkill(String mode) {
@@ -50,7 +50,7 @@ final class ArchitectSkill implements Skill {
 
     public void onStart(SkillContext ctx) {
         scoutGoal=null; currentCell=null; currentItem=null; currentIsClear=false;
-        actionsDone=0; maxActions=20; retries=0; replans=0;
+        actionsDone=0; maxActions=20; retries=0; clearTicks=0; replans=0;
         passSkipped.clear();
         ctx.nav.clear();
         if("scout".equals(mode)) {
@@ -159,6 +159,7 @@ final class ArchitectSkill implements Skill {
             currentIsClear=next.clear;
             currentItem=next.item;
             retries=0;
+            clearTicks=0;
             ctx.nav.clear();
         }
 
@@ -224,10 +225,20 @@ final class ArchitectSkill implements Skill {
 
         ctx.nav.clear();
         if(currentIsClear) {
+            if(st.getHardness(w,currentCell)<0 || SkillContext.isStationBlock(st)) {
+                passSkipped.add(currentCell);
+                currentCell=null;
+                return Status.RUNNING;
+            }
+            if(++clearTicks>90) {
+                passSkipped.add(currentCell);
+                currentCell=null;
+                return Status.RUNNING;
+            }
             ctx.selectBestToolFor(st);
             ctx.label("Clearing site for "+bp.name);
             Walk.face(ctx.c,currentCell.toCenterPos());
-            if(ctx.c.crosshairTarget instanceof BlockHitResult hit && (hit.getBlockPos().equals(currentCell) || w.getBlockState(hit.getBlockPos()).isReplaceable())) {
+            if(ctx.c.crosshairTarget instanceof BlockHitResult hit && hit.getBlockPos().equals(currentCell)) {
                 ctx.c.options.attackKey.setPressed(true);
                 retries=0;
             } else if(++retries>45) {
