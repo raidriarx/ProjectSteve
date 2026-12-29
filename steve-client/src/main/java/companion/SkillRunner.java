@@ -223,8 +223,8 @@ final class SkillRunner {
         };
         if(candidate==null) return false;
         String label=target.isEmpty()?action:action+":"+target;
-        // Do not restart an already-running identical skill when a delayed decision lands!
-        if(!forceOverride && active!=null && label.equals(activeKey)) return true;
+        // Never wipe & restart an already-running identical skill (even on loopAlert override: restarting resets heading/replans/activeBreak!).
+        if(active!=null && label.equals(activeKey)) return true;
         if(!candidate.canRun(ctx)) {
             String reason=explainCannotRun(action,target);
             lastOutcome=label+" -> FAIL:"+reason;
