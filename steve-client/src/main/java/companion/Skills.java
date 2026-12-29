@@ -672,7 +672,8 @@ final class Skills {
         private final String target;
         private int moveTicks, legs, replans;
         private Vec3d heading;
-        private BlockPos goalPos;
+        private BlockPos goalPos, lastLegPos;
+        private EscapeSkill canopyHelper;
         MoveSkill(String target) {
             this.target=(target==null || target.isBlank())?"explore":target.toLowerCase(Locale.ROOT).strip();
         }
@@ -713,10 +714,16 @@ final class Skills {
         }
 
         public void onStart(SkillContext ctx) {
-            moveTicks=0; legs=0; replans=0; goalPos=null; heading=null;
+            moveTicks=0; legs=0; replans=0; goalPos=null; heading=null; canopyHelper=null;
             ctx.nav.clear();
             var p=ctx.c.player.getBlockPos();
+            lastLegPos=p;
             if("land".equals(target)) {
+                if(ctx.c.world.getBlockState(p.down()).isIn(BlockTags.LEAVES) && ctx.allowWorldModify) {
+                    canopyHelper=new EscapeSkill();
+                    canopyHelper.onStart(ctx);
+                    return;
+                }
                 goalPos=scanNearestLand(ctx.c.world,p);
             } else if("death_loot".equals(target)) {
                 goalPos=ctx.deathPos;
@@ -745,7 +752,13 @@ final class Skills {
             ctx.intent(project(),"Moving toward "+target+".");
         }
 
+        public void onStop(SkillContext ctx) {
+            if(canopyHelper!=null) canopyHelper.onStop(ctx);
+            ctx.c.options.attackKey.setPressed(false);
+        }
+
         public Status tick(SkillContext ctx) {
+            if(canopyHelper!=null) return canopyHelper.tick(ctx);
             if(isSatisfied(ctx)) return Status.SUCCEEDED;
             if(++moveTicks>300) return Status.SUCCEEDED;
             var p=ctx.c.player;
@@ -765,6 +778,7 @@ final class Skills {
                 var dest=goalPos!=null?goalPos:p.getBlockPos().add((int)Math.round(heading.x*24),0,(int)Math.round(heading.z*24));
                 if(!ctx.nav.plan(ctx.c.world,p.getBlockPos(),q->q.getSquaredDistance(dest)<=16,dest,2400,48))
                     return Status.FAILED;
+                lastLegPos=p.getBlockPos();
             }
             ctx.label("Moving ("+target+")  |  "+ctx.nav.remaining()+" steps");
             var res=ctx.nav.follow(ctx.c,true);
@@ -774,21 +788,29 @@ final class Skills {
                 return Status.RUNNING;
             }
             if(res==Walk.Navigator.StepResult.ARRIVED) {
+                boolean movedMeaningfully=lastLegPos==null || p.getBlockPos().getSquaredDistance(lastLegPos)>=9;
+                if(!isSatisfied(ctx) && !movedMeaningfully) {
+                    // Trapped on a tiny ledge/canopy where A* can only take 1-2 steps and makes zero real progress!
+                    ctx.nav.clear();
+                    return Status.FAILED;
+                }
                 // If A* stopped on a partial leg toward a distant camp/goal, continue with another leg instead of quitting halfway!
                 if(!isSatisfied(ctx) && goalPos!=null && ++legs<=3) {
+                    lastLegPos=p.getBlockPos();
                     ctx.nav.clear();
                     return Status.RUNNING;
                 }
-                return Status.SUCCEEDED;
+                boolean strictGoal="camp".equals(target) || "shelter".equals(target) || "land".equals(target) || "death_loot".equals(target);
+                return (!strictGoal || isSatisfied(ctx))?Status.SUCCEEDED:Status.FAILED;
             }
             return Status.RUNNING;
         }
     }
 
-    /** Escapes flooded caves, enclosed pits, or open water to open dry terrain. */
+    /** Escapes flooded caves, enclosed pits, open water, or tall tree canopies to open dry ground. */
     static final class EscapeSkill implements Skill {
         private int replans, digTicks;
-        private boolean diggingOut, openWaterSwim;
+        private boolean diggingOut, openWaterSwim, descendCanopy;
         private MoveSkill swimHelper;
         private Direction stairDir=Direction.EAST;
         private BlockPos digTarget, stepGoal;
@@ -798,13 +820,15 @@ final class Skills {
 
         static boolean onOpenSurface(net.minecraft.client.world.ClientWorld w,BlockPos start) {
             if(!Walk.safe(w,start) || !w.isSkyVisible(start)) return false;
+            if(w.getBlockState(start.down()).isIn(BlockTags.LEAVES)) return false;
             var q=new ArrayDeque<BlockPos>();
             var seen=new HashSet<BlockPos>();
             int openSky=0;
             q.add(start); seen.add(start);
             while(!q.isEmpty() && seen.size()<60) {
                 var cur=q.remove();
-                if(w.isSkyVisible(cur) && cur.getY()>=start.getY()-1 && ++openSky>=16) return true;
+                if(w.isSkyVisible(cur) && !w.getBlockState(cur.down()).isIn(BlockTags.LEAVES) &&
+                   cur.getY()>=start.getY()-1 && ++openSky>=16) return true;
                 for(var d:Direction.Type.HORIZONTAL) {
                     var adj=cur.offset(d);
                     for(int dy:new int[]{0,1,-1}) {
@@ -819,6 +843,61 @@ final class Skills {
             return false;
         }
 
+        /** Returns vertical drop (1..maxDrop) below a canopy block to a safe landing cell, or -1 if unsafe/too deep. */
+        private static int safeCanopyDrop(net.minecraft.client.world.ClientWorld w,BlockPos blockToBreak,int maxDrop) {
+            for(int drop=1;drop<=maxDrop;drop++) {
+                var land=blockToBreak.down(drop-1);
+                var support=land.down();
+                if(!w.isChunkLoaded(support)) return -1;
+                var st=w.getBlockState(support);
+                if(Walk.hazard(st)) return -1;
+                if(!st.getCollisionShape(w,support).isEmpty()) {
+                    // Ensure headroom at land and land.up() (note blockToBreak itself will be broken!).
+                    if(drop==1 || (Walk.clear(w,land) && (land.up().equals(blockToBreak) || Walk.clear(w,land.up())))) {
+                        return drop;
+                    }
+                    return -1;
+                }
+            }
+            return -1;
+        }
+
+        /** Finds the shallowest safe breakable leaf/log spot on the current connected canopy so Alden climbs down gently. */
+        private static BlockPos findBestCanopyDescentSpot(net.minecraft.client.world.ClientWorld w,BlockPos start,int maxDrop) {
+            var q=new ArrayDeque<BlockPos>();
+            var seen=new HashSet<BlockPos>();
+            q.add(start); seen.add(start);
+            BlockPos best=null;
+            int bestScore=Integer.MAX_VALUE;
+            while(!q.isEmpty() && seen.size()<64) {
+                var cur=q.remove();
+                var under=cur.down();
+                var st=w.getBlockState(under);
+                if(st.isIn(BlockTags.LEAVES) || st.isIn(BlockTags.LOGS)) {
+                    int drop=safeCanopyDrop(w,under,maxDrop);
+                    if(drop>0) {
+                        int dist=(int)Math.sqrt(start.getSquaredDistance(cur));
+                        int score=drop*10+dist+(st.isIn(BlockTags.LOGS)?2:0);
+                        if(score<bestScore) { bestScore=score; best=cur; }
+                    }
+                }
+                for(var d:Direction.Type.HORIZONTAL) {
+                    var adj=cur.offset(d);
+                    for(int dy:new int[]{0,1,-1,-2}) {
+                        var n=adj.up(dy);
+                        if(seen.contains(n) || !Walk.safe(w,n)) continue;
+                        if(dy==1 && !Walk.clear(w,cur.up(2))) continue;
+                        if(dy==-1 && !Walk.clear(w,adj.up(1))) continue;
+                        if(dy==-2 && (!Walk.clear(w,adj.up(1)) || !Walk.clear(w,adj))) continue;
+                        var underN=w.getBlockState(n.down());
+                        if(!underN.isIn(BlockTags.LEAVES) && !underN.isIn(BlockTags.LOGS)) continue;
+                        seen.add(n); q.add(n); break;
+                    }
+                }
+            }
+            return best;
+        }
+
         public boolean canRun(SkillContext ctx) {
             var pos=ctx.c.player.getBlockPos();
             return ctx.c.player.isTouchingWater() || !onOpenSurface(ctx.c.world,pos);
@@ -831,7 +910,7 @@ final class Skills {
             return onOpenSurface(w,pos);
         }
         public void onStart(SkillContext ctx) {
-            replans=0; digTicks=0; diggingOut=false; openWaterSwim=false; swimHelper=null; digTarget=null; stepGoal=null;
+            replans=0; digTicks=0; diggingOut=false; openWaterSwim=false; descendCanopy=false; swimHelper=null; digTarget=null; stepGoal=null;
             ctx.nav.clear();
             var w=ctx.c.world;
             var start=ctx.c.player.getBlockPos();
@@ -845,6 +924,9 @@ final class Skills {
             if(!path.isEmpty() && onOpenSurface(w,path.get(path.size()-1))) {
                 ctx.nav.route.addAll(path);
                 ctx.intent(project(),"Heading out to open ground.");
+            } else if(ctx.allowWorldModify && w.getBlockState(start.down()).isIn(BlockTags.LEAVES)) {
+                descendCanopy=true;
+                ctx.intent(project(),"Climbing down safely through the tree canopy.");
             } else if(ctx.allowWorldModify) {
                 diggingOut=true;
                 ctx.intent(project(),"Boxed in underground — carving stairs up to open ground.");
@@ -860,6 +942,64 @@ final class Skills {
         public Status tick(SkillContext ctx) {
             if(isSatisfied(ctx)) return Status.SUCCEEDED;
             if(openWaterSwim && swimHelper!=null) return swimHelper.tick(ctx);
+            if(descendCanopy) {
+                var p=ctx.c.player;
+                var w=ctx.c.world;
+                var cur=p.getBlockPos();
+                if(!p.isOnGround()) return Status.RUNNING;
+                // Check if A* now has a direct path to solid open ground (e.g. after dropping to a lower branch!).
+                if(!ctx.nav.active() && !w.getBlockState(cur.down()).isIn(BlockTags.LEAVES) && !w.getBlockState(cur.down()).isIn(BlockTags.LOGS)) {
+                    var path=Walk.findPath(w,cur,q->onOpenSurface(w,q),null,ctx.nav.activeBlocked(),2000,32,false);
+                    if(!path.isEmpty() && onOpenSurface(w,path.get(path.size()-1))) {
+                        descendCanopy=false;
+                        ctx.nav.route.addAll(path);
+                        return Status.RUNNING;
+                    }
+                    return Status.FAILED;
+                }
+                int maxDrop=p.getHealth()>=16f?7:4;
+                if(stepGoal==null || (!w.getBlockState(stepGoal.down()).isIn(BlockTags.LEAVES) && !w.getBlockState(stepGoal.down()).isIn(BlockTags.LOGS))) {
+                    stepGoal=findBestCanopyDescentSpot(w,cur,maxDrop);
+                    digTicks=0;
+                    ctx.nav.clear();
+                    if(stepGoal==null) return Status.FAILED;
+                }
+                if(!cur.equals(stepGoal)) {
+                    if(!ctx.nav.active()) {
+                        if(!ctx.nav.plan(w,cur,stepGoal::equals,stepGoal,400,16)) {
+                            stepGoal=null;
+                            if(++replans>4) return Status.FAILED;
+                            return Status.RUNNING;
+                        }
+                    }
+                    ctx.label("Moving to canopy descent spot  |  "+ctx.nav.remaining()+" steps");
+                    var r=ctx.nav.follow(ctx.c,false);
+                    if(r==Walk.Navigator.StepResult.STUCK) {
+                        stepGoal=null; ctx.nav.clear();
+                        if(++replans>4) return Status.FAILED;
+                    }
+                    return Status.RUNNING;
+                }
+                var under=cur.down();
+                var st=w.getBlockState(under);
+                if(!st.isIn(BlockTags.LEAVES) && !st.isIn(BlockTags.LOGS)) {
+                    stepGoal=null; return Status.RUNNING;
+                }
+                ctx.label("Clearing canopy branch to climb down (Y="+cur.getY()+")");
+                ctx.selectBestToolFor(st);
+                Walk.face(ctx.c,under.toCenterPos());
+                if(ctx.c.crosshairTarget instanceof BlockHitResult hit && hit.getBlockPos().equals(under)) {
+                    ctx.c.options.attackKey.setPressed(true);
+                    digTicks=0;
+                } else {
+                    if(++digTicks>12) Walk.moveToward(ctx.c,Vec3d.ofBottomCenter(cur),false);
+                    if(digTicks>45) {
+                        stepGoal=null; digTicks=0;
+                        if(++replans>6) return Status.FAILED;
+                    }
+                }
+                return Status.RUNNING;
+            }
             if(!diggingOut) {
                 if(!ctx.nav.active()) return Status.FAILED;
                 ctx.label("Escaping  |  "+ctx.nav.remaining()+" steps");

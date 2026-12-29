@@ -406,7 +406,12 @@ final class SkillRunner {
         boolean insideShelter=ctx.home!=null && pos.getSquaredDistance(ctx.home)<=9;
         boolean deepWater=p.isTouchingWater() && (p.isSubmergedInWater() || !Walk.safe(w,pos));
         boolean undergroundEmergency=!nearSky && (!ctx.hasPickaxe() || p.getHealth()<=6.0f);
-        boolean shouldAutoEscape=active==null && !insideShelter && (deepWater || undergroundEmergency);
+        // If still stranded on a tall tree canopy after >=2 recent failures (e.g. drop >6 blocks so PerchExit declined),
+        // auto-escape by safely climbing down through the leaves!
+        boolean strandedOnCanopy=ctx.allowWorldModify && w.getBlockState(pos.down()).isIn(BlockTags.LEAVES) &&
+            !Skills.EscapeSkill.onOpenSurface(w,pos) &&
+            recentTrace.stream().filter(t->t.contains("-> FAIL")).count()>=2;
+        boolean shouldAutoEscape=active==null && !insideShelter && (deepWater || undergroundEmergency || strandedOnCanopy);
         if(shouldAutoEscape) {
             var esc=new Skills.EscapeSkill();
             if(esc.canRun(ctx) && !isCoolingDown("escape")) {

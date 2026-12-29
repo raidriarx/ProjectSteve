@@ -631,7 +631,10 @@ final class WorldSkills {
                 if(p.getEyePos().distanceTo(targetPlot.toCenterPos())>3.6) {
                     boolean planned=ctx.nav.plan(w,p.getBlockPos(),
                         q->q.toCenterPos().distanceTo(targetPlot.toCenterPos())<=3.2,targetPlot,2000,28);
-                    if(!planned) {
+                    BlockPos endCell=planned?ctx.nav.route.peekLast():null;
+                    boolean reaches=endCell!=null && endCell.toCenterPos().distanceTo(targetPlot.toCenterPos())<=4.2;
+                    if(!planned || !reaches) {
+                        ctx.nav.clear();
                         ctx.reject(targetPlot); targetPlot=null;
                         if(++replans>4) return done>0?Status.SUCCEEDED:Status.FAILED;
                     }
@@ -640,7 +643,10 @@ final class WorldSkills {
             }
 
             if(p.getEyePos().distanceTo(targetPlot.toCenterPos())>4.2) {
-                targetPlot=null; return Status.RUNNING;
+                ctx.reject(targetPlot);
+                targetPlot=null;
+                if(++replans>4) return done>0?Status.SUCCEEDED:Status.FAILED;
+                return Status.RUNNING;
             }
 
             if("seeds".equals(mode)) {

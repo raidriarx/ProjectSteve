@@ -199,17 +199,25 @@ final class ArchitectSkill implements Skill {
                 boolean planned=ctx.nav.plan(w,p.getBlockPos(),
                     q->q.toCenterPos().distanceTo(target.toCenterPos())<=4.1 && !q.equals(target) && !q.up().equals(target),
                     target,1800,28);
-                if(!planned) {
+                // Reject useless partial paths (e.g. stranded on a canopy or ledge) that don't actually reach the cell!
+                BlockPos endCell=planned?ctx.nav.route.peekLast():null;
+                boolean reaches=endCell!=null && (endCell.toCenterPos().distanceTo(target.toCenterPos())<=4.6 ||
+                    endCell.getSquaredDistance(target)<p.getBlockPos().getSquaredDistance(target)-9);
+                if(!planned || !reaches) {
+                    ctx.nav.clear();
                     passSkipped.add(currentCell);
                     currentCell=null;
+                    if(++replans>5 && actionsDone==0) return Status.FAILED;
                     return Status.RUNNING;
                 }
             }
             ctx.label("Building "+bp.name+"  |  "+ctx.nav.remaining()+" steps");
-            if(ctx.nav.follow(ctx.c,false)==Walk.Navigator.StepResult.STUCK) {
+            var step=ctx.nav.follow(ctx.c,false);
+            if(step==Walk.Navigator.StepResult.STUCK) {
                 ctx.nav.clear();
                 passSkipped.add(currentCell);
                 currentCell=null;
+                if(++replans>5 && actionsDone==0) return Status.FAILED;
             }
             return Status.RUNNING;
         }
