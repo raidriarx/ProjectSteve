@@ -85,6 +85,24 @@ final class PlayerMemoryBridge {
     void interrupt() {
         if(book!=null) book.history.interrupt();
     }
+    private static boolean ownsEquipmentOrItem(MinecraftClient c,String target) {
+        if(c==null || c.player==null || target==null || target.isBlank()) return false;
+        for(var st:c.player.getInventory().main) if(!st.isEmpty() && id(st.getItem()).equals(target)) return true;
+        for(var st:c.player.getInventory().armor) if(!st.isEmpty() && id(st.getItem()).equals(target)) return true;
+        for(var st:c.player.getInventory().offHand) if(!st.isEmpty() && id(st.getItem()).equals(target)) return true;
+        return false;
+    }
+    private boolean isObjectiveSatisfied(MinecraftClient c) {
+        if(!ready(c) || book.progress.activeObjective==null) return false;
+        String id=book.progress.activeObjective.id;
+        if("food_recovery".equals(id)) return Combat.totalSafeNutrition(c.player)>=book.progress.activeObjective.targetMetric;
+        if("bed_setup".equals(id)) {
+            String dim=c.world.getRegistryKey().getValue().toString();
+            return book.places.stream().anyMatch(l->"bed".equals(l.type()) && dim.equals(l.at().dimension()));
+        }
+        if(id.startsWith("upgrade:")) return ownsEquipmentOrItem(c,id.substring(8));
+        return false;
+    }
     private int lastObjectiveMetric(MinecraftClient c) {
         if(!ready(c) || book.progress.activeObjective==null) return 0;
         String id=book.progress.activeObjective.id;
@@ -101,8 +119,7 @@ final class PlayerMemoryBridge {
             String target=id.substring(8);
             var bag=new HashMap<String,Integer>();
             for(var st:c.player.getInventory().main) if(!st.isEmpty()) bag.merge(id(st.getItem()),st.getCount(),Integer::sum);
-            if(bag.getOrDefault(target,0)>0) return Math.max(1,book.progress.activeObjective.targetMetric);
-            // Measure ingredient progress toward the target item (e.g. iron_ingot / raw_iron / sticks)
+            // Measure ingredient progress only; completion is verified separately via ownsEquipmentOrItem(c,target)!
             var goal=index.nearestUpgrade(0,bag,Set.of(),List.of());
             if(goal!=null && goal.output().equals(target)) {
                 return goal.reserved().values().stream().mapToInt(Integer::intValue).sum();
@@ -121,7 +138,9 @@ final class PlayerMemoryBridge {
         if(book.progress.activeObjective!=null) {
             int rawFood=RecipeEngine.countSmeltableFood(c);
             int foodLvl=c.player.getHungerManager().getFoodLevel();
-            book.progress.recordObjectiveAttempt(key,success,lastObjectiveMetric(c),rawFood,foodLvl,reason,book.totalDeaths,day(c),lastViableApproaches);
+            boolean satisfied=isObjectiveSatisfied(c);
+            book.progress.recordObjectiveAttempt(key,success,lastObjectiveMetric(c),rawFood,foodLvl,reason,
+                book.totalDeaths,day(c),lastViableApproaches,satisfied);
             book.save(file);
         } else if(book.crafts.size()>before) {
             book.save(file);
@@ -292,7 +311,8 @@ final class PlayerMemoryBridge {
             if(out.isIn(net.minecraft.registry.tag.ItemTags.BEDS)) idx.beds.add(target);
             if(Combat.isSafeFood(out)) idx.meals.put(target,out.get(net.minecraft.component.DataComponentTypes.FOOD).nutrition());
             int tier=out.getItem() instanceof PickaxeItem?RecipeEngine.harvestTier(out):0;
-            int armor=out.getItem() instanceof ArmorItem a?a.getProtection():0;
+            // Exclude non-wearable AnimalArmorItem (horse/wolf armor extends ArmorItem in MC 1.21.1!)
+            int armor=(out.getItem() instanceof ArmorItem a && !(out.getItem() instanceof AnimalArmorItem))?a.getProtection():0;
             if(tier>0 || armor>0) equipment.put(target,out.getItem());
             idx.add(new RecipePriorities.Recipe(target,slots,tier,armor,!r.fits(2,2)));
         }
@@ -436,12 +456,14 @@ final class PlayerMemoryBridge {
             if(allowed.stream().anyMatch(a->a.equals("move:explore") || a.equals("move:north") || a.equals("move:east") ||
                 a.equals("move:south") || a.equals("move:west"))) viable.add("explore");
             lastViableApproaches=List.copyOf(viable);
+            String bedTargetAction=prereqs.stream().filter(a->a.startsWith("place:")).findFirst().orElse("place:white_bed");
             book.progress.syncObjective("bed_setup","Craft and place a bed",
-                "bed placed at home",bedMetric,bedTarget,0,foodLvl,book.totalDeaths,day(c),viable,readyToMakeBed?exactNext:"",prereqs);
+                "bed placed at home",bedMetric,bedTarget,0,foodLvl,book.totalDeaths,day(c),viable,readyToMakeBed?exactNext:"",prereqs,
+                bedTargetAction,knownBed);
         } else if(knownBed && book.progress.activeObjective!=null && "bed_setup".equals(book.progress.activeObjective.id)) {
             lastViableApproaches=List.of();
             book.progress.syncObjective("bed_setup","Craft and place a bed",
-                "bed placed at home",4,4,0,foodLvl,book.totalDeaths,day(c),List.of(),"",List.of());
+                "bed placed at home",4,4,0,foodLvl,book.totalDeaths,day(c),List.of(),"",List.of(),"place:white_bed",true);
         } else if(!farmEstablished && skills!=null && skills.ctx.countPlantableSeeds()>0 &&
                   (allowed.contains("farm:plant") || allowed.contains("farm:till"))) {
             var prereqs=new ArrayList<String>();
@@ -451,18 +473,24 @@ final class PlayerMemoryBridge {
             lastViableApproaches=List.of("farm");
             book.progress.syncObjective("farm_setup","Plant a renewable crop plot",
                 "crops>=3 planted near water",liveCrops,3,0,foodLvl,book.totalDeaths,day(c),
-                List.of("farm"),exactNext,prereqs);
+                List.of("farm"),exactNext,prereqs,"farm:plant",liveCrops>=3);
         } else if(liveCrops>=3 && book.progress.activeObjective!=null && "farm_setup".equals(book.progress.activeObjective.id)) {
             lastViableApproaches=List.of();
             book.progress.syncObjective("farm_setup","Plant a renewable crop plot",
-                "crops>=3 planted near water",liveCrops,3,0,foodLvl,book.totalDeaths,day(c),List.of(),"",List.of());
+                "crops>=3 planted near water",liveCrops,3,0,foodLvl,book.totalDeaths,day(c),List.of(),"",List.of(),"farm:plant",true);
         } else if(goal!=null) {
             int held=goal.reserved().values().stream().mapToInt(Integer::intValue).sum();
             int missing=goal.deficits().values().stream().mapToInt(Integer::intValue).sum();
             int targetTotal=Math.max(1,held+missing);
             boolean needsMining=index.requiresMining(goal.deficits());
+            boolean targetOwned=ownsEquipmentOrItem(c,goal.output());
+            String targetAction="craft:"+goal.output();
             var prereqs=new ArrayList<String>();
-            if(allowed.contains("craft:"+goal.output())) prereqs.add("craft:"+goal.output());
+            if(allowed.contains(targetAction)) prereqs.add(targetAction);
+            if(missing==0 && goal.table() && !allowed.contains(targetAction)) {
+                if(allowed.contains("place:crafting_table")) prereqs.add("place:crafting_table");
+                else if(allowed.contains("craft:crafting_table")) prereqs.add("craft:crafting_table");
+            }
             String nextDep=index.next(goal.output(),bag,allowed);
             if(nextDep!=null && !prereqs.contains(nextDep)) prereqs.add(nextDep);
             if(needsMining) {
@@ -486,7 +514,7 @@ final class PlayerMemoryBridge {
             String exactNext=prereqs.isEmpty()?"":prereqs.getFirst();
             var viable=new ArrayList<String>();
             if(!exactNext.isEmpty()) viable.add(ProjectProgress.approachOf(exactNext));
-            if(allowed.contains("craft:"+goal.output())) viable.add("craft");
+            if(allowed.contains(targetAction)) viable.add("craft");
             if(needsMining) {
                 if(allowed.stream().anyMatch(a->a.startsWith("smelt:"))) viable.add("smelt");
                 if(allowed.stream().anyMatch(a->a.startsWith("gather:") && a.endsWith("_ore"))) viable.add("mine_ore");
@@ -497,8 +525,10 @@ final class PlayerMemoryBridge {
             }
             if(allowed.contains("move:explore")) viable.add("explore");
             lastViableApproaches=List.copyOf(viable);
+            // Completion requires verified target item/equipment in inventory or worn armor — NEVER just holding ingredients!
             book.progress.syncObjective("upgrade:"+goal.output(),"Upgrade to "+goal.output(),
-                goal.output()+" crafted",held,targetTotal,0,foodLvl,book.totalDeaths,day(c),viable,exactNext,prereqs);
+                goal.output()+" crafted",held,targetTotal,0,foodLvl,book.totalDeaths,day(c),viable,exactNext,prereqs,
+                targetAction,targetOwned);
         }
         advisor.applyObjective();
     }

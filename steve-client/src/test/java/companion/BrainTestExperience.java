@@ -613,6 +613,46 @@ final class BrainTestExperience {
                 : "Iron ingot deficit must trigger mining route";
             assert oreIdx.requiresMining(Map.of("mod:cobalt_ingot",2))
                 : "Modded smeltable metal deficit must trigger mining route";
+
+            // 11. Codex 05:19 regression: 4 leather with 0 leather_boots MUST NOT complete upgrade:leather_boots!
+            // Unrelated verbs (smelt:oak_log, craft:birch_planks) are skipped (no false credit or penalty),
+            // exact nextAction persists across save/load, and completion only fires when leather_boots is observed!
+            book.progress.activeObjective=null;
+            book.progress.syncObjective("upgrade:leather_boots","Upgrade to leather_boots","leather_boots crafted",
+                4,4,0,20,book.totalDeaths,32,List.of("craft"),"craft:leather_boots",List.of("craft:leather_boots"),
+                "craft:leather_boots",false);
+            assert book.progress.activeObjective!=null && "upgrade:leather_boots".equals(book.progress.activeObjective.id)
+                : "Holding 4 leather with 0 boots must NOT complete leather_boots upgrade";
+            assert "craft:leather_boots".equals(book.progress.activeObjective.nextAction);
+            // Unrelated successful actions must NOT advance or fail leather_boots!
+            book.progress.recordObjectiveAttempt("smelt:oak_log",true,4,0,20,"",book.totalDeaths,32,List.of("craft"),false);
+            book.progress.recordObjectiveAttempt("craft:birch_planks",true,4,0,20,"",book.totalDeaths,32,List.of("craft"),false);
+            assert book.progress.activeObjective!=null && book.progress.activeObjective.approachFailures==0
+                && !book.progress.activeObjective.lastOutcome.contains("oak_log")
+                && !book.progress.activeObjective.lastOutcome.contains("birch_planks")
+                : "Unrelated smelt/craft verbs must be ignored for upgrade:leather_boots: "+book.progress.activeObjective.lastOutcome;
+            // Persist & reload: exact nextAction & targetAction survive reconnect!
+            book.save(file);
+            var reloadedBoots=ExperienceBook.load(file);
+            assert reloadedBoots.progress.activeObjective!=null
+                && "craft:leather_boots".equals(reloadedBoots.progress.activeObjective.nextAction)
+                && "craft:leather_boots".equals(reloadedBoots.progress.activeObjective.targetAction);
+            // Now boots actually crafted & equipped -> completes!
+            reloadedBoots.progress.syncObjective("upgrade:leather_boots","Upgrade to leather_boots","leather_boots crafted",
+                4,4,0,20,reloadedBoots.totalDeaths,32,List.of("craft"),"craft:leather_boots",List.of("craft:leather_boots"),
+                "craft:leather_boots",true);
+            assert reloadedBoots.progress.activeObjective==null
+                && reloadedBoots.progress.achievements.stream().anyMatch(m->m.contains("Upgrade to leather_boots"));
+
+            // 12. Same regression for 3 iron_ingot + 2 stick with 0 iron_pickaxe!
+            reloadedBoots.progress.syncObjective("upgrade:iron_pickaxe","Upgrade to iron_pickaxe","iron_pickaxe crafted",
+                5,5,0,20,reloadedBoots.totalDeaths,33,List.of("craft"),"craft:iron_pickaxe",List.of("craft:iron_pickaxe"),
+                "craft:iron_pickaxe",false);
+            assert reloadedBoots.progress.activeObjective!=null && "upgrade:iron_pickaxe".equals(reloadedBoots.progress.activeObjective.id)
+                : "Holding 3 iron + 2 sticks with 0 iron_pickaxe must NOT complete iron_pickaxe upgrade";
+            reloadedBoots.progress.recordObjectiveAttempt("craft:iron_pickaxe",true,5,0,20,"",reloadedBoots.totalDeaths,33,List.of("craft"),true);
+            assert reloadedBoots.progress.activeObjective==null
+                && reloadedBoots.progress.achievements.stream().anyMatch(m->m.contains("Upgrade to iron_pickaxe"));
             System.out.println("Closed-loop objective, respawn guard, and strategy-switch tests passed");
         } finally {
             Files.deleteIfExists(file);

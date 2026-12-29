@@ -490,6 +490,7 @@ final class WorldSkills {
         private final String mode;
         private BlockPos targetPlot;
         private int done, maxBatch, aimTicks, replans, pickupTicks;
+        private String failReason="";
 
         FarmSkill(String mode) {
             String m=Objects.toString(mode,"harvest").toLowerCase(Locale.ROOT).strip();
@@ -500,6 +501,7 @@ final class WorldSkills {
         public String id() { return "farm"; }
         public String project() { return "Farm ("+mode+")"; }
         public boolean worldModifying() { return true; }
+        public String failureReason() { return failReason; }
 
         public boolean canRun(SkillContext ctx) {
             if(!ctx.allowWorldModify) return false;
@@ -515,7 +517,7 @@ final class WorldSkills {
         public boolean isSatisfied(SkillContext ctx) { return done>=maxBatch; }
 
         public void onStart(SkillContext ctx) {
-            targetPlot=null; done=0; aimTicks=0; replans=0; pickupTicks=0;
+            targetPlot=null; done=0; aimTicks=0; replans=0; pickupTicks=0; failReason="";
             ctx.nav.clear();
             ctx.intent(project(),"Working the farm ("+mode+").");
         }
@@ -695,7 +697,11 @@ final class WorldSkills {
                 if(ctx.nav.follow(ctx.c,false)==Walk.Navigator.StepResult.STUCK) {
                     if(targetPlot!=null) ctx.reject(targetPlot);
                     targetPlot=null;
-                    if(++replans>4) return done>0?Status.SUCCEEDED:Status.FAILED;
+                    if(++replans>4) {
+                        failReason="nav_stuck";
+                        if(done==0) System.out.println("FARM fail mode="+mode+" reason="+failReason);
+                        return done>0?Status.SUCCEEDED:Status.FAILED;
+                    }
                 }
                 return Status.RUNNING;
             }
@@ -708,26 +714,42 @@ final class WorldSkills {
                     case "harvest" -> findMatureCrop(ctx);
                     default -> null;
                 };
-                if(targetPlot==null) return done>0?Status.SUCCEEDED:Status.FAILED;
+                if(targetPlot==null) {
+                    failReason="no_plot";
+                    if(done==0) System.out.println("FARM fail mode="+mode+" reason="+failReason);
+                    return done>0?Status.SUCCEEDED:Status.FAILED;
+                }
                 aimTicks=0;
-                if(p.getEyePos().distanceTo(targetPlot.toCenterPos())>3.6 || p.getBlockPos().equals(targetPlot.up())) {
+                Vec3d targetCenter=targetPlot.toCenterPos();
+                if(p.getEyePos().distanceTo(targetCenter)>3.8 || p.getBlockPos().equals(targetPlot.up())) {
+                    // Use exact eye-height reach (q.y + 1.62) and |dy|<=2 so riverbank ledges never pass A* then fail eye reach!
                     boolean planned=ctx.nav.plan(w,p.getBlockPos(),
-                        q->!q.equals(targetPlot.up()) && q.toCenterPos().distanceTo(targetPlot.toCenterPos())<=3.2,targetPlot,4500,96);
+                        q->!q.equals(targetPlot.up()) && Math.abs(q.getY()-targetPlot.getY())<=2 &&
+                           Vec3d.ofBottomCenter(q).add(0,1.62,0).distanceTo(targetCenter)<=3.6,targetPlot,4500,96);
                     BlockPos endCell=planned?ctx.nav.route.peekLast():null;
-                    boolean reaches=endCell!=null && endCell.toCenterPos().distanceTo(targetPlot.toCenterPos())<=4.2;
+                    boolean reaches=endCell!=null && Math.abs(endCell.getY()-targetPlot.getY())<=2 &&
+                        Vec3d.ofBottomCenter(endCell).add(0,1.62,0).distanceTo(targetCenter)<=4.0;
                     if(!planned || !reaches) {
                         ctx.nav.clear();
                         ctx.reject(targetPlot); targetPlot=null;
-                        if(++replans>4) return done>0?Status.SUCCEEDED:Status.FAILED;
+                        if(++replans>4) {
+                            failReason="unreachable_plot";
+                            if(done==0) System.out.println("FARM fail mode="+mode+" reason="+failReason);
+                            return done>0?Status.SUCCEEDED:Status.FAILED;
+                        }
                     }
                     return Status.RUNNING;
                 }
             }
 
-            if(p.getEyePos().distanceTo(targetPlot.toCenterPos())>4.2) {
+            if(p.getEyePos().distanceTo(targetPlot.toCenterPos())>4.3) {
                 ctx.reject(targetPlot);
                 targetPlot=null;
-                if(++replans>4) return done>0?Status.SUCCEEDED:Status.FAILED;
+                if(++replans>4) {
+                    failReason="out_of_reach";
+                    if(done==0) System.out.println("FARM fail mode="+mode+" reason="+failReason);
+                    return done>0?Status.SUCCEEDED:Status.FAILED;
+                }
                 return Status.RUNNING;
             }
 

@@ -371,10 +371,10 @@ final class RecipeEngine {
                                             int freeSlots,boolean needsHoeForSeeds) {
         Item item=stack.getItem();
         String path=id.getPath();
-        // 1. Direct gear / tool / weapon / armor / shield upgrades (tier-scaled; prioritize iron+ pickaxe & armor!).
+        // 1. Direct gear / tool / weapon / armor / shield upgrades (exclude non-wearable AnimalArmorItem like horse/wolf armor!).
         if(item instanceof PickaxeItem) return (harvestTier(stack)>=3?97:90)+toolMaterialRank(stack)/2;
         if(item instanceof SwordItem) return 88+(int)(weaponRank(stack)*4);
-        if(item instanceof ArmorItem a) return 86+a.getProtection()*3;
+        if(item instanceof ArmorItem a && !(item instanceof AnimalArmorItem)) return 86+a.getProtection()*3;
         if(item instanceof ShieldItem) return 89;
         if(item instanceof AxeItem) return 70+toolMaterialRank(stack)/3;
         if(item instanceof HoeItem) return needsHoeForSeeds?85:68;
@@ -459,7 +459,8 @@ final class RecipeEngine {
             var res=entry.value().getResult(reg);
             if(res.isEmpty()) continue;
             var item=res.getItem();
-            boolean isGear=item instanceof ToolItem || item instanceof ArmorItem || item instanceof ShieldItem || item==Items.BUCKET;
+            boolean isGear=item instanceof ToolItem || (item instanceof ArmorItem && !(item instanceof AnimalArmorItem)) ||
+                item instanceof ShieldItem || item==Items.BUCKET;
             if(!isGear) continue;
             for(var ing:entry.value().getIngredients()) {
                 if(ing.test(material)) return true;

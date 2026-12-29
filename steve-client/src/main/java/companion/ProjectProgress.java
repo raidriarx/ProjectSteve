@@ -13,6 +13,7 @@ final class ProjectProgress {
         String label="";
         String successCondition="";
         String approach="";
+        String targetAction="";
         String nextAction="";
         int baselineMetric;
         int lastVerifiedMetric;
@@ -36,6 +37,7 @@ final class ProjectProgress {
             if(label==null) label="";
             if(successCondition==null) successCondition="";
             if(approach==null) approach="";
+            if(targetAction==null) targetAction="";
             if(nextAction==null) nextAction="";
             if(lastOutcome==null) lastOutcome="";
             if(lastFailureReason==null) lastFailureReason="";
@@ -85,9 +87,17 @@ final class ProjectProgress {
     void syncObjective(String id,String label,String successCondition,int currentMetric,int targetMetric,
                        int rawSupply,int foodLevel,int totalDeaths,long day,List<String> viableApproaches,
                        String exactNextAction,List<String> prerequisites) {
+        syncObjective(id,label,successCondition,currentMetric,targetMetric,rawSupply,foodLevel,totalDeaths,day,
+            viableApproaches,exactNextAction,prerequisites,"",currentMetric>=targetMetric);
+    }
+
+    void syncObjective(String id,String label,String successCondition,int currentMetric,int targetMetric,
+                       int rawSupply,int foodLevel,int totalDeaths,long day,List<String> viableApproaches,
+                       String exactNextAction,List<String> prerequisites,String targetAction,boolean goalSatisfied) {
         if(id==null || id.isBlank() || targetMetric<=0) return;
         var viable=viableApproaches==null?List.<String>of():viableApproaches;
         String nextStep=exactNextAction==null?"":exactNextAction.strip();
+        String targetAct=targetAction==null?"":targetAction.strip();
         var prereqs=prerequisites==null?List.<String>of():prerequisites;
         if(activeObjective!=null) activeObjective.ensureLists();
         if(activeObjective!=null && activeObjective.id.equals(id)) {
@@ -128,7 +138,8 @@ final class ProjectProgress {
                 activeObjective.lastLiveMetric=currentMetric;
                 activeObjective.lastRawSupply=rawSupply;
                 activeObjective.lastFoodLevel=foodLevel;
-                if(currentMetric>=targetMetric) {
+                // Strict completion: prerequisite inputs (e.g. 4 leather or 3 iron + 2 sticks) NEVER complete an equipment upgrade!
+                if(goalSatisfied) {
                     milestone("achieved "+activeObjective.label+(activeObjective.consumedMeals>0?" (ate "+activeObjective.consumedMeals+" meal)":""));
                     activeObjective=null;
                     return;
@@ -137,6 +148,7 @@ final class ProjectProgress {
             activeObjective.label=label;
             activeObjective.successCondition=successCondition;
             activeObjective.targetMetric=targetMetric;
+            activeObjective.targetAction=targetAct;
             activeObjective.nextAction=nextStep;
             activeObjective.prerequisiteActions=new ArrayList<>(prereqs);
             if(!nextStep.isEmpty() && !activeObjective.failedApproaches.contains(approachOf(nextStep))) {
@@ -146,7 +158,7 @@ final class ProjectProgress {
             }
             return;
         }
-        if(currentMetric>=targetMetric) return;
+        if(goalSatisfied) return;
         var obj=new ActiveObjective();
         obj.id=id;
         obj.label=label;
@@ -158,6 +170,7 @@ final class ProjectProgress {
         obj.lastFoodLevel=foodLevel;
         obj.targetMetric=targetMetric;
         obj.deathsAtStart=totalDeaths;
+        obj.targetAction=targetAct;
         obj.nextAction=nextStep;
         obj.prerequisiteActions=new ArrayList<>(prereqs);
         obj.updatedDay=day;
@@ -189,9 +202,43 @@ final class ProjectProgress {
         obj.approach=viable.getFirst();
     }
 
+    /** Framework-level relevance guard: prevents unrelated actions (e.g. craft:birch_planks or smelt:oak_log) from crediting or poisoning an active objective. */
+    static boolean isRelevantAction(ActiveObjective obj,String action,List<String> viableApproaches) {
+        if(obj==null || action==null || action.isBlank()) return false;
+        obj.ensureLists();
+        if(action.equals(obj.targetAction) || action.equals(obj.nextAction) || obj.prerequisiteActions.contains(action))
+            return true;
+        String app=approachOf(action);
+        if("other".equals(app)) return false;
+        if("food_recovery".equals(obj.id)) {
+            if("hunt".equals(app) || "farm".equals(app) || "explore".equals(app)) return true;
+            if("smelt".equals(app)) return !action.endsWith("_log") && !action.equals("smelt:sand") && !action.equals("smelt:cobblestone");
+            return action.equals("craft:furnace") || action.equals("place:furnace") ||
+                   action.equals("craft:crafting_table") || action.equals("place:crafting_table");
+        }
+        if("bed_setup".equals(obj.id)) {
+            return action.equals("hunt:sheep") || action.endsWith("_bed") || "explore".equals(app) ||
+                   action.equals("craft:crafting_table") || action.equals("place:crafting_table");
+        }
+        if("farm_setup".equals(obj.id)) {
+            return "farm".equals(app) || action.endsWith("_hoe") || "explore".equals(app);
+        }
+        if(obj.id.startsWith("upgrade:")) {
+            String target=obj.id.substring(8);
+            if(action.equals("craft:"+target)) return true;
+            boolean inViable=viableApproaches!=null && viableApproaches.contains(app);
+            if("mine_ore".equals(app) || "mine_descend".equals(app)) return "mine_ore".equals(obj.approach) || "mine_descend".equals(obj.approach) || inViable;
+            if("hunt".equals(app)) return "hunt".equals(obj.approach) || inViable;
+            if("explore".equals(app)) return "explore".equals(obj.approach);
+            if("smelt".equals(app)) return ("smelt".equals(obj.approach) || inViable) && !action.endsWith("_log") && !action.equals("smelt:sand") && !action.equals("smelt:cobblestone");
+            return false; // Unrelated crafts/places (birch_planks, chest, horse_armor, etc.) are never credited or penalized!
+        }
+        return app.equals(obj.approach);
+    }
+
     /**
      * Records an observed action outcome against the active objective.
-     * Credits only verified metric gains (plus raw food pickup as intermediate prep, never completion) and switches strategy after 2 ineffective attempts!
+     * Separates prerequisite progress from verified target completion, skips unrelated verbs, and switches strategy after 2 ineffective attempts!
      */
     void recordObjectiveAttempt(String action,boolean succeeded,int newMetric,String failureReason,
                                 int totalDeaths,long day,List<String> viableApproaches) {
@@ -200,6 +247,12 @@ final class ProjectProgress {
 
     void recordObjectiveAttempt(String action,boolean succeeded,int newMetric,int rawSupply,int foodLevel,
                                 String failureReason,int totalDeaths,long day,List<String> viableApproaches) {
+        boolean implicitSatisfied=activeObjective!=null && activeObjective.targetAction.isEmpty() && newMetric>=activeObjective.targetMetric;
+        recordObjectiveAttempt(action,succeeded,newMetric,rawSupply,foodLevel,failureReason,totalDeaths,day,viableApproaches,implicitSatisfied);
+    }
+
+    void recordObjectiveAttempt(String action,boolean succeeded,int newMetric,int rawSupply,int foodLevel,
+                                String failureReason,int totalDeaths,long day,List<String> viableApproaches,boolean goalSatisfied) {
         if(activeObjective==null) return;
         activeObjective.ensureLists();
         if(totalDeaths>activeObjective.deathsAtStart) {
@@ -216,9 +269,9 @@ final class ProjectProgress {
         }
         String app=approachOf(action);
         if("other".equals(app)) return;
-        activeObjective.updatedDay=day;
         boolean ateMeal="food_recovery".equals(activeObjective.id) && newMetric<activeObjective.lastLiveMetric && foodLevel>activeObjective.lastFoodLevel;
         if(ateMeal) {
+            activeObjective.updatedDay=day;
             activeObjective.consumedMeals++;
             activeObjective.lastVerifiedMetric=newMetric;
             activeObjective.lastLiveMetric=newMetric;
@@ -229,6 +282,15 @@ final class ProjectProgress {
             activeObjective.lastOutcome="ate safe meal (hunger "+foodLevel+", reserve "+newMetric+"/"+activeObjective.targetMetric+")";
             return;
         }
+        if(goalSatisfied && (action.equals(activeObjective.targetAction) || isRelevantAction(activeObjective,action,viableApproaches))) {
+            activeObjective.updatedDay=day;
+            milestone("achieved "+activeObjective.label+(activeObjective.consumedMeals>0?" (ate "+activeObjective.consumedMeals+" meal)":""));
+            activeObjective=null;
+            return;
+        }
+        // Skip unrelated verbs (e.g. craft:birch_planks or smelt:oak_log while upgrading leather_boots)!
+        if(!isRelevantAction(activeObjective,action,viableApproaches)) return;
+        activeObjective.updatedDay=day;
         if(newMetric>activeObjective.lastVerifiedMetric) {
             activeObjective.lastVerifiedMetric=newMetric;
             activeObjective.lastLiveMetric=newMetric;
@@ -238,7 +300,7 @@ final class ProjectProgress {
             activeObjective.lastFailureReason="";
             activeObjective.failedApproaches.clear();
             activeObjective.lastOutcome=action+" progressed ("+newMetric+"/"+activeObjective.targetMetric+")";
-            if(newMetric>=activeObjective.targetMetric) {
+            if(goalSatisfied) {
                 milestone("achieved "+activeObjective.label+(activeObjective.consumedMeals>0?" (ate "+activeObjective.consumedMeals+" meal)":""));
                 activeObjective=null;
             }
@@ -254,7 +316,8 @@ final class ProjectProgress {
             return;
         }
         // Completing a prerequisite step in the dependency chain (e.g. table -> furnace -> smelt -> collect) is real intermediate progress!
-        if(succeeded && (action.equals(activeObjective.nextAction) || activeObjective.prerequisiteActions.contains(action))) {
+        if(succeeded && (action.equals(activeObjective.nextAction) || activeObjective.prerequisiteActions.contains(action)) &&
+           !action.equals(activeObjective.targetAction)) {
             activeObjective.lastLiveMetric=newMetric;
             activeObjective.lastRawSupply=rawSupply;
             activeObjective.lastFoodLevel=foodLevel;
@@ -266,7 +329,7 @@ final class ProjectProgress {
         activeObjective.lastLiveMetric=newMetric;
         activeObjective.lastRawSupply=rawSupply;
         activeObjective.lastFoodLevel=foodLevel;
-        // Only penalize approaches that either failed outright or matched the current active approach with zero progress.
+        // Only penalize relevant actions that either failed outright or matched the current active approach with zero progress.
         if(!succeeded || app.equals(activeObjective.approach)) {
             activeObjective.approachFailures++;
             String reason=(failureReason==null || failureReason.isBlank())
