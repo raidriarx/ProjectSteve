@@ -145,6 +145,8 @@ final class SkillContext {
         if(station==null || isStationUnreachable(station) || c.player==null || c.world==null) return false;
         var p=c.player.getBlockPos();
         if(p.getSquaredDistance(station)>(long)radius*radius) return false;
+        // Ignore legacy stations perched on tree canopies (leaves) so Alden stays on real ground!
+        if(c.world.isChunkLoaded(station) && c.world.getBlockState(station.down()).isIn(BlockTags.LEAVES)) return false;
         // A station 6+ blocks vertically above/below while underground is not locally reachable without climbing!
         if(!c.world.isSkyVisible(p) && Math.abs(station.getY()-p.getY())>5) return false;
         return true;

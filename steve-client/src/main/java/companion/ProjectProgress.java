@@ -7,6 +7,7 @@ final class ProjectProgress {
     final List<String> recent=new ArrayList<>();
     final List<String> achievements=new ArrayList<>();
     final Map<String,Integer> bestBuild=new LinkedHashMap<>();
+    final Map<String,String> verifiedBuilds=new LinkedHashMap<>();
     int attempts;
     String lastSite="";
     void finished(String token) {
@@ -29,8 +30,20 @@ final class ProjectProgress {
             attempts=0; recent.clear();
             bestBuild.put(key,done);
             if(bestBuild.size()>16) bestBuild.remove(bestBuild.keySet().iterator().next());
-            if(done==total) milestone("finished "+key);
+
         }
+    }
+    static boolean canConfirm(int done,int total,boolean home,boolean habitable) {
+        return total>=8 && done==total && (!home || habitable);
+    }
+    void confirm(String name,String at,int done,int total,boolean home,boolean habitable) {
+        if(!canConfirm(done,total,home,habitable)) return;
+        verifiedBuilds.put(name,at);
+        if(verifiedBuilds.size()>24) verifiedBuilds.remove(verifiedBuilds.keySet().iterator().next());
+        milestone("finished "+name+" @ "+at);
+    }
+    static String recalled(String entry) {
+        return entry.startsWith("Finished building ")?"Past building note, verify on site: "+entry:entry;
     }
     List<String> repetitive() {
         if(attempts<5) return List.of();

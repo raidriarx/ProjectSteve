@@ -478,7 +478,7 @@ public final class Steve implements ClientModInitializer {
             archetype=ClassBrain.Archetype.parse(b.memory.getProperty("archetype","paladin"));
             Journal.start(); nextIdea=3; lastHealth=c.player.getHealth();
             memory=b.memory.getProperty("last","");
-            Journal.say("Memory",memory.isEmpty()?"New world! I'll look around, find a great inland site, and plan my homestead.":memory);
+            Journal.say("Memory",memory.isEmpty()?"New world! I'll look around, find a great inland site, and plan my homestead.":ProjectProgress.recalled(memory));
             boolean allowBuild=(Boolean.getBoolean("steve.live") && server.equals("127.0.0.1:25893"))
                 || Boolean.getBoolean("steve.allowBuild");
             skills=new SkillRunner(c,b,allowBuild);

@@ -141,6 +141,15 @@ final class ArchitectSkill implements Skill {
                     return Status.FAILED;
                 }
                 if(report.remaining()==0 || (report.done()*100/report.total()>=95 && passSkipped.size()>=report.remaining())) {
+                    var interior=center.up();
+                    boolean habitable=bp.isHome && w.isChunkLoaded(interior) && verifyShelterIntegrity(w,interior);
+                    if(!ProjectProgress.canConfirm(report.done(),report.total(),bp.isHome,habitable)) {
+                        Journal.say("Architect","Unfinished "+bp.name+" ("+report.done()+"/"+report.total()+
+                            (report.remaining()>0?"). Some blocks still need placement.":"). Recheck shelter walls and roof."));
+                        return Status.FAILED;
+                    }
+                    if(ctx.playerMemory!=null) ctx.playerMemory.onBuild(ctx.c,bp.name,interior,
+                        report.done(),report.total(),bp.isHome,habitable);
                     completeBuild(ctx,bp);
                     return Status.SUCCEEDED;
                 }

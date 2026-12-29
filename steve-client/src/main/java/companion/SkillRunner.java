@@ -200,7 +200,7 @@ final class SkillRunner {
             }
 
             // 10. Emergency quick shelter ONLY at night/sunset if no custom home build is already underway
-            if(sky && nightOrSunset && ctx.count(Items.COBBLESTONE)>=16 && !ctx.hasLocalShelter() &&
+            if(sky && nightOrSunset && !isCoolingDown("shelter") && ctx.count(Items.COBBLESTONE)>=16 && !ctx.hasLocalShelter() &&
                (ctx.mindset==null || ctx.mindset.activeBuild==null)) choices.add("shelter");
         }
 

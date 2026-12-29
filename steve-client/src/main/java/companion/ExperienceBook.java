@@ -191,10 +191,17 @@ final class ExperienceBook {
         if(!stored.isEmpty()) facts.put("lastSeenInStorage",stored);
         // Captions are already deduplicated by Steve. Feeding them back reinforces invented events.
         context.remove("avoidRepeating");
-        if(context.get("mindset") instanceof Map<?,?> mindset && mindset.containsKey("lastReflection")) {
+        if(context.get("mindset") instanceof Map<?,?> mindset) {
             var filtered=new LinkedHashMap<>(mindset);
             filtered.remove("lastReflection");
+            filtered.remove("completedBuilds");
             context.put("mindset",filtered);
+        }
+        if(context.get("recentMemories") instanceof List<?> recent)
+            context.put("recentMemories",recent.stream().map(Object::toString).map(ProjectProgress::recalled).toList());
+        if(!progress.verifiedBuilds.isEmpty()) {
+            var entries=new ArrayList<>(progress.verifiedBuilds.entrySet());
+            report.put("builtInPast",entries.reversed().stream().limit(3).map(Object::toString).toList());
         }
         report.put("observedNow",facts);
     }

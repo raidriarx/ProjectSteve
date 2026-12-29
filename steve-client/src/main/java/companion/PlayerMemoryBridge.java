@@ -38,6 +38,12 @@ final class PlayerMemoryBridge {
     }
     private static long day(MinecraftClient c) {return c.world.getTimeOfDay()/24000L;}
     private boolean ready(MinecraftClient c){return book!=null && c!=null && c.player!=null && c.world!=null;}
+    void onBuild(MinecraftClient c,String name,BlockPos pos,int done,int total,boolean home,boolean habitable) {
+        if(!ready(c)) return;
+        var at=point(c,pos);
+        book.progress.confirm(name,at.dimension()+" "+at.coords(),done,total,home,habitable);
+        book.save(file);
+    }
     void onDeath(MinecraftClient c) {
         if(!ready(c)) return;
         book.death(point(c,c.player.getBlockPos()),day(c));
