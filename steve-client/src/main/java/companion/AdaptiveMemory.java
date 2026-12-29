@@ -91,7 +91,9 @@ final class AdaptiveMemory {
         boolean changedArea=!before.area.equals(now.area);
         boolean movement=travel(a) && changedArea;
         boolean production=a.startsWith("craft") || a.startsWith("gather") || a.startsWith("mine") || a.startsWith("smelt");
-        boolean effect=improved || gained || movement || (verified && !production && !travel(a));
+        boolean spentBuildBlocks=a.startsWith("build:") && !failed && before.bag.entrySet().stream()
+            .anyMatch(e->now.bag.getOrDefault(e.getKey(),0)<e.getValue());
+        boolean effect=improved || gained || movement || spentBuildBlocks || (verified && !production && !travel(a));
         if(a.startsWith("craft:")) {
             String target=a.substring(6);
             int produced=now.count(target)-before.count(target);

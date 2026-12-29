@@ -103,6 +103,22 @@ final class BrainTestAdaptive {
         planner.observe(bulkCtx,bulkOpts,bulkMem,20);
         assert !bulkOpts.contains("mine:branch");
 
+        // Building places blocks (reducing bag counts); spending blocks during build:work is real progress, not stagnation!
+        var buildCtx=new HashMap<String,Object>();
+        buildCtx.put("self",Map.of("pickTier",2));
+        buildCtx.put("active","build");
+        buildCtx.put("area","camp");
+        buildCtx.put("inv",Map.of("cobblestone",120,"birch_planks",40));
+        var buildOpts=new ArrayList<>(List.of("build:work","gather:logs","move:explore"));
+        var buildMem=new Properties();
+        planner=new AdaptiveMemory();
+        planner.observe(buildCtx,buildOpts,buildMem,0);
+        planner.chosen("build:work");
+        buildCtx.put("inv",Map.of("cobblestone",113,"birch_planks",40));
+        buildOpts=new ArrayList<>(List.of("build:work","gather:logs","move:explore"));
+        planner.observe(buildCtx,buildOpts,buildMem,80);
+        assert buildOpts.contains("build:work");
+
         System.out.println("Adaptive planning scenarios passed");
     }
 }
