@@ -317,6 +317,14 @@ final class SkillContext {
         return out;
     }
 
+    /** True when Steve already holds abundant reserves of a common bulk resource (fuel coal, stone, or logs). */
+    boolean isResourceSaturated(String label) {
+        if("coal_ore".equals(label)) return count(Items.COAL)+count(Items.CHARCOAL)>=48;
+        if("stone".equals(label)) return count(Items.COBBLESTONE)+count(Items.COBBLED_DEEPSLATE)>=64;
+        if("logs".equals(label)) return countTag(ItemTags.LOGS)>=32;
+        return false;
+    }
+
     /** Returns gatherable resource names (logs, stone, ALL vanilla + modded ores) that Steve has a suitable tool for right now! */
     List<String> scanGatherableResources(int radius) {
         if(c.world==null || c.player==null) return List.of();
@@ -334,7 +342,7 @@ final class SkillContext {
                     var st=c.world.getBlockState(q);
                     if(st.isAir() || Walk.hazard(st) || st.getHardness(c.world,q)<0) continue;
                     String label=classifyResource(st);
-                    if(label==null) continue;
+                    if(label==null || isResourceSaturated(label)) continue;
                     if(st.isToolRequired() && !hasSuitableToolFor(st)) continue;
                     if(isOre(st) && (!isBlockExposed(c.world,q) || !RecipeEngine.isUsefulOreResource(c,label))) continue;
                     int d=(int)Math.round(Math.sqrt(origin.getSquaredDistance(q)));

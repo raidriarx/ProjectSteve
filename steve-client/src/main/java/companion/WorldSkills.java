@@ -100,11 +100,15 @@ final class WorldSkills {
         }
 
         static BlockPos findNearbyOre(SkillContext ctx,int radius) {
-            return ctx.findNearestBlockPos((q,st)->SkillContext.isOre(st)
-                && RecipeEngine.isUsefulOreResource(ctx.c,SkillContext.classifyResource(st))
-                && ctx.hasSuitableToolFor(st)
-                && SkillContext.isBlockExposed(ctx.c.world,q)
-                && !hasAdjacentFluidHazard(ctx,q),radius);
+            return ctx.findNearestBlockPos((q,st)->{
+                if(!SkillContext.isOre(st)) return false;
+                String kind=SkillContext.classifyResource(st);
+                return !ctx.isResourceSaturated(kind)
+                    && RecipeEngine.isUsefulOreResource(ctx.c,kind)
+                    && ctx.hasSuitableToolFor(st)
+                    && SkillContext.isBlockExposed(ctx.c.world,q)
+                    && !hasAdjacentFluidHazard(ctx,q);
+            },radius);
         }
 
         private void seedVein(SkillContext ctx,BlockPos start) {
