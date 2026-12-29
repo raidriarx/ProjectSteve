@@ -18,6 +18,27 @@ final class ExperienceBook {
         String coords(){return x+","+y+","+z;}
     }
     record Landmark(String type,Point at,long day,Map<String,Integer> contents) {}
+    // Moving animals are observations, never durable landmarks. Expire on game ticks,
+    // including after reconnects, independently of sleep and day/night time changes.
+    record Sighting(String species,Point at,long tick) {}
+    final List<Sighting> gameTracks=new ArrayList<>();
+    void observeGame(Point here,long tick,Collection<Sighting> seen) {
+        gameTracks.removeIf(old->old.at.dimension.equals(here.dimension) &&
+            (old.tick>tick || tick-old.tick>6000 || here.distance(old.at)<=12*12));
+        for(var animal:seen) {
+            if(animal.tick!=tick || animal.at.distance(here)>48*48) continue;
+            gameTracks.removeIf(old->animal.species.equals(old.species) && animal.at.distance(old.at)<=20*20);
+            gameTracks.addFirst(animal);
+            if(gameTracks.size()>24) gameTracks.removeLast();
+        }
+    }
+    Sighting foodTrail(Point here,long tick,long day) {
+        return gameTracks.stream().filter(a->a.tick<=tick && tick-a.tick<=6000 &&
+                here.distance(a.at)<=128*128 && Math.abs(here.y-a.at.y)<=14)
+            .min(Comparator.comparingLong(a->here.distance(a.at)+(tick-a.tick)
+                + risks.stream().filter(r->r.at.distance(a.at)<=16*16 && day>=r.day && day-r.day<=3)
+                    .mapToLong(r->r.deaths*1600L).sum())).orElse(null);
+    }
     record Lesson(String cell,String action,int balance,long day) {}
     record Danger(Point at,int deaths,long day) {}
     record Bond(int conversations,int sharedGames,int visits,long lastDay) {}

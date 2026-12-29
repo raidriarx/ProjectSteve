@@ -92,13 +92,30 @@ final class ProjectAdvisor {
         if(advancing) report.put("blueprint","+"+gain+" matching blocks above previous best. Completion still requires verification.");
     }
     void reconcileGoal(Map<String,Object> context) {
-        if(report.containsKey("blockedObjective") && context.get("goal") instanceof Map<?,?> goal &&
-           seedStorage(String.valueOf(goal.get("text"))) && !s.addressed)
-            context.put("goal",Map.of("text","Replan around current activity and available resources","stale",true));
+        if(foodDetour && "build".equals(context.get("active"))) allowed.remove("continue");
+        String replacement=s.meals==0?"Secure food, then prepare irrigated farmland":"Prepare irrigated farmland";
+        if(context.get("goal") instanceof Map<?,?> goal && seedStorage(String.valueOf(goal.get("text"))))
+            context.put("goal",Map.of("text",replacement,"stale",true));
+        // A rejected plan can otherwise reinforce itself through several independent prompt fields.
+        // Keep the player's chat, original saved plan, phase indices and blueprint untouched.
+        if(context.get("mindset") instanceof Map<?,?> raw) {
+            var state=new LinkedHashMap<String,Object>();
+            raw.forEach((k,v)->state.put(String.valueOf(k),v));
+            for(String key:List.of("project","projectTitle","phase"))
+                if(state.get(key) instanceof String text && seedStorage(text))
+                    state.put(key,replacement);
+            if(state.get("rules") instanceof List<?> rules)
+                state.put("rules",rules.stream().filter(r->!seedStorage(String.valueOf(r))).toList());
+            if(state.get("phases") instanceof List<?> phases)
+                state.put("phases",phases.stream().map(r->seedStorage(String.valueOf(r))?replacement:r).toList());
+            context.put("mindset",state);
+        }
     }
     private static boolean seedStorage(String objective) {
         String text=objective.toLowerCase(Locale.ROOT);
-        return text.contains("seed") && (text.contains("store") || text.contains("deposit") || text.contains("chest"));
+        if(!text.contains("seed") || text.matches(".*\\b(never|avoid|don't|do not|withdraw|retrieve|take)\\b.*")) return false;
+        return text.matches(".*\\b(store|deposit|stash|put|storing|depositing)\\b[^.,;]{0,32}\\bseeds?\\b.*")
+            || text.matches(".*\\bseeds? (storage|deposit|into (the )?chest)\\b.*");
     }
     void projectReview(String phase,String goal,int seeds,boolean protectedFromWeather) {
         if(seedStorage(phase) || seedStorage(goal)) {
@@ -115,6 +132,29 @@ final class ProjectAdvisor {
             if(allowed.stream().anyMatch(a->!Set.of("move:camp","continue","rest","ponder").contains(a)))
                 allowed.remove("move:camp");
         }
+    }
+    // Defer discretionary work only when there is a real alternative. Retain escape,
+    // ongoing food preparation, player requests and the unfinished blueprint.
+    private boolean foodDetour;
+    private void provisioning(RecipePriorities.Meal meal) {
+        if(s.meals>0 || s.food>14 || s.addressed) return;
+        report.put("priority","No safe meals. Secure food before resuming the project. Seeds need time to grow.");
+        if(meal!=null) offer(meal.action(),114,"prepare "+meal.result()+" now");
+        offer("farm:harvest",112,"harvest food now");
+        boolean canSource=meal!=null || allowed.contains("farm:harvest");
+        if(s.hp>9) {
+            for(String a:allowed) if(a.startsWith("hunt:") && options.containsKey(a)) {
+                offer(a,110,"hunt for food now");
+                canSource=true;
+            }
+            if(!s.night && !canSource) {
+                offer("mine:surface",107,"return to surface for food");
+                offer("move:explore",105,"scout for food");
+                canSource=allowed.contains("mine:surface") || allowed.contains("move:explore");
+            }
+        }
+        foodDetour=canSource && s.food<=12;
+        if(foodDetour) allowed.removeIf(a->a.equals("build:work") || a.equals("build:scout") || a.equals("mine:descend"));
     }
     void survival(RecipePriorities index,Map<String,Integer> bag,boolean hasBed) {
         boolean low=s.meals<2 || s.food<=14;
@@ -146,6 +186,7 @@ final class ProjectAdvisor {
                 offer(a,98,"hunt for food");
             if(low && a.startsWith("breed:") && s.food>=12) offer(a,66,"grow herd");
         }
+        provisioning(meal);
         if(low) {
             report.put("food",s.meals+" safe food items, hunger "+s.food+"/20");
             offer("farm:harvest",108,"replenish food");
@@ -207,7 +248,7 @@ final class ProjectAdvisor {
         var bond=book.friends.get(friend);
         if(bond!=null && (ponder || s.addressed || allowed.contains("visit")))
             report.put(friend,Map.of("conversations",bond.conversations(),"games",bond.sharedGames(),"visits",bond.visits()));
-        if(!book.phase.isEmpty() && (ponder || s.addressed || s.tier<book.peakTier))
+        if(!book.phase.isEmpty() && !seedStorage(book.phase) && (ponder || s.addressed || s.tier<book.peakTier))
             report.put("resume",book.phase.substring(0,Math.min(80,book.phase.length())));
         var camp=book.camps.get(s.here.dimension());
         if(camp!=null) report.put("baseTable",camp.coords());

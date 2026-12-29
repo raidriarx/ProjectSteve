@@ -674,6 +674,7 @@ final class Skills {
         private Vec3d heading;
         private BlockPos goalPos, lastLegPos;
         private EscapeSkill canopyHelper;
+        private boolean foodScouting;
         MoveSkill(String target) {
             this.target=(target==null || target.isBlank())?"explore":target.toLowerCase(Locale.ROOT).strip();
         }
@@ -714,7 +715,7 @@ final class Skills {
         }
 
         public void onStart(SkillContext ctx) {
-            moveTicks=0; legs=0; replans=0; goalPos=null; heading=null; canopyHelper=null;
+            moveTicks=0; legs=0; replans=0; goalPos=null; heading=null; canopyHelper=null; foodScouting=false;
             ctx.nav.clear();
             var p=ctx.c.player.getBlockPos();
             lastLegPos=p;
@@ -730,8 +731,20 @@ final class Skills {
             } else if("camp".equals(target) || "shelter".equals(target)) {
                 goalPos=ctx.campAnchor();
             } else if("explore".equals(target)) {
-                double a=Math.random()*Math.PI*2;
-                goalPos=p.add((int)(Math.cos(a)*26),0,(int)(Math.sin(a)*26));
+                boolean needFood=Combat.countSafeFood(ctx.c.player)<2 || ctx.c.player.getHungerManager().getFoodLevel()<=14;
+                boolean daytime=(ctx.c.world.getTimeOfDay()%24000)<12000;
+                if(needFood && daytime && ctx.c.player.getHealth()>9f && ctx.playerMemory!=null) {
+                    BlockPos remembered=ctx.playerMemory.foodTarget(ctx.c);
+                    if(remembered!=null) {
+                        goalPos=remembered;
+                        foodScouting=true;
+                    }
+                }
+                if(goalPos==null) {
+                    double a=Math.random()*Math.PI*2;
+                    goalPos=p.add((int)(Math.cos(a)*26),0,(int)(Math.sin(a)*26));
+                    foodScouting=needFood;
+                }
             } else {
                 heading=switch(target) {
                     case "north","n" -> new Vec3d(0,0,-1);
@@ -757,10 +770,30 @@ final class Skills {
             ctx.c.options.attackKey.setPressed(false);
         }
 
+        private static boolean seesLiveFoodAnimal(SkillContext ctx) {
+            var p=ctx.c.player;
+            var w=ctx.c.world;
+            if(p==null || w==null) return false;
+            for(var e:w.getEntities()) {
+                if(e instanceof AnimalEntity a && a.isAlive() && !a.isBaby() && !a.hasCustomName() &&
+                   p.squaredDistanceTo(a)<=28*28 && p.canSee(a)) {
+                    String id=Registries.ENTITY_TYPE.getId(a.getType()).getPath();
+                    if("sheep".equals(id) || "cow".equals(id) || "pig".equals(id) || "chicken".equals(id) || "rabbit".equals(id))
+                        return true;
+                }
+            }
+            return false;
+        }
+
         public Status tick(SkillContext ctx) {
             if(canopyHelper!=null) return canopyHelper.tick(ctx);
             if(isSatisfied(ctx)) return Status.SUCCEEDED;
             if(++moveTicks>300) return Status.SUCCEEDED;
+            // While scouting for food, yield immediately as soon as a live edible animal comes into view so Fast State can hunt it!
+            if(foodScouting && moveTicks>=10 && moveTicks%10==0 && seesLiveFoodAnimal(ctx)) {
+                ctx.nav.clear();
+                return Status.SUCCEEDED;
+            }
             var p=ctx.c.player;
             boolean inWater=p.isTouchingWater() || !ctx.c.world.getFluidState(p.getBlockPos().down()).isEmpty();
             if(inWater) {

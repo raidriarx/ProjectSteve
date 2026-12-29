@@ -230,9 +230,12 @@ final class SkillRunner {
                 (loopWatch.isBanned(seconds,a) || loopWatch.isBanned(seconds,verb));
         });
         if(list.isEmpty()) list.add("rest");
-        // Hard cap <= 18 entries to keep qwen3-vl:4b grammar decoding fast (<850ms).
+        // Hard cap <= 18 entries to keep qwen3-vl:4b grammar decoding fast (<850ms), while guaranteeing move:explore survives!
         if(list.size()>18) {
-            return new ArrayList<>(list.subList(0,18));
+            boolean keepExplore=list.contains("move:explore");
+            var trimmed=new ArrayList<>(list.subList(0,18));
+            if(keepExplore && !trimmed.contains("move:explore")) trimmed.set(17,"move:explore");
+            return trimmed;
         }
         return list;
     }
@@ -241,7 +244,9 @@ final class SkillRunner {
     boolean direct(String action,String target,ClassBrain.Archetype arch,int caution,
                    LoopWatch loopWatch,int seconds,boolean forceOverride) {
         if("continue".equals(action)) return true;
-        if(!forceOverride && isProductiveTask() && "move".equals(action)) return false;
+        boolean urgentFoodMove="move".equals(action) && ("explore".equals(target) || "land".equals(target)) &&
+            ctx.c.player!=null && Combat.countSafeFood(ctx.c.player)<2 && ctx.c.player.getHungerManager().getFoodLevel()<=14;
+        if(!forceOverride && !urgentFoodMove && isProductiveTask() && "move".equals(action)) return false;
         // Commit to climbing/mining out once EscapeSkill or MineSkill(surface) is underway!
         if(!forceOverride && (active instanceof Skills.EscapeSkill || "mine:surface".equals(activeKey)) &&
            ("move".equals(action) || ("mine".equals(action) && "surface".equals(target)))) return true;

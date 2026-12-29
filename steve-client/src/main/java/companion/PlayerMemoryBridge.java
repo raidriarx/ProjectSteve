@@ -120,6 +120,31 @@ final class PlayerMemoryBridge {
             c.world.getBlockState(pos.down()).isIn(net.minecraft.registry.tag.BlockTags.LEAVES))) return null;
         return pos;
     }
+    private void observeGame(MinecraftClient c,ExperienceBook.Point here) {
+        long tick=c.world.getTime();
+        var seen=new ArrayList<ExperienceBook.Sighting>();
+        for(var entity:c.world.getEntities()) {
+            if(!(entity instanceof net.minecraft.entity.passive.AnimalEntity a) || !a.isAlive() ||
+                a.isBaby() || a.hasCustomName() || a.squaredDistanceTo(c.player)>48*48) continue;
+            String species=Registries.ENTITY_TYPE.getId(a.getType()).toString();
+            if(!switch(species) {
+                case "minecraft:sheep","minecraft:cow","minecraft:chicken","minecraft:pig","minecraft:rabbit" -> true;
+                default -> false;
+            } || !c.player.canSee(a)) continue;
+            seen.add(new ExperienceBook.Sighting(species.substring(10),point(c,a.getBlockPos()),tick));
+        }
+        seen.sort(Comparator.comparingLong(a->-here.distance(a.at())));
+        book.observeGame(here,tick,seen);
+    }
+    // Navigation should scout this area and reacquire a live target before hunting.
+    BlockPos foodTarget(MinecraftClient c) {
+        if(!ready(c)) return null;
+        var here=point(c,c.player.getBlockPos());
+        var trail=book.foodTrail(here,c.world.getTime(),day(c));
+        if(trail==null || here.distance(trail.at())<=12*12) return null;
+        var at=trail.at();
+        return new BlockPos(at.x(),at.y(),at.z());
+    }
     private void survey(SkillContext ctx,ExperienceBook.Point here) {
         var c=ctx.c;
         if(!dimension.equals(here.dimension())) {
@@ -250,6 +275,7 @@ final class PlayerMemoryBridge {
         if(!ready(c) || skills==null || !(context.get("self") instanceof Map<?,?> self)) return;
         var here=point(c,c.player.getBlockPos());
         survey(skills.ctx,here);
+        observeGame(c,here);
         var site=mindset!=null && mindset.hasScoutedSite && here.dimension().equals("minecraft:overworld")
             ?new ExperienceBook.Point(here.dimension(),mindset.siteX,mindset.siteY,mindset.siteZ):null;
         book.updateCamp(here,site);
@@ -290,6 +316,12 @@ final class PlayerMemoryBridge {
             advisor.observeBuild(context,Objects.hash(mindset.activeBuild.palette,mindset.activeBuild.layers));
         advisor.reconcileGoal(context);
         var report=advisor.plan("rxdr",context.containsKey("terrainMap"));
+        if(s.meals()<2 || context.containsKey("terrainMap")) {
+            long tick=c.world.getTime();
+            var trail=book.foodTrail(here,tick,s.day());
+            if(trail!=null) report.put("lastAnimalSighted",trail.species()+" at "+trail.at().coords()+
+                " "+((tick-trail.tick())/20)+"s ago. Check again before hunting.");
+        }
         if(mindset!=null && mindset.hasScoutedSite) {
             String siteName=mindset.siteX+","+mindset.siteY+","+mindset.siteZ;
             if(!siteName.equals(book.progress.lastSite)) {

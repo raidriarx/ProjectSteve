@@ -50,7 +50,8 @@ final class ArchitectSkill implements Skill {
 
     public void onStart(SkillContext ctx) {
         scoutGoal=null; currentCell=null; currentItem=null; currentIsClear=false;
-        actionsDone=0; maxActions=20; retries=0; clearTicks=0; replans=0;
+        boolean lowFood=ctx.c.player!=null && Combat.countSafeFood(ctx.c.player)==0 && ctx.c.player.getHungerManager().getFoodLevel()<=12;
+        actionsDone=0; maxActions=lowFood?6:20; retries=0; clearTicks=0; replans=0;
         passSkipped.clear();
         ctx.nav.clear();
         if("scout".equals(mode)) {

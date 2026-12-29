@@ -66,6 +66,21 @@ final class BrainTestExperience {
         assert !report.get("options").toString().contains("wolf");
         assert report.get("bedRoute").toString().contains("2/3");
         assert graph.meal(Map.of(),options)==null;
+        for(boolean night:List.of(false,true)) {
+            var hungry=new ProjectAdvisor.Situation(s.here(),17,15,6,0,2,0,true,night,0,0,false,false);
+            var choices=new ArrayList<>(List.of("build:work","continue","move:camp","move:explore","mine:descend"));
+            var rescue=new ProjectAdvisor(new ExperienceBook(),hungry,choices);
+            rescue.survival(graph,Map.of(),false);
+            rescue.reconcileGoal(Map.of("active","build"));
+            rescue.plan("rxdr",false);
+            assert choices.contains("continue")==night && choices.contains("build:work")==night;
+            assert choices.getFirst().equals(night?"move:camp":"move:explore");
+            choices.add("hunt:cow");
+            rescue=new ProjectAdvisor(new ExperienceBook(),hungry,choices);
+            rescue.survival(graph,Map.of(),false);
+            rescue.plan("rxdr",false);
+            assert choices.getFirst().equals("hunt:cow");
+        }
         var repeat=new ArrayList<>(List.of("craft:furnace","move:explore","continue"));
         var station=new ProjectAdvisor(new ExperienceBook(),s,repeat);
         station.reuse("furnace",new ExperienceBook.Point("overworld",3,2,3));
@@ -144,9 +159,15 @@ final class BrainTestExperience {
         var review=new ProjectAdvisor(travel,situation,actions);
         review.projectReview("Store wheat seeds in chest at home base","",3,false);
         var prompt=new LinkedHashMap<String,Object>();
+        travel.phase="Store wheat seeds in chest";
+        prompt.put("mindset",Map.of("rules",List.of("Store all seeds in chest immediately","Never store seeds"),
+            "phases",List.of(travel.phase,"Retrieve seeds from chest","Mine iron"),"projectTitle","Wheat Farm & Seed Storage"));
         prompt.put("goal",Map.of("text","Store wheat seeds"));
         review.reconcileGoal(prompt);
         assert prompt.toString().contains("stale=true");
+        assert !prompt.toString().contains("Store") && !prompt.toString().contains("Seed Storage");
+        assert prompt.toString().contains("Never store seeds") && prompt.toString().contains("Retrieve seeds");
+        assert !review.plan("rxdr",true).containsKey("resume");
         prompt.put("goal",Map.of("text","Plant seeds"));
         review.reconcileGoal(prompt);
         assert prompt.toString().contains("Plant seeds");
@@ -226,8 +247,15 @@ final class BrainTestExperience {
             book.history.begin("build:work",bottom);
             book.history.interrupt();
             book.history.finish("build:work",top,true,26);
+            var sheep=new ExperienceBook.Point(home.dimension(),home.x()+32,home.y(),home.z());
+            book.observeGame(home,120,List.of(new ExperienceBook.Sighting("sheep",sheep,120)));
             book.save(file);
             book=ExperienceBook.load(file);
+            assert book.foodTrail(home,121,26).at().equals(sheep);
+            assert book.foodTrail(home,6121,26)==null && book.foodTrail(home,100,26)==null;
+            assert book.foodTrail(new ExperienceBook.Point("other",5,64,-8),121,26)==null;
+            book.observeGame(sheep,140,List.of());
+            assert book.foodTrail(home,141,26)==null;
             var effects=book.history.recall("overworld",List.of(),true);
             assert effects.size()==1 && effects.get("mine:descend").contains("Y 64 to 52");
             assert effects.get("mine:descend").contains("+12 cobblestone");
