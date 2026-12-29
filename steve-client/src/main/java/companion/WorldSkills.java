@@ -149,22 +149,40 @@ final class WorldSkills {
             return hasAdjacentFluidHazard(ctx,q,false);
         }
 
-        private boolean tryPlaceTorch(SkillContext ctx) {
+        static boolean tryPlaceTorch(SkillContext ctx) {
             var p=ctx.c.player;
             var w=ctx.c.world;
+            if(p==null || w==null || ctx.count(Items.TORCH)<=0) return false;
             var pos=p.getBlockPos();
-            if(w.isSkyVisible(pos) || w.getLightLevel(LightType.BLOCK,pos)>2 || ctx.count(Items.TORCH)<=0) return false;
-            var back=pos.offset(heading.getOpposite());
-            if(!w.getBlockState(back).isReplaceable() || !Walk.safe(w,back)) return false;
-            if(!ctx.select(Items.TORCH)) return false;
-            Walk.face(ctx.c,Vec3d.ofBottomCenter(back));
-            if(ctx.c.crosshairTarget instanceof BlockHitResult hit && hit.getBlockPos().equals(back.down()) && hit.getSide()==Direction.UP) {
-                ctx.c.interactionManager.interactBlock(p,Hand.MAIN_HAND,hit);
-                p.swingHand(Hand.MAIN_HAND);
-                ctx.waitUntil=ctx.ticks+8;
-                return true;
+            boolean sky=w.isSkyVisible(pos);
+            boolean night=(w.getTimeOfDay()%24000)>=12500;
+            int blockLight=w.getLightLevel(LightType.BLOCK,pos);
+            if(sky && !night) return false;
+            if(blockLight>(sky?2:4)) return false;
+            // Place at feet if replaceable & solid floor underneath (works reliably on flat floors AND staircases!).
+            BlockPos placeAt=null;
+            if(w.getBlockState(pos).isReplaceable() && !w.getBlockState(pos.down()).getCollisionShape(w,pos.down()).isEmpty()
+               && w.getFluidState(pos).isEmpty()) {
+                placeAt=pos;
+            } else {
+                for(var d:Direction.Type.HORIZONTAL) {
+                    var nb=pos.offset(d);
+                    if(w.getBlockState(nb).isReplaceable() && !w.getBlockState(nb.down()).getCollisionShape(w,nb.down()).isEmpty()
+                       && w.getFluidState(nb).isEmpty()) {
+                        placeAt=nb; break;
+                    }
+                }
             }
-            return false;
+            if(placeAt==null) return false;
+            if(!ctx.select(Items.TORCH)) return false;
+            var floor=placeAt.down();
+            Vec3d aim=floor.toCenterPos().add(0,0.5,0);
+            Walk.face(ctx.c,aim);
+            var hit=new BlockHitResult(aim,Direction.UP,floor,false);
+            ctx.c.interactionManager.interactBlock(p,Hand.MAIN_HAND,hit);
+            p.swingHand(Hand.MAIN_HAND);
+            ctx.waitUntil=ctx.ticks+8;
+            return true;
         }
 
         public Status tick(SkillContext ctx) {

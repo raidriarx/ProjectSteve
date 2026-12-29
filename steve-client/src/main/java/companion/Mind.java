@@ -74,9 +74,9 @@ final class Mind {
            - Keep footprints practical and human-scale (e.g. 5x5 to 9x9, 3 to 6 layers tall, <=13x13x10 max) using materials you can realistically gather/craft (e.g. oak_planks, birch_planks, oak_log, cobblestone, oak_door, torch, glass, oak_fence, crafting_table, furnace, chest, white_bed, dirt).
            - Format for "blueprint":
              - "name": short build title
-             - "isHome": true if this is your living house/base
+             - "isHome": true if this is your living house/base (only design an isHome build once on surface/scouted site, NEVER underground!)
              - "palette": map of single-char symbols -> block id (use "." for air/clear interior, " " for leave unchanged)
-             - "layers": array of Y-layers from bottom (dy=0, floor/foundation) upward; each layer is an array of equal-length Z-rows (strings of X chars). Always include a clear doorway (2 tall) and interior air "."!
+             - "layers": array of Y-layers from bottom (dy=0, floor) upward; each layer MUST be a 2D grid of >=4 equal-length rows of >=4 chars (example 5x5 wall layer: ["WWWWW","W...W","W...W","W...W","WWDWW"]). Always include a clear 2-tall doorway and interior "."!
            - Leave "blueprint" null/omitted if you already have a good activeBuild in progress or aren't designing a new build right now. Set "abandonBuild": true ONLY if the current activeBuild is in a bad/flooded spot and should be scrapped.
         5. Pick one exact "nextAction" from "available" to resume with after pondering.
 

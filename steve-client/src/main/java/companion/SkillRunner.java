@@ -313,6 +313,10 @@ final class SkillRunner {
             ctx.waitUntil=ctx.ticks+6;
             return;
         }
+        // Universal dark-area torch lighting reflex (underground caves/mines & dark home rooms at night, 3s cadence!).
+        if(ctx.allowWorldModify && ctx.ticks%60==15 && !isPondering() && WorldSkills.MineSkill.tryPlaceTorch(ctx)) {
+            return;
+        }
         if(ctx.ticks<ctx.waitUntil) {
             if(!ctx.phase.isEmpty()) ctx.label(ctx.phase);
             return;

@@ -72,20 +72,26 @@ final class Mindset {
         boolean valid() {
             if(layers==null || layers.isEmpty() || layers.size()>MAX_Y) return false;
             if(palette==null || palette.isEmpty()) return false;
-            int solidCells=0;
+            int w=widthX(), d=depthZ();
+            // Reject degenerate 1-block-thin lines; homes need a real walkable interior footprint!
+            if(w<3 || d<3) return false;
+            if(isHome && (w<4 || d<4 || layers.size()<3)) return false;
+            int solidCells=0, interiorAir=0;
             for(var layer:layers) {
                 if(layer==null || layer.isEmpty() || layer.size()>MAX_XZ) return false;
                 for(var row:layer) {
                     if(row==null || row.length()>MAX_XZ) return false;
                     for(int i=0;i<row.length();i++) {
                         char ch=row.charAt(i);
-                        if(ch==' ' || ch=='.') continue;
+                        if(ch==' ') continue;
+                        if(ch=='.') { interiorAir++; continue; }
                         String blockId=palette.get(String.valueOf(ch));
                         if(blockId!=null && !blockId.isBlank() && !"air".equalsIgnoreCase(blockId)) solidCells++;
                     }
                 }
             }
-            return solidCells>=6 && solidCells<=650;
+            if(isHome && interiorAir<4) return false;
+            return solidCells>=8 && solidCells<=650;
         }
 
         void sanitize() {
@@ -239,7 +245,9 @@ final class Mindset {
         if(res.blueprint()!=null) {
             var bp=res.blueprint();
             bp.sanitize();
-            if(bp.valid()) {
+            // Never anchor a surface home underground in a mine! Wait for a scouted site or surface Y>=62.
+            boolean validLocation=bp.hasAnchor || hasScoutedSite || !bp.isHome || fallbackY>=62;
+            if(bp.valid() && validLocation) {
                 if(!bp.hasAnchor) {
                     bp.anchorX=hasScoutedSite?siteX-(bp.widthX()/2):fallbackX-(bp.widthX()/2);
                     bp.anchorY=hasScoutedSite?siteY:fallbackY;

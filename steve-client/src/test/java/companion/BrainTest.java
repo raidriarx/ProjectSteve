@@ -248,7 +248,7 @@ public class BrainTest {
             "\"tuning\":{\"homeFocus\":85,\"buildFocus\":95,\"stationDiscipline\":95,\"ponderIntervalSec\":240}," +
             "\"abandonBuild\":false,\"blueprint\":{\"name\":\"Oak Cabin\",\"isHome\":true," +
             "\"palette\":{\"W\":\"oak_planks\",\"C\":\"cobblestone\",\"D\":\"oak_door\",\".\":\"air\"}," +
-            "\"layers\":[[\"CCCCC\",\"CCCCC\",\"CCCCC\"],[\"WWWWW\",\"W...W\",\"WWDWW\"],[\"WWWWW\",\"WWWWW\",\"WWWWW\"]]}," +
+            "\"layers\":[[\"CCCCC\",\"CCCCC\",\"CCCCC\",\"CCCCC\"],[\"WWWWW\",\"W...W\",\"W...W\",\"WWDWW\"],[\"WWWWW\",\"WWWWW\",\"WWWWW\",\"WWWWW\"]]}," +
             "\"nextAction\":\"build:work\"}";
         var res=Mind.parsePonder(raw);
         assert res.reflection().contains("meadow");
@@ -258,6 +258,13 @@ public class BrainTest {
         assert res.tuning().get("buildFocus")==95;
         assert res.blueprint()!=null && res.blueprint().valid() && res.blueprint().isHome;
         assert res.nextAction().equals("build:work");
+
+        // Reject degenerate 1-block-wide walls.
+        var badBp=new Mindset.BuildBlueprint();
+        badBp.isHome=true;
+        badBp.palette.put("#","stone_bricks");
+        badBp.layers.add(List.of("#","#","#","#"));
+        assert !badBp.valid();
 
         Path dir=Files.createTempDirectory("alden-mindset");
         Path file=dir.resolve("mindset.json");
