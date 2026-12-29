@@ -541,23 +541,27 @@ final class WorldSkills {
             var origin=ctx.c.player.getBlockPos();
             BlockPos best=null;
             double bestSq=Double.POSITIVE_INFINITY;
-            int radius=36;
+            int radius=44;
             for(int dx=-radius;dx<=radius;dx++) {
                 for(int dz=-radius;dz<=radius;dz++) {
                     int d2=dx*dx+dz*dz;
                     if(d2>radius*radius || d2>bestSq) continue;
-                    // Step 2 outside 16m to keep scanning instantaneous while reaching nearby inland ponds/streams!
+                    // Step 2 outside 16m to keep scanning instantaneous while finding riverbanks/ponds down at Y=62..63!
                     if(d2>256 && ((dx&1)!=0 || (dz&1)!=0)) continue;
-                    for(int dy=-6;dy<=4;dy++) {
-                        var q=origin.add(dx,dy,dz);
-                        if(ctx.rejected.contains(q) || ctx.isProtected(q) || !w.isChunkLoaded(q)) continue;
-                        var st=w.getBlockState(q);
-                        if(!(st.isOf(Blocks.GRASS_BLOCK) || st.isOf(Blocks.DIRT) || st.isOf(Blocks.DIRT_PATH))) continue;
-                        if(!w.getBlockState(q.up()).isReplaceable() || !w.isSkyVisible(q.up())) continue;
-                        if(!isNearWater(ctx,q)) continue;
-                        double sq=origin.getSquaredDistance(q);
-                        if(sq<bestSq) { bestSq=sq; best=q; }
-                    }
+                    int x=origin.getX()+dx, z=origin.getZ()+dz;
+                    if(!w.isChunkLoaded(new BlockPos(x,origin.getY(),z))) continue;
+                    int topY=w.getTopY(net.minecraft.world.Heightmap.Type.MOTION_BLOCKING_NO_LEAVES,x,z);
+                    int dy=topY-1-origin.getY();
+                    if(dy<-18 || dy>10) continue;
+                    var q=new BlockPos(x,topY-1,z);
+                    if(w.getBlockState(q).isReplaceable()) q=q.down();
+                    if(ctx.rejected.contains(q) || ctx.isProtected(q)) continue;
+                    var st=w.getBlockState(q);
+                    if(!(st.isOf(Blocks.GRASS_BLOCK) || st.isOf(Blocks.DIRT) || st.isOf(Blocks.DIRT_PATH))) continue;
+                    if(!w.getBlockState(q.up()).isReplaceable() || !w.isSkyVisible(q.up())) continue;
+                    if(!isNearWater(ctx,q)) continue;
+                    double sq=origin.getSquaredDistance(q);
+                    if(sq<bestSq) { bestSq=sq; best=q; }
                 }
             }
             return best;
@@ -568,17 +572,21 @@ final class WorldSkills {
             var origin=ctx.c.player.getBlockPos();
             BlockPos best=null;
             double bestSq=Double.POSITIVE_INFINITY;
-            for(int dx=-20;dx<=20;dx++) {
-                for(int dz=-20;dz<=20;dz++) {
+            int radius=44;
+            for(int dx=-radius;dx<=radius;dx++) {
+                for(int dz=-radius;dz<=radius;dz++) {
                     int d2=dx*dx+dz*dz;
-                    if(d2>400 || d2>bestSq) continue;
-                    for(int dy=-3;dy<=3;dy++) {
-                        var q=origin.add(dx,dy,dz);
-                        if(ctx.rejected.contains(q) || !w.isChunkLoaded(q)) continue;
-                        if(w.getBlockState(q).isOf(Blocks.FARMLAND) && w.isAir(q.up())) {
-                            double sq=origin.getSquaredDistance(q);
-                            if(sq<bestSq) { bestSq=sq; best=q; }
-                        }
+                    if(d2>radius*radius || d2>bestSq) continue;
+                    int x=origin.getX()+dx, z=origin.getZ()+dz;
+                    if(!w.isChunkLoaded(new BlockPos(x,origin.getY(),z))) continue;
+                    int topY=w.getTopY(net.minecraft.world.Heightmap.Type.MOTION_BLOCKING_NO_LEAVES,x,z);
+                    int dy=topY-1-origin.getY();
+                    if(dy<-18 || dy>10) continue;
+                    var q=new BlockPos(x,topY-1,z);
+                    if(ctx.rejected.contains(q)) continue;
+                    if(w.getBlockState(q).isOf(Blocks.FARMLAND) && w.isAir(q.up())) {
+                        double sq=origin.getSquaredDistance(q);
+                        if(sq<bestSq) { bestSq=sq; best=q; }
                     }
                 }
             }
@@ -586,11 +594,32 @@ final class WorldSkills {
         }
 
         static BlockPos findMatureCrop(SkillContext ctx) {
-            return ctx.findNearestBlock(st->{
-                if(st.getBlock() instanceof CropBlock crop) return crop.isMature(st);
-                if(st.isOf(Blocks.NETHER_WART)) return st.get(NetherWartBlock.AGE)>=3;
-                return false;
-            },24);
+            var w=ctx.c.world;
+            var origin=ctx.c.player.getBlockPos();
+            BlockPos best=null;
+            double bestSq=Double.POSITIVE_INFINITY;
+            int radius=44;
+            for(int dx=-radius;dx<=radius;dx++) {
+                for(int dz=-radius;dz<=radius;dz++) {
+                    int d2=dx*dx+dz*dz;
+                    if(d2>radius*radius || d2>bestSq) continue;
+                    int x=origin.getX()+dx, z=origin.getZ()+dz;
+                    if(!w.isChunkLoaded(new BlockPos(x,origin.getY(),z))) continue;
+                    int topY=w.getTopY(net.minecraft.world.Heightmap.Type.MOTION_BLOCKING_NO_LEAVES,x,z);
+                    int dy=topY-origin.getY();
+                    if(dy<-18 || dy>10) continue;
+                    var q=new BlockPos(x,topY,z);
+                    if(ctx.rejected.contains(q)) continue;
+                    var st=w.getBlockState(q);
+                    boolean mature=(st.getBlock() instanceof CropBlock crop && crop.isMature(st)) ||
+                        (st.isOf(Blocks.NETHER_WART) && st.get(NetherWartBlock.AGE)>=3);
+                    if(mature) {
+                        double sq=origin.getSquaredDistance(q);
+                        if(sq<bestSq) { bestSq=sq; best=q; }
+                    }
+                }
+            }
+            return best;
         }
 
         public Status tick(SkillContext ctx) {
@@ -630,7 +659,7 @@ final class WorldSkills {
                 aimTicks=0;
                 if(p.getEyePos().distanceTo(targetPlot.toCenterPos())>3.6) {
                     boolean planned=ctx.nav.plan(w,p.getBlockPos(),
-                        q->q.toCenterPos().distanceTo(targetPlot.toCenterPos())<=3.2,targetPlot,2000,28);
+                        q->q.toCenterPos().distanceTo(targetPlot.toCenterPos())<=3.2,targetPlot,3200,48);
                     BlockPos endCell=planned?ctx.nav.route.peekLast():null;
                     boolean reaches=endCell!=null && endCell.toCenterPos().distanceTo(targetPlot.toCenterPos())<=4.2;
                     if(!planned || !reaches) {

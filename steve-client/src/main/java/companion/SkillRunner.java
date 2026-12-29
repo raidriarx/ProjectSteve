@@ -87,9 +87,10 @@ final class SkillRunner {
         var p=ctx.c.player;
         var w=ctx.c.world;
         boolean sky=p!=null && w!=null && Skills.EscapeSkill.onOpenSurface(w,p.getBlockPos());
-        boolean deepOutpost=!sky && ctx.campDistance()>40;
+        boolean surfaceSky=p!=null && w!=null && (sky || w.isSkyVisible(p.getBlockPos()));
+        boolean deepOutpost=!surfaceSky && ctx.campDistance()>40;
         int discipline=ctx.mindset!=null && ctx.mindset.tuning!=null?ctx.mindset.tuning.stationDiscipline:80;
-        boolean homeConsolidated=sky && discipline>=60 && (ctx.hasLocalShelter() || (ctx.mindset!=null && (ctx.mindset.hasScoutedSite || ctx.mindset.activeBuild!=null)));
+        boolean homeConsolidated=surfaceSky && discipline>=60 && (ctx.hasLocalShelter() || (ctx.mindset!=null && (ctx.mindset.hasScoutedSite || ctx.mindset.activeBuild!=null)));
         int stationRadius=deepOutpost?16:(homeConsolidated?96:24);
         boolean nearTable=ctx.hasWorkbenchWithin(stationRadius);
         boolean nearFurnace=ctx.hasFurnaceWithin(stationRadius);
