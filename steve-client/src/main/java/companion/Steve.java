@@ -233,6 +233,7 @@ public final class Steve implements ClientModInitializer {
             var res=longThought.join();
             Journal.model="Online";
             var pos=c.player.getBlockPos();
+            var prevBuild=mindset!=null?mindset.activeBuild:null;
             if(mindset!=null) {
                 mindset.applyPonder(res,b.seconds,pos.getX(),pos.getY(),pos.getZ());
                 currentGoal=mindset.currentPhase();
@@ -243,7 +244,7 @@ public final class Steve implements ClientModInitializer {
             if(!res.reflection().isBlank()) {
                 Journal.say("Long Think",res.reflection());
             }
-            if(mindset!=null && mindset.activeBuild!=null && res.blueprint()!=null) {
+            if(mindset!=null && mindset.activeBuild!=null && mindset.activeBuild!=prevBuild) {
                 Journal.say("Architect","Designed new build: "+mindset.activeBuild.name+" at ("+
                     mindset.activeBuild.anchorX+","+mindset.activeBuild.anchorY+","+mindset.activeBuild.anchorZ+").");
             }

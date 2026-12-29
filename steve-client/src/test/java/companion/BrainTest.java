@@ -292,6 +292,18 @@ public class BrainTest {
         sealedOps.sanitize();
         assert sealedOps.valid() && sealedOps.hasAccessibleEntrance() : "Hollow ops room should auto-carve a 2-tall entrance";
 
+        // Open-top isHome ops design (floor + walls without explicit roof fill) auto-caps the top layer so it's weatherproof!
+        var rooflessOps=new Mindset.BuildBlueprint();
+        rooflessOps.name="Open Top Cabin";
+        rooflessOps.isHome=true;
+        var flOp=new Mindset.BuildOp(); flOp.op="fill"; flOp.block="cobblestone"; flOp.from=List.of(0,0,0); flOp.to=List.of(4,0,4);
+        var wlOp=new Mindset.BuildOp(); wlOp.op="walls"; wlOp.block="birch_planks"; wlOp.from=List.of(0,1,0); wlOp.to=List.of(4,3,4);
+        rooflessOps.ops.addAll(List.of(flOp,wlOp));
+        rooflessOps.sanitize();
+        assert rooflessOps.valid() && rooflessOps.hasAccessibleEntrance();
+        assert rooflessOps.layers.get(3).get(2).charAt(2)!='.' && rooflessOps.layers.get(3).get(2).charAt(2)!=' '
+            : "Open-top isHome ops build should auto-cap its roof layer";
+
         var sealedRaw=new Mindset.BuildBlueprint();
         sealedRaw.isHome=true;
         sealedRaw.palette.put("C","cobblestone");
@@ -311,6 +323,16 @@ public class BrainTest {
         m.applyPonder(res,120,10,64,10);
         assert m.tuning.buildFocus==95 && m.tuning.stationDiscipline==95;
         assert m.activeBuild!=null && m.activeBuild.hasAnchor && m.activeBuild.anchorY==65;
+
+        // Unsolicited replacement blueprint while activeBuild is valid and abandonBuild=false must NOT overwrite activeBuild!
+        m.applyPonder(opsRes,180,10,64,10);
+        assert m.activeBuild.name.equals("Oak Cabin") : "Active build should not be overwritten when abandonBuild=false";
+        // Explicit abandonBuild=true replaces activeBuild cleanly.
+        var replaceRes=new Mind.PonderResult("Moving build","New Cabin",List.of("Build"),0,List.of(),Map.of(),opsRes.blueprint(),true,"build:work");
+        m.applyPonder(replaceRes,240,10,64,10);
+        assert m.activeBuild!=null && m.activeBuild.name.equals("Birch Cabin") : "Explicit abandonBuild=true should adopt replacement blueprint";
+        // Restore Oak Cabin for reload persistence assertion below.
+        m.applyPonder(new Mind.PonderResult("Restore","Build Oak Cabin",List.of("Build"),0,List.of("Keep chests inside cabin"),Map.of(),res.blueprint(),true,"build:work"),300,10,64,10);
 
         Mindset reloaded=Mindset.load(file);
         assert reloaded.projectTitle.equals("Build Oak Cabin");

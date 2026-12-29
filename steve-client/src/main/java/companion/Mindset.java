@@ -257,6 +257,41 @@ final class Mindset {
             }
             this.palette=pal;
             this.layers=outLayers;
+            // For isHome ops designs with >=4 layers, if the top layer was left open-air (e.g. fill floor + walls without roof fill),
+            // cap the interior roof cleanly with the primary wall material so the home is genuinely weatherproof!
+            if(isHome && w>=4 && d>=4 && h>=4) {
+                int topY=h-1, interiorCells=0, openTop=0;
+                for(int z=1;z<d-1;z++) for(int x=1;x<w-1;x++) {
+                    interiorCells++;
+                    char c=grid[topY][z][x];
+                    if(c==' ' || c=='.') openTop++;
+                }
+                if(interiorCells>0 && openTop*2>interiorCells) {
+                    char roofChar=0;
+                    var freq=new LinkedHashMap<Character,Integer>();
+                    for(int y=0;y<h;y++) for(int z=0;z<d;z++) for(int x=0;x<w;x++) {
+                        char c=grid[y][z][x];
+                        if(c==' ' || c=='.') continue;
+                        String id=pal.get(String.valueOf(c));
+                        if(id!=null && !id.equals("air") && !id.endsWith("_door") && !id.equals("torch") &&
+                           !id.equals("furnace") && !id.equals("chest") && !id.equals("crafting_table") && !id.endsWith("_bed")) {
+                            freq.merge(c,1,Integer::sum);
+                        }
+                    }
+                    int bestFreq=0;
+                    for(var e:freq.entrySet()) {
+                        if(e.getValue()>bestFreq) { bestFreq=e.getValue(); roofChar=e.getKey(); }
+                    }
+                    if(roofChar!=0) {
+                        for(int z=0;z<d;z++) {
+                            for(int x=0;x<w;x++) {
+                                if(grid[topY][z][x]==' ' || grid[topY][z][x]=='.') grid[topY][z][x]=roofChar;
+                            }
+                            outLayers.get(topY).set(z,new String(grid[topY][z]));
+                        }
+                    }
+                }
+            }
             // If an enclosed room (w>=4, d>=4, h>=4 with interior air) was designed without a doorway, carve a clean 2-tall entrance on the front wall!
             if(w>=4 && d>=4 && h>=4 && !hasAccessibleEntrance()) {
                 int doorX=w/2;
@@ -381,22 +416,28 @@ final class Mindset {
             activeBuild=null;
         }
         if(res.blueprint()!=null) {
-            var bp=res.blueprint();
-            bp.sanitize();
-            // Never anchor a surface home underground in a mine! Wait for a scouted site or surface Y>=62.
-            boolean validLocation=bp.hasAnchor || hasScoutedSite || !bp.isHome || fallbackY>=62;
-            if(bp.valid() && validLocation) {
-                if(!bp.hasAnchor) {
-                    bp.anchorX=hasScoutedSite?siteX-(bp.widthX()/2):fallbackX-(bp.widthX()/2);
-                    bp.anchorY=hasScoutedSite?siteY:fallbackY;
-                    bp.anchorZ=hasScoutedSite?siteZ-(bp.depthZ()/2):fallbackZ-(bp.depthZ()/2);
-                    bp.hasAnchor=true;
-                }
-                activeBuild=bp;
+            if(activeBuild!=null && activeBuild.valid()) {
+                // Keep in-progress build intact unless Long Think explicitly requested abandonBuild=true!
+                System.out.println(Mind.BOT_NAME+" LONG_THINK kept existing activeBuild '"+activeBuild.name+
+                    "' (ignoring unsolicited replacement '"+res.blueprint().name+"'; set abandonBuild=true to scrap)");
             } else {
-                System.out.println(Mind.BOT_NAME+" LONG_THINK rejected blueprint '"+bp.name+"': w="+bp.widthX()+
-                    " d="+bp.depthZ()+" layers="+bp.layers.size()+" isHome="+bp.isHome+" validLoc="+validLocation+
-                    " palette="+bp.palette);
+                var bp=res.blueprint();
+                bp.sanitize();
+                // Never anchor a surface home underground in a mine! Wait for a scouted site or surface Y>=62.
+                boolean validLocation=bp.hasAnchor || hasScoutedSite || !bp.isHome || fallbackY>=62;
+                if(bp.valid() && validLocation) {
+                    if(!bp.hasAnchor) {
+                        bp.anchorX=hasScoutedSite?siteX-(bp.widthX()/2):fallbackX-(bp.widthX()/2);
+                        bp.anchorY=hasScoutedSite?siteY:fallbackY;
+                        bp.anchorZ=hasScoutedSite?siteZ-(bp.depthZ()/2):fallbackZ-(bp.depthZ()/2);
+                        bp.hasAnchor=true;
+                    }
+                    activeBuild=bp;
+                } else {
+                    System.out.println(Mind.BOT_NAME+" LONG_THINK rejected blueprint '"+bp.name+"': w="+bp.widthX()+
+                        " d="+bp.depthZ()+" layers="+bp.layers.size()+" isHome="+bp.isHome+" validLoc="+validLocation+
+                        " palette="+bp.palette);
+                }
             }
         }
         sanitize();

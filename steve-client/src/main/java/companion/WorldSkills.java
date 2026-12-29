@@ -278,6 +278,7 @@ final class WorldSkills {
                 var exposedOre=ctx.findNearestBlock(st->{
                     if(!SkillContext.isOre(st) || !ctx.hasSuitableToolFor(st)) return false;
                     String kind=SkillContext.classifyResource(st);
+                    if(ctx.isResourceSaturated(kind)) return false;
                     if(!RecipeEngine.isUsefulOreResource(ctx.c,kind)) return false;
                     if("descend".equals(mode) && coalHave>=8 && "coal_ore".equals(kind)) return false;
                     return true;

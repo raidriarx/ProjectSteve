@@ -82,7 +82,8 @@ final class Mind {
                * {"op":"clear","from":[2,1,0],"to":[2,2,0]} (carve doorway or windows to air)
                * {"op":"line","block":"birch_log","from":[0,1,0],"to":[0,3,0]} (corner pillar, beam, or fence)
                * {"op":"place","block":"furnace","at":[1,1,4]} (place door, torch, glass, furnace, chest, crafting_table, bed)
-           - Leave "blueprint" null/omitted if you already have a good activeBuild in progress or aren't designing a new build right now. Set "abandonBuild": true ONLY if the current activeBuild is in a bad/flooded spot and should be scrapped.
+           - Leave "blueprint" null/omitted if you already have a good activeBuild in progress (finish what you started!) or aren't designing a new build right now. Set "abandonBuild": true ONLY if the current activeBuild is genuinely broken/flooded and should be scrapped.
+           - Once "hasVerifiedShelter" is true (or "completedBuilds" already has a finished home), DO NOT keep rebuilding the same house on the same spot! Advance your Master Plan to the next survival & homesteading milestones: sustainable food (wheat farm near water, hunting & cooking meat), sheep wool -> bed inside home, and deep inland mining (mine:descend -> raw_iron -> iron pickaxe, shield, iron armor -> diamonds) — or design a DIFFERENT non-home structure ("isHome": false, e.g. fenced garden, storage barn, watchtower) when expanding!
         5. Pick one exact "nextAction" from "available" to resume with after pondering.
 
         Return ONLY compact valid JSON matching the schema (no markdown, no extra whitespace).
@@ -286,7 +287,7 @@ final class Mind {
             "Look at your screenshot, 2D terrainMap, inventory, playerMemory (landmarks, lessons, designBudget), and current mindset. " +
             "In 150-250 words, reflect honestly on: (1) what you see and what's working or messy, (2) your multi-step project plan, " +
             "(3) any habits/rules or focus sliders (homeFocus/buildFocus/mineFocus/farmFocus/stationDiscipline) you want to adjust, " +
-            "(4) if on a good dry site, what structure you want to design & build within your designBudget, and (5) your exact nextAction from available.";
+            "(4) if you have no activeBuild and need a new structure on a good dry site (don't rebuild a home you already finished — advance to food/farm, wool/bed, and deep iron mining instead!), what structure fits your designBudget, and (5) your exact nextAction from available.";
         var system=Map.of("role","system","content",sys);
         Map<String,Object> user=new LinkedHashMap<>(Map.of("role","user","content",JSON.toJson(context)));
         if(frame!=null) user.put("images",List.of(Base64.getEncoder().encodeToString(frame)));
