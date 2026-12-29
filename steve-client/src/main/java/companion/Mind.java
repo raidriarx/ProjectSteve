@@ -61,7 +61,7 @@ final class Mind {
         return """
         You are %s in LONG THINK ("Ponder") mode — you have stopped to pause, look carefully at the world around you (your vision screenshot + 2D top-down terrain map + inventory + memory + recent trace), and think like a real human Minecraft player.
 
-        Take your time. You may freely reshape your OWN mind and behavior:
+        Take your time, keep your internal thinking focused (under ~300 words), and then output valid JSON. You may freely reshape your OWN mind and behavior:
         1. REFLECT honestly on what is actually working vs. what is messy or stuck (never hallucinate items you don't own!). Consult "playerMemory" (if present) for persistent world landmarks, past lessons, project dependencies, and social history with rxdr.
         2. PLAN a coherent multi-step project ("projectTitle", "phases", "phaseIndex") so your fast state works calmly toward meaningful milestones instead of ping-ponging every 10 seconds.
         3. ALTER YOUR OWN BEHAVIOR by editing:
@@ -245,17 +245,37 @@ final class Mind {
     /** Long Think Mode ("ponder"): enables full chain-of-thought (think:true) + Vision frame + deep self-modification. */
     static CompletableFuture<PonderResult> askLongThink(Map<String,Object> context) {
         byte[] rawFrame=gameFrame;
-        return CompletableFuture.supplyAsync(()->requestLongThink(context,downscaleFrame(rawFrame)))
+        byte[] scaled=downscaleFrame(rawFrame);
+        return CompletableFuture.supplyAsync(()->requestLongThink(context,scaled,true,null))
             .thenCompose(request->HTTP.sendAsync(request,HttpResponse.BodyHandlers.ofString()))
-            .thenApply(r->{
+            .thenCompose(r->{
                 if(r.statusCode()!=200) throw new IllegalStateException("Ollama LongThink HTTP "+r.statusCode());
                 var result=JsonParser.parseString(r.body()).getAsJsonObject();
-                String content=result.has("message")?result.getAsJsonObject("message").get("content").getAsString():"";
+                var msgObj=result.has("message")?result.getAsJsonObject("message"):null;
+                String content=msgObj!=null && msgObj.has("content")?msgObj.get("content").getAsString():"";
+                String thinking=msgObj!=null && msgObj.has("thinking")?msgObj.get("thinking").getAsString():"";
+                String reason=result.has("done_reason")?result.get("done_reason").getAsString():"";
                 long ms=result.has("total_duration")?result.get("total_duration").getAsLong()/1_000_000L:0L;
+                // If deep thinking consumed the token budget before emitting JSON, synthesize final JSON cleanly from its own thoughts!
+                if(content.isBlank() || !content.contains("{")) {
+                    System.out.println(BOT_NAME+" LONG_THINK ("+THINK_MODEL+") thinking used "+ms+"ms (reason="+reason+"), finalizing JSON from thoughts...");
+                    String notes=thinking.length()>1600?thinking.substring(thinking.length()-1600):thinking;
+                    var req2=requestLongThink(context,null,false,notes);
+                    return HTTP.sendAsync(req2,HttpResponse.BodyHandlers.ofString()).thenApply(r2->{
+                        if(r2.statusCode()!=200) throw new IllegalStateException("Ollama LongThink finalize HTTP "+r2.statusCode());
+                        var res2=JsonParser.parseString(r2.body()).getAsJsonObject();
+                        String c2=res2.has("message")?res2.getAsJsonObject("message").get("content").getAsString():"";
+                        long ms2=res2.has("total_duration")?res2.get("total_duration").getAsLong()/1_000_000L:0L;
+                        var parsed=parsePonder(c2);
+                        System.out.println(BOT_NAME+" LONG_THINK ("+THINK_MODEL+") totalMs="+(ms+ms2)+" project=["+parsed.projectTitle()+
+                            "] build="+(parsed.blueprint()!=null?parsed.blueprint().name:"none")+" next="+parsed.nextAction());
+                        return parsed;
+                    });
+                }
                 var parsed=parsePonder(content);
                 System.out.println(BOT_NAME+" LONG_THINK ("+THINK_MODEL+") ms="+ms+" project=["+parsed.projectTitle()+
                     "] build="+(parsed.blueprint()!=null?parsed.blueprint().name:"none")+" next="+parsed.nextAction());
-                return parsed;
+                return CompletableFuture.completedFuture(parsed);
             });
     }
 
@@ -297,6 +317,10 @@ final class Mind {
     }
 
     static HttpRequest requestLongThink(Map<String,Object> context,byte[] frame) {
+        return requestLongThink(context,frame,true,null);
+    }
+
+    static HttpRequest requestLongThink(Map<String,Object> context,byte[] frame,boolean enableThink,String priorThoughts) {
         var tuningProps=new LinkedHashMap<String,Object>();
         for(String k:List.of("homeFocus","buildFocus","mineFocus","farmFocus","exploreFocus","cautionBias","stationDiscipline"))
             tuningProps.put(k,Map.of("type","integer","minimum",0,"maximum",100));
@@ -331,19 +355,25 @@ final class Mind {
         );
 
         var system=Map.of("role","system","content",longThinkSystemPrompt());
-        Map<String,Object> user=new LinkedHashMap<>(Map.of("role","user","content",JSON.toJson(context)));
+        String userPayload=JSON.toJson(context);
+        if(priorThoughts!=null && !priorThoughts.isBlank()) {
+            userPayload+="\n\nYOUR OWN PRIOR THOUGHTS (turn these into the final JSON now):\n"+priorThoughts;
+        }
+        Map<String,Object> user=new LinkedHashMap<>(Map.of("role","user","content",userPayload));
         if(frame!=null) user.put("images",List.of(Base64.getEncoder().encodeToString(frame)));
         var options=new LinkedHashMap<String,Object>();
         options.put("num_ctx",6144);
-        options.put("num_predict",1800);
-        options.put("temperature",0.55);
+        options.put("num_predict",enableThink?2600:900);
+        options.put("temperature",enableThink?0.55:0.35);
         options.put("repeat_penalty",1.12);
         var body=new LinkedHashMap<String,Object>();
         body.put("model",THINK_MODEL);
         body.put("stream",false);
-        body.put("think",true);
+        body.put("think",enableThink);
         body.put("format",schema);
-        body.put("messages",List.of(system,user));
+        var msgs=new ArrayList<Object>(List.of(system,user));
+        if(!enableThink) msgs.add(Map.of("role","assistant","content","<think>\n\n</think>\n\n"));
+        body.put("messages",msgs);
         body.put("options",options);
         return HttpRequest.newBuilder(ENDPOINT)
             .timeout(Duration.ofSeconds(120))

@@ -474,6 +474,13 @@ final class ArchitectSkill implements Skill {
     /** Scores surrounding terrain to find the best flat, dry, inland building site away from ocean cliffs & ravines! */
     static BlockPos findBestInlandSite(ClientWorld w,BlockPos origin) {
         if(w==null || origin==null) return null;
+        BlockPos strict=scanSite(w,origin,3,1,1);
+        if(strict!=null) return strict;
+        // Fallback on hilly/forested terrain: pick the flattest dry inland terrace available!
+        return scanSite(w,origin,6,3,3);
+    }
+
+    private static BlockPos scanSite(ClientWorld w,BlockPos origin,int maxSpread,int maxWater,int maxCliff) {
         BlockPos best=null;
         double bestScore=-1e9;
         for(int dx=-48;dx<=48;dx+=6) {
@@ -481,7 +488,7 @@ final class ArchitectSkill implements Skill {
                 int x=origin.getX()+dx, z=origin.getZ()+dz;
                 if(!w.isChunkLoaded(new BlockPos(x,64,z))) continue;
                 int y=w.getTopY(Heightmap.Type.MOTION_BLOCKING_NO_LEAVES,x,z);
-                if(y<62 || y>120) continue;
+                if(y<62 || y>135) continue;
                 var cand=new BlockPos(x,y,z);
                 if(!Walk.safe(w,cand)) continue;
                 var ground=w.getBlockState(cand.down());
@@ -490,7 +497,6 @@ final class ArchitectSkill implements Skill {
                 String biome=w.getBiome(cand).getKey().map(k->k.getValue().getPath()).orElse("");
                 if(biome.contains("ocean") || biome.contains("river") || biome.contains("beach")) continue;
 
-                // Measure 7x7 flatness & check for water/ravines within 9x9
                 int minY=y, maxY=y, waterCount=0, grassCount=0, cliffCount=0;
                 for(int sx=-4;sx<=4;sx+=2) {
                     for(int sz=-4;sz<=4;sz+=2) {
@@ -506,7 +512,7 @@ final class ArchitectSkill implements Skill {
                     }
                 }
                 int spread=maxY-minY;
-                if(spread>3 || waterCount>1 || cliffCount>1) continue;
+                if(spread>maxSpread || waterCount>maxWater || cliffCount>maxCliff) continue;
 
                 double dist=Math.sqrt(dx*dx+dz*dz);
                 double score=100.0 - spread*22.0 - waterCount*35.0 - cliffCount*30.0 + grassCount*2.5 - dist*0.35;
