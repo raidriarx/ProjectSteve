@@ -227,9 +227,10 @@ final class SkillRunner {
         boolean nearSurfaceSky=p!=null && w!=null && (sky || skyOverhead ||
             w.isSkyVisible(p.getBlockPos().north(3)) || w.isSkyVisible(p.getBlockPos().south(3)) ||
             w.isSkyVisible(p.getBlockPos().east(3)) || w.isSkyVisible(p.getBlockPos().west(3)));
-        if(nearSurfaceSky) {
+        boolean safeToExplore=!nightOrSunset || (p!=null && Combat.totalArmorScore(p)>=8);
+        if(nearSurfaceSky && safeToExplore) {
             choices.add("move:explore");
-            // Offer real compass expedition choices when on surface so Alden (or rxdr's chat advice!) can venture far in a chosen direction!
+            // Offer real compass expedition choices in daytime/armored play so Alden (or rxdr's chat advice!) can venture far!
             if(choices.size()<=14) {
                 choices.add("move:north");
                 choices.add("move:east");

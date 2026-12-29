@@ -94,6 +94,7 @@ final class ProjectAdvisor {
         obj.ensureLists();
         book.progress.describeObjective(report);
         if(s.addressed) return;
+        boolean readyLocalApproach=Set.of("smelt","craft","place","farm","hunt").contains(obj.approach);
         for(String a:allowed) {
             if(Set.of("mine:surface","move:land","move:camp","interact:bed","escape","rest","ponder").contains(a)) continue;
             String app=ProjectProgress.approachOf(a);
@@ -105,6 +106,11 @@ final class ProjectAdvisor {
                 options.put(a,new Step(a,Math.min(curScore,-65),"avoid failed "+app));
             } else if(!obj.approach.isEmpty() && app.equals(obj.approach)) {
                 offer(a,109,"active strategy ("+obj.approach+") for "+obj.label);
+            } else if(readyLocalApproach && "explore".equals(app)) {
+                // When a direct ready approach (smelt/craft/place/farm/hunt) is available right here, discourage wandering away!
+                var cur=options.get(a);
+                int curScore=cur!=null?cur.score:0;
+                options.put(a,new Step(a,curScore-40,"finish ready "+obj.approach+" first"));
             }
         }
     }
