@@ -292,12 +292,13 @@ final class Mind {
         Map<String,Object> user=new LinkedHashMap<>(Map.of("role","user","content",JSON.toJson(context)));
         if(frame!=null) user.put("images",List.of(Base64.getEncoder().encodeToString(frame)));
         var options=new LinkedHashMap<String,Object>();
-        options.put("num_ctx",6144);
+        options.put("num_ctx",4096);
         options.put("num_predict",850);
         options.put("temperature",0.6);
         options.put("repeat_penalty",1.12);
         var body=new LinkedHashMap<String,Object>();
         body.put("model",THINK_MODEL);
+        body.put("keep_alive","15m");
         body.put("stream",false);
         body.put("think",true);
         body.put("messages",List.of(system,user));
@@ -328,19 +329,20 @@ final class Mind {
         if(frame!=null) user.put("images",List.of(Base64.getEncoder().encodeToString(frame)));
         var prefix=Map.of("role","assistant","content","<think>\n\n</think>\n\n");
         var options=new LinkedHashMap<String,Object>();
-        options.put("num_ctx",3584);
+        options.put("num_ctx",4096);
         options.put("num_predict",380);
         options.put("temperature",0.35);
         options.put("repeat_penalty",1.15);
         var body=new LinkedHashMap<String,Object>();
         body.put("model",MODEL);
+        body.put("keep_alive","15m");
         body.put("stream",false);
         body.put("think",false);
         body.put("format",schema);
         body.put("messages",List.of(system,user,prefix));
         body.put("options",options);
         return HttpRequest.newBuilder(ENDPOINT)
-            .timeout(Duration.ofSeconds(30))
+            .timeout(Duration.ofSeconds(45))
             .header("Content-Type","application/json")
             .POST(HttpRequest.BodyPublishers.ofString(JSON.toJson(body)))
             .build();
@@ -399,12 +401,13 @@ final class Mind {
         Map<String,Object> user=new LinkedHashMap<>(Map.of("role","user","content",userPayload));
         if(frame!=null) user.put("images",List.of(Base64.getEncoder().encodeToString(frame)));
         var options=new LinkedHashMap<String,Object>();
-        options.put("num_ctx",6144);
+        options.put("num_ctx",4096);
         options.put("num_predict",enableThink?1400:2200);
         options.put("temperature",enableThink?0.55:0.3);
         options.put("repeat_penalty",1.12);
         var body=new LinkedHashMap<String,Object>();
         body.put("model",THINK_MODEL);
+        body.put("keep_alive","15m");
         body.put("stream",false);
         body.put("think",enableThink);
         body.put("format",schema);

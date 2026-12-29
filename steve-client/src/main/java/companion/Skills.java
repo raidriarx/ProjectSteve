@@ -531,7 +531,9 @@ final class Skills {
         private final String query;
         private final ClassBrain.Archetype arch;
         private LivingEntity prey;
-        private int chaseTicks, pickupTicks;
+        private BlockPos lastPlanPos;
+        private int chaseTicks, pickupTicks, staleTicks;
+        private double bestDist=Double.POSITIVE_INFINITY;
         HuntSkill(String target,ClassBrain.Archetype arch) {
             this.query=(target==null || target.isBlank())?"food":target.toLowerCase(Locale.ROOT).strip();
             this.arch=arch;
@@ -568,7 +570,8 @@ final class Skills {
         public boolean isSatisfied(SkillContext ctx) { return prey!=null && !prey.isAlive() && pickupTicks>14; }
         public void onStart(SkillContext ctx) {
             prey=findPrey(ctx);
-            chaseTicks=0; pickupTicks=0;
+            chaseTicks=0; pickupTicks=0; staleTicks=0; lastPlanPos=null;
+            bestDist=prey!=null?ctx.c.player.distanceTo(prey):Double.POSITIVE_INFINITY;
             ctx.nav.clear();
             ctx.intent(project(),"Hunting "+(prey!=null?prey.getType().getName().getString().toLowerCase(Locale.ROOT):query)+".");
         }
@@ -583,21 +586,40 @@ final class Skills {
                 }
                 return pickupTicks>1?Status.SUCCEEDED:Status.FAILED;
             }
-            if(++chaseTicks>300) return Status.FAILED;
-            ctx.label("Hunting "+prey.getType().getName().getString().toLowerCase(Locale.ROOT));
+            if(++chaseTicks>600) return Status.FAILED;
+            double dist=p.distanceTo(prey);
+            if(dist<bestDist-1.5) { bestDist=dist; staleTicks=0; }
+            else if(++staleTicks>140) return Status.FAILED;
+            ctx.label("Hunting "+prey.getType().getName().getString().toLowerCase(Locale.ROOT)+" ("+Math.round(dist)+"m)");
             int w=Combat.findBestWeapon(p,arch);
             if(w>=0) p.getInventory().selectedSlot=w;
             Walk.face(ctx.c,prey.getEyePos());
-            if(p.distanceTo(prey)<3.1) {
-                if(p.getAttackCooldownProgress(0)>=0.95f) {
+            if(dist<3.3) {
+                staleTicks=0;
+                if(p.getAttackCooldownProgress(0)>=0.92f) {
                     ctx.c.interactionManager.attackEntity(p,prey);
                     p.swingHand(Hand.MAIN_HAND);
                 }
+                Walk.moveToward(ctx.c,prey.getPos(),true);
                 return Status.RUNNING;
             }
-            if(!ctx.nav.active() || chaseTicks%12==0)
-                ctx.nav.plan(ctx.c.world,p.getBlockPos(),pos->pos.getSquaredDistance(prey.getBlockPos())<=4,prey.getBlockPos(),500,30);
-            ctx.nav.follow(ctx.c,true);
+            // Close-range line-of-sight pursuit: sprint directly after panicked sheep/cows/chickens so A* replans don't lag!
+            if(dist<8.5 && p.canSee(prey) && Math.abs(prey.getY()-p.getY())<=2.0 && !p.isTouchingWater()) {
+                ctx.nav.clear();
+                Walk.moveToward(ctx.c,prey.getPos(),true);
+                if(p.horizontalCollision && p.isOnGround()) ctx.c.options.jumpKey.setPressed(true);
+                return Status.RUNNING;
+            }
+            boolean preyMoved=lastPlanPos==null || prey.getBlockPos().getSquaredDistance(lastPlanPos)>16;
+            if(!ctx.nav.active() || (preyMoved && chaseTicks%20==0)) {
+                lastPlanPos=prey.getBlockPos();
+                if(!ctx.nav.plan(ctx.c.world,p.getBlockPos(),pos->pos.getSquaredDistance(prey.getBlockPos())<=4,prey.getBlockPos(),2400,68))
+                    return Status.FAILED;
+            }
+            if(ctx.nav.follow(ctx.c,true)==Walk.Navigator.StepResult.STUCK) {
+                ctx.nav.clear();
+                lastPlanPos=null;
+            }
             return Status.RUNNING;
         }
     }
