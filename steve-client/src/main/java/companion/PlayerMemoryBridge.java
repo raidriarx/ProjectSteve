@@ -84,17 +84,18 @@ final class PlayerMemoryBridge {
     void interrupt() {
         if(book!=null) book.history.interrupt();
     }
-    private int foodProgressMetric(MinecraftClient c) {
-        int safe=Combat.totalSafeNutrition(c.player);
-        if(safe>=12) return safe;
-        // Credit cookable raw meat/food as partial progress (capped at 11/12 so food_recovery NEVER completes until safe cooked/ready nutrition >= 12!).
-        int raw=RecipeEngine.countSmeltableFood(c);
-        return Math.min(11,safe+raw*3);
-    }
     private int lastObjectiveMetric(MinecraftClient c) {
         if(!ready(c) || book.progress.activeObjective==null) return 0;
         String id=book.progress.activeObjective.id;
-        if("food_recovery".equals(id)) return foodProgressMetric(c);
+        // Strict safe-nutrition reserve (raw inputs are passed separately as rawSupply, NEVER counted toward completion!).
+        if("food_recovery".equals(id)) return Combat.totalSafeNutrition(c.player);
+        if("bed_setup".equals(id) && index!=null) {
+            var bag=new HashMap<String,Integer>();
+            for(var st:c.player.getInventory().main) if(!st.isEmpty()) bag.merge(id(st.getItem()),st.getCount(),Integer::sum);
+            if(index.beds.stream().anyMatch(bag::containsKey)) return 3;
+            var route=index.bed(bag);
+            return route==null?0:route.woolHeld();
+        }
         if(id.startsWith("upgrade:") && index!=null) {
             String target=id.substring(8);
             var bag=new HashMap<String,Integer>();
@@ -117,7 +118,9 @@ final class PlayerMemoryBridge {
         int before=book.crafts.size();
         book.result(point(c,c.player.getBlockPos()),key,success,day(c));
         if(book.progress.activeObjective!=null) {
-            book.progress.recordObjectiveAttempt(key,success,lastObjectiveMetric(c),reason,book.totalDeaths,day(c),List.of());
+            int rawFood=RecipeEngine.countSmeltableFood(c);
+            int foodLvl=c.player.getHungerManager().getFoodLevel();
+            book.progress.recordObjectiveAttempt(key,success,lastObjectiveMetric(c),rawFood,foodLvl,reason,book.totalDeaths,day(c),List.of());
             book.save(file);
         } else if(book.crafts.size()>before) {
             book.save(file);
@@ -351,11 +354,16 @@ final class PlayerMemoryBridge {
         var goal=index.nearestUpgrade(tier,bag,dominated,allowed);
         if(goal!=null) advisor.upgrade(goal,index.next(goal.output(),bag,allowed));
 
-        // Sync reusable closed-loop objective (food recovery first when low on safe nutrition, else gear upgrade).
+        // Sync reusable closed-loop objective:
+        // 1. Food recovery stays active whenever actual safe nutrition < 12 (even for 2+ low-nutrition items totaling <12!).
+        // 2. Next gate: Bed setup when no local/carried bed and already carrying matching wool (or frequent deaths/phantoms).
+        // 3. Otherwise: Non-food gear upgrade (e.g. iron_pickaxe or modded progression).
         int safeNutrition=Combat.totalSafeNutrition(c.player);
-        int foodMetric=foodProgressMetric(c);
+        int rawFood=RecipeEngine.countSmeltableFood(c);
         int foodLvl=c.player.getHungerManager().getFoodLevel();
-        if(safeNutrition<12 && (foodLvl<=14 || Combat.countSafeFood(c.player)<2)) {
+        boolean ownsBed=localBed || index.beds.stream().anyMatch(bag::containsKey);
+        var bedRoute=ownsBed?null:index.bed(bag);
+        if(safeNutrition<12) {
             var viable=new ArrayList<String>();
             if(index.meal(bag,allowed)!=null) {
                 String ma=index.meal(bag,allowed).action();
@@ -367,18 +375,31 @@ final class PlayerMemoryBridge {
             if(allowed.stream().anyMatch(a->a.equals("move:explore") || a.equals("move:north") || a.equals("move:east") ||
                 a.equals("move:south") || a.equals("move:west"))) viable.add("explore");
             book.progress.syncObjective("food_recovery","Secure safe food reserve",
-                "edibleNutrition>=12 without intervening death",foodMetric,12,book.totalDeaths,day(c),viable);
+                "edibleNutrition>=12 without intervening death",safeNutrition,12,rawFood,foodLvl,book.totalDeaths,day(c),viable);
             // If carrying raw meat far from any furnace, nudge trail cooking (table -> furnace -> smelt) so he cooks & eats right away!
-            int rawFood=RecipeEngine.countSmeltableFood(c);
             if(rawFood>0) {
                 if(allowed.contains("place:furnace")) advisor.offer("place:furnace",112,"place furnace to cook raw food");
                 else if(allowed.contains("craft:furnace")) advisor.offer("craft:furnace",111,"craft furnace to cook raw food");
                 else if(allowed.contains("place:crafting_table")) advisor.offer("place:crafting_table",110,"place workbench to craft a cooking furnace");
                 else if(allowed.contains("craft:crafting_table")) advisor.offer("craft:crafting_table",109,"craft workbench for a cooking furnace");
             }
-        } else if(safeNutrition>=12 && book.progress.activeObjective!=null && "food_recovery".equals(book.progress.activeObjective.id)) {
+        } else if(book.progress.activeObjective!=null && "food_recovery".equals(book.progress.activeObjective.id)) {
             book.progress.syncObjective("food_recovery","Secure safe food reserve",
-                "edibleNutrition>=12 without intervening death",safeNutrition,12,book.totalDeaths,day(c),List.of());
+                "edibleNutrition>=12 without intervening death",safeNutrition,12,rawFood,foodLvl,book.totalDeaths,day(c),List.of());
+        } else if(!localBed && (ownsBed || (bedRoute!=null && (bedRoute.woolHeld()>0 || book.totalDeaths>=3)))) {
+            int bedMetric=ownsBed?3:(bedRoute!=null?bedRoute.woolHeld():0);
+            int bedTarget=4; // 0..2 wool -> 3 bed crafted -> 4 placed locally!
+            var viable=new ArrayList<String>();
+            if(allowed.stream().anyMatch(a->a.startsWith("place:") && index.beds.contains(a.substring(6)))) viable.add("place");
+            if(allowed.stream().anyMatch(a->a.startsWith("craft:") && index.beds.contains(a.substring(6)))) viable.add("craft");
+            if(allowed.contains("hunt:sheep")) viable.add("hunt");
+            if(allowed.stream().anyMatch(a->a.equals("move:explore") || a.equals("move:north") || a.equals("move:east") ||
+                a.equals("move:south") || a.equals("move:west"))) viable.add("explore");
+            book.progress.syncObjective("bed_setup","Craft and place a bed",
+                "bed placed at home",bedMetric,bedTarget,0,foodLvl,book.totalDeaths,day(c),viable);
+        } else if(localBed && book.progress.activeObjective!=null && "bed_setup".equals(book.progress.activeObjective.id)) {
+            book.progress.syncObjective("bed_setup","Craft and place a bed",
+                "bed placed at home",4,4,0,foodLvl,book.totalDeaths,day(c),List.of());
         } else if(goal!=null) {
             int held=goal.reserved().values().stream().mapToInt(Integer::intValue).sum();
             int missing=goal.deficits().values().stream().mapToInt(Integer::intValue).sum();
@@ -391,7 +412,7 @@ final class PlayerMemoryBridge {
                 viable.add("mine_descend");
             if(allowed.contains("move:explore")) viable.add("explore");
             book.progress.syncObjective("upgrade:"+goal.output(),"Upgrade to "+goal.output(),
-                goal.output()+" crafted",held,targetTotal,book.totalDeaths,day(c),viable);
+                goal.output()+" crafted",held,targetTotal,0,foodLvl,book.totalDeaths,day(c),viable);
         }
         advisor.applyObjective();
     }

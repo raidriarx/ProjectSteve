@@ -15,6 +15,10 @@ final class ProjectProgress {
         String approach="";
         int baselineMetric;
         int lastVerifiedMetric;
+        int lastLiveMetric;
+        int lastFoodLevel=20;
+        int lastRawSupply;
+        int consumedMeals;
         int targetMetric=1;
         int deathsAtStart;
         String lastOutcome="";
@@ -53,6 +57,7 @@ final class ProjectProgress {
         if(action.startsWith("gather:") && action.endsWith("_ore")) return "mine_ore";
         if(action.equals("mine:descend") || action.equals("mine:branch") || action.equals("mine:vein")) return "mine_descend";
         if(action.startsWith("craft:")) return "craft";
+        if(action.startsWith("place:")) return "place";
         if(action.startsWith("build:")) return "build";
         if(action.startsWith("gather:")) return "gather";
         if(action.startsWith("store:")) return "store";
@@ -60,32 +65,59 @@ final class ProjectProgress {
     }
 
     /**
-     * Synchronizes a measurable objective (food recovery, gear upgrade, build, etc.) with live world state.
-     * Persists across Ponder/interruptions/reconnects and rejects respawn false positives!
+     * Synchronizes a measurable objective (food recovery, bed setup, gear upgrade, etc.) with live world state.
+     * Persists across Ponder/interruptions/reconnects, tracks confirmed eating across replenishment, and rejects respawn false positives!
      */
     void syncObjective(String id,String label,String successCondition,int currentMetric,int targetMetric,
                        int totalDeaths,long day,List<String> viableApproaches) {
+        syncObjective(id,label,successCondition,currentMetric,targetMetric,0,20,totalDeaths,day,viableApproaches);
+    }
+
+    void syncObjective(String id,String label,String successCondition,int currentMetric,int targetMetric,
+                       int rawSupply,int foodLevel,int totalDeaths,long day,List<String> viableApproaches) {
         if(id==null || id.isBlank() || targetMetric<=0) return;
         var viable=viableApproaches==null?List.<String>of():viableApproaches;
         if(activeObjective!=null) activeObjective.ensureLists();
         if(activeObjective!=null && activeObjective.id.equals(id)) {
             if(totalDeaths>activeObjective.deathsAtStart) {
-                // Intervening death: never count respawn resets as completion or verified gain!
+                // Intervening death: reset consumption evidence & never count respawn resets as completion or verified gain!
                 activeObjective.deathsAtStart=totalDeaths;
+                activeObjective.consumedMeals=0;
                 activeObjective.lastVerifiedMetric=Math.min(activeObjective.lastVerifiedMetric,currentMetric);
+                activeObjective.lastLiveMetric=currentMetric;
+                activeObjective.lastRawSupply=rawSupply;
+                activeObjective.lastFoodLevel=foodLevel;
                 activeObjective.lastFailureReason="interrupted_by_death";
                 activeObjective.lastOutcome="reset after death";
                 activeObjective.updatedDay=day;
             } else {
-                if(currentMetric>activeObjective.lastVerifiedMetric) {
+                // Confirmed safe meal consumption: live reserve depleted AND hunger rose with zero intervening death!
+                if("food_recovery".equals(id) && currentMetric<activeObjective.lastLiveMetric && foodLevel>activeObjective.lastFoodLevel) {
+                    activeObjective.consumedMeals++;
+                    // Lower replenishment baseline so restocking from the new post-meal reserve counts as real progress!
+                    activeObjective.lastVerifiedMetric=currentMetric;
+                    activeObjective.approachFailures=0;
+                    activeObjective.lastFailureReason="";
+                    activeObjective.lastOutcome="ate safe meal (hunger "+activeObjective.lastFoodLevel+"->"+foodLevel+", reserve "+currentMetric+"/"+targetMetric+")";
+                    activeObjective.updatedDay=day;
+                } else if(currentMetric>activeObjective.lastVerifiedMetric) {
                     activeObjective.lastVerifiedMetric=currentMetric;
                     activeObjective.approachFailures=0;
                     activeObjective.lastFailureReason="";
                     activeObjective.failedApproaches.clear();
                     activeObjective.updatedDay=day;
+                } else if("food_recovery".equals(id) && rawSupply>activeObjective.lastRawSupply) {
+                    // Raw food gathered is real intermediate progress (clears hunt failures), but NEVER completes safe reserve!
+                    activeObjective.approachFailures=0;
+                    activeObjective.lastFailureReason="";
+                    activeObjective.lastOutcome="gathered cookable food ("+rawSupply+" raw)";
+                    activeObjective.updatedDay=day;
                 }
+                activeObjective.lastLiveMetric=currentMetric;
+                activeObjective.lastRawSupply=rawSupply;
+                activeObjective.lastFoodLevel=foodLevel;
                 if(currentMetric>=targetMetric) {
-                    milestone("achieved "+activeObjective.label);
+                    milestone("achieved "+activeObjective.label+(activeObjective.consumedMeals>0?" (ate "+activeObjective.consumedMeals+" meal)":""));
                     activeObjective=null;
                     return;
                 }
@@ -103,6 +135,9 @@ final class ProjectProgress {
         obj.successCondition=successCondition;
         obj.baselineMetric=currentMetric;
         obj.lastVerifiedMetric=currentMetric;
+        obj.lastLiveMetric=currentMetric;
+        obj.lastRawSupply=rawSupply;
+        obj.lastFoodLevel=foodLevel;
         obj.targetMetric=targetMetric;
         obj.deathsAtStart=totalDeaths;
         obj.updatedDay=day;
@@ -124,15 +159,24 @@ final class ProjectProgress {
 
     /**
      * Records an observed action outcome against the active objective.
-     * Credits only verified metric gains (never death respawns) and switches strategy after 2 ineffective attempts!
+     * Credits only verified metric gains (plus raw food pickup as intermediate prep, never completion) and switches strategy after 2 ineffective attempts!
      */
     void recordObjectiveAttempt(String action,boolean succeeded,int newMetric,String failureReason,
                                 int totalDeaths,long day,List<String> viableApproaches) {
+        recordObjectiveAttempt(action,succeeded,newMetric,0,20,failureReason,totalDeaths,day,viableApproaches);
+    }
+
+    void recordObjectiveAttempt(String action,boolean succeeded,int newMetric,int rawSupply,int foodLevel,
+                                String failureReason,int totalDeaths,long day,List<String> viableApproaches) {
         if(activeObjective==null) return;
         activeObjective.ensureLists();
         if(totalDeaths>activeObjective.deathsAtStart) {
             activeObjective.deathsAtStart=totalDeaths;
+            activeObjective.consumedMeals=0;
             activeObjective.lastVerifiedMetric=Math.min(activeObjective.lastVerifiedMetric,newMetric);
+            activeObjective.lastLiveMetric=newMetric;
+            activeObjective.lastRawSupply=rawSupply;
+            activeObjective.lastFoodLevel=foodLevel;
             activeObjective.lastFailureReason="interrupted_by_death";
             activeObjective.lastOutcome=action+" interrupted by death";
             activeObjective.updatedDay=day;
@@ -141,18 +185,45 @@ final class ProjectProgress {
         String app=approachOf(action);
         if("other".equals(app)) return;
         activeObjective.updatedDay=day;
+        boolean ateMeal="food_recovery".equals(activeObjective.id) && newMetric<activeObjective.lastLiveMetric && foodLevel>activeObjective.lastFoodLevel;
+        if(ateMeal) {
+            activeObjective.consumedMeals++;
+            activeObjective.lastVerifiedMetric=newMetric;
+            activeObjective.lastLiveMetric=newMetric;
+            activeObjective.lastRawSupply=rawSupply;
+            activeObjective.lastFoodLevel=foodLevel;
+            activeObjective.approachFailures=0;
+            activeObjective.lastFailureReason="";
+            activeObjective.lastOutcome="ate safe meal (hunger "+foodLevel+", reserve "+newMetric+"/"+activeObjective.targetMetric+")";
+            return;
+        }
         if(newMetric>activeObjective.lastVerifiedMetric) {
             activeObjective.lastVerifiedMetric=newMetric;
+            activeObjective.lastLiveMetric=newMetric;
+            activeObjective.lastRawSupply=rawSupply;
+            activeObjective.lastFoodLevel=foodLevel;
             activeObjective.approachFailures=0;
             activeObjective.lastFailureReason="";
             activeObjective.failedApproaches.clear();
             activeObjective.lastOutcome=action+" progressed ("+newMetric+"/"+activeObjective.targetMetric+")";
             if(newMetric>=activeObjective.targetMetric) {
-                milestone("achieved "+activeObjective.label);
+                milestone("achieved "+activeObjective.label+(activeObjective.consumedMeals>0?" (ate "+activeObjective.consumedMeals+" meal)":""));
                 activeObjective=null;
             }
             return;
         }
+        if("food_recovery".equals(activeObjective.id) && rawSupply>activeObjective.lastRawSupply) {
+            activeObjective.lastLiveMetric=newMetric;
+            activeObjective.lastRawSupply=rawSupply;
+            activeObjective.lastFoodLevel=foodLevel;
+            activeObjective.approachFailures=0;
+            activeObjective.lastFailureReason="";
+            activeObjective.lastOutcome=action+" gathered cookable food ("+rawSupply+" raw; cook for safe reserve)";
+            return;
+        }
+        activeObjective.lastLiveMetric=newMetric;
+        activeObjective.lastRawSupply=rawSupply;
+        activeObjective.lastFoodLevel=foodLevel;
         // Only penalize approaches that either failed outright or matched the current active approach with zero progress.
         if(!succeeded || app.equals(activeObjective.approach)) {
             activeObjective.approachFailures++;
@@ -174,7 +245,9 @@ final class ProjectProgress {
         var m=new LinkedHashMap<String,Object>();
         m.put("objective",activeObjective.label);
         m.put("success",activeObjective.successCondition);
-        m.put("progress",activeObjective.lastVerifiedMetric+"/"+activeObjective.targetMetric);
+        m.put("progress",activeObjective.lastLiveMetric+"/"+activeObjective.targetMetric);
+        if(activeObjective.consumedMeals>0) m.put("mealsEaten",activeObjective.consumedMeals);
+        if(activeObjective.lastRawSupply>0 && "food_recovery".equals(activeObjective.id)) m.put("rawFoodHeld",activeObjective.lastRawSupply);
         if(!activeObjective.approach.isEmpty()) m.put("approach",activeObjective.approach);
         if(!activeObjective.lastOutcome.isEmpty()) m.put("lastOutcome",activeObjective.lastOutcome);
         if(!activeObjective.lastFailureReason.isEmpty()) m.put("lastFailure",activeObjective.lastFailureReason);

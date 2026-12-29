@@ -502,8 +502,37 @@ final class BrainTestExperience {
             // Safety override (move:land) still stays #1!
             assert foodAvail.getFirst().equals("move:land") : "Safety override move:land must remain top priority";
 
-            // 4. Verified completion clears objective and records milestone.
-            book.progress.syncObjective("food_recovery","Secure safe food reserve","edibleNutrition>=12",12,12,book.totalDeaths,22,
+            // 4. Eat -> refill from new baseline (Codex 02:47 review!): eating 6 nutrition lowers reserve 6->0 and raises hunger 12->18.
+            // Reacquiring 6 nutrition afterward must count as real replenishment (NOT fail against old high-water mark!),
+            // raw inputs must never complete the >=12 safe reserve, and meal evidence persists across reconnect & resets on death!
+            book.progress.syncObjective("food_recovery","Secure safe food reserve","edibleNutrition>=12",6,12,0,12,book.totalDeaths,22,
+                List.of("smelt","hunt","explore"));
+            // Raw inputs gathered (4 raw mutton) do NOT complete safe reserve!
+            book.progress.recordObjectiveAttempt("hunt:sheep",true,6,4,12,"",book.totalDeaths,22,List.of("smelt","hunt","explore"));
+            assert book.progress.activeObjective!=null && book.progress.activeObjective.approachFailures==0
+                : "Raw food pickup should clear hunt failures without falsely completing reserve";
+            // Eat the 6-nutrition meal: reserve 6->0, hunger 12->18 (zero deaths!).
+            book.progress.syncObjective("food_recovery","Secure safe food reserve","edibleNutrition>=12",0,12,4,18,book.totalDeaths,22,
+                List.of("smelt","hunt","explore"));
+            assert book.progress.activeObjective!=null && book.progress.activeObjective.consumedMeals==1
+                && book.progress.activeObjective.lastVerifiedMetric==0 : "Confirmed meal consumption should increment consumedMeals and reset replenishment baseline";
+            // Reconnect persistence of consumedMeals!
+            book.save(file);
+            book=ExperienceBook.load(file);
+            assert book.progress.activeObjective!=null && book.progress.activeObjective.consumedMeals==1
+                : "consumedMeals evidence must persist across reconnect until >=12 reserve achieved";
+            // Reacquiring 6 safe nutrition from new baseline (0->6) is rewarded as progress!
+            book.progress.recordObjectiveAttempt("smelt:mutton",true,6,3,18,"",book.totalDeaths,22,List.of("smelt","hunt","explore"));
+            assert book.progress.activeObjective!=null && book.progress.activeObjective.lastVerifiedMetric==6
+                && book.progress.activeObjective.approachFailures==0 : "Replenishing 0->6 after eating must be rewarded as progress";
+            // Intervening death resets consumedMeals!
+            book.death(here,22);
+            book.progress.syncObjective("food_recovery","Secure safe food reserve","edibleNutrition>=12",6,12,3,20,book.totalDeaths,22,
+                List.of("smelt","hunt","explore"));
+            assert book.progress.activeObjective!=null && book.progress.activeObjective.consumedMeals==0
+                : "Intervening death must reset consumedMeals evidence";
+            // Verified completion clears objective and records milestone.
+            book.progress.syncObjective("food_recovery","Secure safe food reserve","edibleNutrition>=12",12,12,0,20,book.totalDeaths,22,
                 List.of("hunt","explore"));
             assert book.progress.activeObjective==null : "Verified edibleNutrition>=12 should complete food_recovery";
             assert book.progress.achievements.stream().anyMatch(a->a.contains("Secure safe food reserve"));
