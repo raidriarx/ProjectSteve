@@ -248,7 +248,7 @@ public class BrainTest {
             "\"tuning\":{\"homeFocus\":85,\"buildFocus\":95,\"stationDiscipline\":95,\"ponderIntervalSec\":240}," +
             "\"abandonBuild\":false,\"blueprint\":{\"name\":\"Oak Cabin\",\"isHome\":true," +
             "\"palette\":{\"W\":\"oak_planks\",\"C\":\"cobblestone\",\"D\":\"oak_door\",\".\":\"air\"}," +
-            "\"layers\":[[\"CCCCC\",\"CCCCC\",\"CCCCC\",\"CCCCC\"],[\"WWWWW\",\"W...W\",\"W...W\",\"WWDWW\"],[\"WWWWW\",\"WWWWW\",\"WWWWW\",\"WWWWW\"]]}," +
+            "\"layers\":[[\"CCCCC\",\"CCCCC\",\"CCCCC\",\"CCCCC\"],[\"WWWWW\",\"W...W\",\"W...W\",\"WWDWW\"],[\"WWWWW\",\"W...W\",\"W...W\",\"WW.WW\"],[\"WWWWW\",\"WWWWW\",\"WWWWW\",\"WWWWW\"]]}," +
             "\"nextAction\":\"build:work\"}";
         var res=Mind.parsePonder(raw);
         assert res.reflection().contains("meadow");
@@ -282,6 +282,15 @@ public class BrainTest {
         opsRes.blueprint().sanitize();
         assert opsRes.blueprint().valid() && opsRes.blueprint().widthX()==5 && opsRes.blueprint().depthZ()==5 && opsRes.blueprint().layers.size()==5;
         assert opsRes.blueprint().layers.get(1).get(0).charAt(2)=='.'; // carved doorway!
+
+        // Sealed hollow home with no doorway must be rejected.
+        var sealed=new Mindset.BuildBlueprint();
+        sealed.isHome=true;
+        var hOp=new Mindset.BuildOp();
+        hOp.op="hollow"; hOp.block="cobblestone"; hOp.from=List.of(0,0,0); hOp.to=List.of(5,4,5);
+        sealed.ops.add(hOp);
+        sealed.sanitize();
+        assert !sealed.valid() : "Sealed hollow home without entrance must be rejected";
 
         Path dir=Files.createTempDirectory("alden-mindset");
         Path file=dir.resolve("mindset.json");

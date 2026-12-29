@@ -191,13 +191,13 @@ final class ArchitectSkill implements Skill {
             return Status.RUNNING;
         }
 
-        // Navigate within comfortable reach (<=3.9m).
+        // Navigate within comfortable survival reach (<=4.4m; supports reaching roof layers dy=3..4 from floor!).
         double dist=p.getEyePos().distanceTo(currentCell.toCenterPos());
-        if(dist>4.1) {
+        if(dist>4.4) {
             if(!ctx.nav.active()) {
                 final BlockPos target=currentCell;
                 boolean planned=ctx.nav.plan(w,p.getBlockPos(),
-                    q->q.toCenterPos().distanceTo(target.toCenterPos())<=3.6 && !q.equals(target) && !q.up().equals(target),
+                    q->q.toCenterPos().distanceTo(target.toCenterPos())<=4.1 && !q.equals(target) && !q.up().equals(target),
                     target,1800,28);
                 if(!planned) {
                     passSkipped.add(currentCell);
@@ -260,6 +260,7 @@ final class ArchitectSkill implements Skill {
 
         var report=analyzeBuild(ctx,bp);
         ctx.label("Building "+bp.name+" ("+report.done()+"/"+report.total()+")");
+        if(currentCell.getY()>=p.getBlockY()+3 && p.isOnGround()) ctx.c.options.jumpKey.setPressed(true);
         Vec3d aim=support.anchor.toCenterPos().offset(support.side,0.5);
         Walk.face(ctx.c,aim);
         if(ctx.c.crosshairTarget instanceof BlockHitResult hit && hit.getBlockPos().equals(support.anchor) && hit.getSide()==support.side) {

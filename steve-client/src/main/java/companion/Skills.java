@@ -31,7 +31,7 @@ final class Skills {
         private final String query;
         private final int batchGoal;
         private BlockPos targetBlock;
-        private int gathered, aimTicks, replans, pickupTicks;
+        private int gathered, aimTicks, replans, pickupTicks, staleTicks;
 
         GatherSkill(String target) {
             String q=(target==null || target.isBlank())?"logs":target.toLowerCase(Locale.ROOT).strip().replace(' ','_');
@@ -115,7 +115,7 @@ final class Skills {
         }
 
         public void onStart(SkillContext ctx) {
-            targetBlock=null; gathered=0; aimTicks=0; replans=0; pickupTicks=0;
+            targetBlock=null; gathered=0; aimTicks=0; replans=0; pickupTicks=0; staleTicks=0;
             ctx.nav.clear();
             ctx.intent(project(),"Heading to gather "+query+".");
         }
@@ -139,9 +139,15 @@ final class Skills {
                 if(gathered>=batchGoal) { ctx.b.reward(25); return Status.SUCCEEDED; }
             }
 
+            if(++staleTicks>700) {
+                if(targetBlock!=null) ctx.reject(targetBlock);
+                return gathered>0?Status.SUCCEEDED:Status.FAILED;
+            }
             if(ctx.nav.active()) {
                 ctx.label("Moving to "+query+"  |  "+ctx.nav.remaining()+" steps");
-                if(ctx.nav.follow(ctx.c,true)==Walk.Navigator.StepResult.STUCK) {
+                var stepRes=ctx.nav.follow(ctx.c,true);
+                if(stepRes==Walk.Navigator.StepResult.STUCK ||
+                   (stepRes==Walk.Navigator.StepResult.ARRIVED && targetBlock!=null && p.getEyePos().distanceTo(targetBlock.toCenterPos())>4.5)) {
                     if(targetBlock!=null) ctx.reject(targetBlock);
                     targetBlock=null;
                     if(++replans>4) return gathered>0?Status.SUCCEEDED:Status.FAILED;
@@ -159,6 +165,7 @@ final class Skills {
                 gathered++;
                 targetBlock=null;
                 aimTicks=0;
+                staleTicks=0;
                 // Check if another matching block is right next to us (e.g., upper trunk logs or adjacent stone vein!).
                 var next=ctx.findNearestBlock(st->matchesBlock(ctx,st) && (!st.isToolRequired() || hasSuitableTool(ctx,st)), 4);
                 if(next!=null && p.getEyePos().distanceTo(next.toCenterPos())<=4.4 && gathered<batchGoal) {

@@ -99,8 +99,33 @@ final class Mindset {
                     }
                 }
             }
-            if(isHome && interiorAir<4) return false;
+            if(isHome && (interiorAir<4 || !hasAccessibleEntrance())) return false;
             return solidCells>=8 && solidCells<=650;
+        }
+
+        /** Verifies a home blueprint has at least one 2-tall doorway/opening (air or *_door) on the perimeter of dy=1..2. */
+        boolean hasAccessibleEntrance() {
+            if(layers==null || layers.size()<3) return false;
+            var l1=layers.get(1);
+            var l2=layers.get(2);
+            int d=Math.min(l1.size(),l2.size());
+            if(d<3) return false;
+            for(int z=0;z<d;z++) {
+                String r1=l1.get(z), r2=l2.get(z);
+                int w=Math.min(r1.length(),r2.length());
+                for(int x=0;x<w;x++) {
+                    boolean perimeter=(z==0 || z==d-1 || x==0 || x==w-1);
+                    if(!perimeter) continue;
+                    if(isPassableOrDoor(r1.charAt(x)) && isPassableOrDoor(r2.charAt(x))) return true;
+                }
+            }
+            return false;
+        }
+
+        private boolean isPassableOrDoor(char ch) {
+            if(ch=='.' || ch==' ') return true;
+            String id=palette!=null?palette.get(String.valueOf(ch)):null;
+            return id!=null && ("air".equalsIgnoreCase(id) || id.endsWith("_door") || "door".equalsIgnoreCase(id));
         }
 
         void sanitize() {
