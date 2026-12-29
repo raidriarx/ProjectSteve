@@ -135,7 +135,7 @@ public final class Steve implements ClientModInitializer {
     }
 
     private String campDirection() {
-        BlockPos anchor=skills!=null?(skills.ctx.home!=null?skills.ctx.home:skills.ctx.table):null;
+        BlockPos anchor=skills!=null?skills.ctx.campAnchor():null;
         if(anchor==null) return "unknown";
         var p=c.player.getBlockPos();
         return LoopWatch.bearingTo(p.getX(),p.getZ(),anchor.getX(),anchor.getZ());
@@ -485,6 +485,7 @@ public final class Steve implements ClientModInitializer {
             skills.ctx.mindset=mindset;
             playerMemory.open(b);
             skills.playerMemory=playerMemory;
+            skills.ctx.playerMemory=playerMemory;
             notice("Autonomous play on ("+archetype.id+"). F8 to stop.");
         }
         if(b==null) return;

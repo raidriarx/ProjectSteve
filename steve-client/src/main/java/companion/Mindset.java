@@ -169,7 +169,9 @@ final class Mindset {
         }
         if(m==null) m=new Mindset();
         m.file=path;
+        boolean hadBuild=m.activeBuild!=null;
         m.sanitize();
+        if(hadBuild && m.activeBuild==null) m.save();
         return m;
     }
 

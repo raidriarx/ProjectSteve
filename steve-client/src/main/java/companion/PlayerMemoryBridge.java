@@ -47,7 +47,10 @@ final class PlayerMemoryBridge {
         if(ready(c)) book.social("rxdr",event,day(c));
     }
     void onOutcome(MinecraftClient c,String key,boolean success) {
-        if(ready(c)) book.result(point(c,c.player.getBlockPos()),key,success,day(c));
+        if(!ready(c)) return;
+        int before=book.crafts.size();
+        book.result(point(c,c.player.getBlockPos()),key,success,day(c));
+        if(book.crafts.size()>before) book.save(file);
     }
     private static boolean matches(String type,BlockState st) {
         return switch(type) {
@@ -68,6 +71,14 @@ final class PlayerMemoryBridge {
             if(snap!=null && snapshots.put(pos,snap)!=snap) stock=snap;
         }
         book.see(type,point(ctx.c,pos),day(ctx.c),stock);
+    }
+    BlockPos camp(MinecraftClient c) {
+        if(!ready(c)) return null;
+        var p=book.camps.get(c.world.getRegistryKey().getValue().toString());
+        if(p==null) return null;
+        var pos=new BlockPos(p.x(),p.y(),p.z());
+        if(c.world.isChunkLoaded(pos) && !matches("table",c.world.getBlockState(pos))) return null;
+        return pos;
     }
     private void survey(SkillContext ctx,ExperienceBook.Point here) {
         var c=ctx.c;
@@ -176,6 +187,9 @@ final class PlayerMemoryBridge {
         if(!ready(c) || skills==null || !(context.get("self") instanceof Map<?,?> self)) return;
         var here=point(c,c.player.getBlockPos());
         survey(skills.ctx,here);
+        var site=mindset!=null && mindset.hasScoutedSite && here.dimension().equals("minecraft:overworld")
+            ?new ExperienceBook.Point(here.dimension(),mindset.siteX,mindset.siteY,mindset.siteZ):null;
+        book.updateCamp(here,site);
         if(mindset!=null) book.track(mindset.projectTitle,mindset.currentPhase(),day(c));
         boolean near=c.world.getPlayers().stream().anyMatch(p->p.getGameProfile().getName().equalsIgnoreCase("rxdr")
             && c.player.squaredDistanceTo(p)<144 && c.player.canSee(p));
@@ -189,12 +203,28 @@ final class PlayerMemoryBridge {
             b.boredom,b.social,b.seconds<b.quietUntil,Boolean.TRUE.equals(context.get("addressed")));
         var advisor=new ProjectAdvisor(book,s,allowed);
         dependencies(c,context,advisor,allowed,s.tier());
+        boolean newSite=site!=null && site.distance(here)<=16*16;
+        if(mindset==null || mindset.activeBuild==null) {
+            for(var place:book.nearby(here)) {
+                String station=switch(place.type()) {
+                    case "table" -> "crafting_table";
+                    case "furnace","chest" -> place.type();
+                    default -> null;
+                };
+                if(station==null || here.distance(place.at())>64*64) continue;
+                var pos=new BlockPos(place.at().x(),place.at().y(),place.at().z());
+                if(skills.ctx.isStationUnreachable(pos) || !c.world.isChunkLoaded(pos)) continue;
+                if(newSite && site.distance(place.at())>16*16) continue;
+                boolean remote=Math.abs(here.y()-place.at().y())>5 && !c.world.isSkyVisible(c.player.getBlockPos());
+                if(!remote) advisor.reuse(station,place.at());
+            }
+        }
         var report=advisor.plan("rxdr",context.containsKey("terrainMap"));
         if(mindset!=null && mindset.hasScoutedSite) {
-            String site=mindset.siteX+","+mindset.siteY+","+mindset.siteZ;
-            if(!site.equals(book.progress.lastSite)) {
-                book.progress.lastSite=site;
-                book.progress.milestone("scouted "+site);
+            String siteName=mindset.siteX+","+mindset.siteY+","+mindset.siteZ;
+            if(!siteName.equals(book.progress.lastSite)) {
+                book.progress.lastSite=siteName;
+                book.progress.milestone("scouted "+siteName);
             }
         }
         if(context.get("mindset") instanceof Map<?,?> state && state.get("activeBuild") instanceof Map<?,?> build &&
@@ -209,6 +239,11 @@ final class PlayerMemoryBridge {
                 if(st.getItem() instanceof BlockItem) blocks.merge(id(st.getItem()),st.getCount(),Integer::sum);
             if(!blocks.isEmpty()) report.put("designBudget",ProjectProgress.palette(blocks,planks));
         }
+        var inventory=new HashMap<String,Integer>();
+        for(var st:c.player.getInventory().main)
+            if(!st.isEmpty()) inventory.merge(id(st.getItem()),st.getCount(),Integer::sum);
+        String focus=book.phase+" "+b.memory.getProperty("goal","")+" "+context.get("event")+" "+context.get("goal");
+        book.recall(report,inventory,allowed,focus,context.containsKey("terrainMap"));
         context.put("playerMemory",report);
         if(b.seconds-lastSave>=30) {
             book.save(file);

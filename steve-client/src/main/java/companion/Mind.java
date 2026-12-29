@@ -41,7 +41,7 @@ final class Mind {
 
         PRINCIPLES:
         1. Ground strictly in the JSON observation. NEVER invent items, ores, mobs, or stations not shown.
-        2. Pick ONE exact string from "available" for "action". Respect your own "mindset" (project, current phase, self-authored rules, tuning weights, and activeBuild missing materials!) and consult "playerMemory" (if present) for remembered landmarks, lessons learned, resource dependencies, and social history with rxdr.
+        2. Pick ONE exact string from "available" for "action". Respect your own "mindset" (project, current phase, self-authored rules, tuning weights, and activeBuild missing materials!) and consult "playerMemory" (if present) for remembered landmarks, lessons learned, resource dependencies, and social history with rxdr. playerMemory.craftedBefore records actual past crafts even if items were lost. Missing items can be replacements. Never describe them as your first. A recent failure does not erase earlier success.
         3. PLAY LIKE A HUMAN PLAYER, NOT A FRANTIC DIGGING BOT:
            - Follow your current project patiently. If you have an activeBuild and lack materials, gather/craft/smelt what it needs, then choose "build:work" to place blocks!
            - Don't randomly dig holes or scatter crafting tables/chests across cliffs; respect your stationDiscipline and keep a real, organized homestead.
@@ -62,7 +62,7 @@ final class Mind {
         You are %s in LONG THINK ("Ponder") mode — you have stopped to pause, look carefully at the world around you (your vision screenshot + 2D top-down terrain map + inventory + memory + recent trace), and think like a real human Minecraft player.
 
         Take your time, keep your internal thinking focused (under ~300 words), and then output valid JSON. You may freely reshape your OWN mind and behavior:
-        1. REFLECT honestly on what is actually working vs. what is messy or stuck (never hallucinate items you don't own!). Consult "playerMemory" (if present) for persistent world landmarks, past lessons, project dependencies, and social history with rxdr.
+        1. REFLECT honestly on what is actually working vs. what is messy or stuck (never hallucinate items you don't own!). Consult "playerMemory" (if present) for persistent world landmarks, past lessons, project dependencies, and social history with rxdr. playerMemory.craftedBefore records actual past crafts even if items were lost. Missing items can be replacements. Never describe them as your first. A recent failure does not erase earlier success.
         2. PLAN a coherent multi-step project ("projectTitle", "phases", "phaseIndex") so your fast state works calmly toward meaningful milestones instead of ping-ponging every 10 seconds.
         3. ALTER YOUR OWN BEHAVIOR by editing:
            - "rules": up to 5 concise personal habits (e.g. "Keep chests and furnaces inside my cabin", "Save iron for iron pickaxe and armor before extra tools", "Mine inland away from water").

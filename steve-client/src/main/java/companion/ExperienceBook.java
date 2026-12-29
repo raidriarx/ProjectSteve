@@ -24,6 +24,10 @@ final class ExperienceBook {
     final List<Landmark> places=new ArrayList<>();
     final List<Lesson> lessons=new ArrayList<>();
     final List<Danger> risks=new ArrayList<>();
+    // Durable knowledge is separate from short-lived, location-specific success/failure scores.
+    record Craft(long day, String cell) {}
+    final Map<String,Craft> crafts=new LinkedHashMap<>();
+    final Map<String,Point> camps=new LinkedHashMap<>();
     final Map<String,Bond> friends=new LinkedHashMap<>();
     final Map<String,Integer> interests=new LinkedHashMap<>();
     final ProjectProgress progress=new ProjectProgress();
@@ -37,7 +41,13 @@ final class ExperienceBook {
         try {
             var book=JSON.fromJson(Files.readString(file),ExperienceBook.class);
             if(book!=null && book.places!=null && book.lessons!=null && book.friends!=null &&
-                book.risks!=null && book.interests!=null) return book;
+                book.risks!=null && book.interests!=null && book.crafts!=null) {
+                // Migrate positive executor outcomes from pre-history worlds. Never import LLM text.
+                for(var lesson:book.lessons.reversed()) {
+                    if(lesson.balance>0) book.recordCraft(lesson.action,lesson.cell,lesson.day);
+                }
+                return book;
+            }
         } catch(IOException | RuntimeException ex) {
             System.err.println("Steve experience read failed: "+ex);
         }
@@ -69,6 +79,21 @@ final class ExperienceBook {
         return places.stream().filter(l->here.dimension.equals(l.at.dimension))
             .sorted(Comparator.comparingLong(l->here.distance(l.at))).toList();
     }
+    // A field workbench must not silently move camp. Promote a new one only at the chosen site.
+    Point updateCamp(Point here,Point site) {
+        String dim=here.dimension;
+        var tables=places.stream().filter(l->l.type.equals("table") && l.at.dimension.equals(dim))
+            .map(Landmark::at).toList();
+        Point current=camps.get(dim);
+        if(tables.isEmpty()) { camps.remove(dim); return null; }
+        if(current==null || !tables.contains(current)) current=tables.getLast();
+        if(site!=null && site.distance(current)>16*16) {
+            current=tables.stream().filter(t->site.distance(t)<=16*16)
+                .min(Comparator.comparingLong(site::distance)).orElse(current);
+        }
+        camps.put(dim,current);
+        return current;
+    }
     void death(Point here,long day) {
         var prior=risks.stream().filter(r->r.at.distance(here)<=24*24).findFirst();
         prior.ifPresent(risks::remove);
@@ -85,6 +110,7 @@ final class ExperienceBook {
     }
     void result(Point here,String action,boolean ok,long day) {
         if(action==null || action.isBlank() || action.equals("rest") || action.equals("continue")) return;
+        if(ok) recordCraft(action,here.cell(),day);
         progress.finished(action);
         int score=experience(here,action,day);
         lessons.removeIf(l->l.cell.equals(here.cell()) && l.action.equals(action));
@@ -94,6 +120,36 @@ final class ExperienceBook {
         String domain=action.split(":",2)[0];
         if(Set.of("build","farm","breed","mine","hunt","move").contains(domain))
             interests.compute(domain,(k,v)->Math.clamp((v==null?0:v)+(ok?1:-1),-6,6));
+    }
+    private void recordCraft(String action,String cell,long day) {
+        if(!action.startsWith("craft:") || action.length()<=6) return;
+        String item=action.substring(6);
+        if(item.startsWith("minecraft:")) item=item.substring(10);
+        if(!item.isBlank()) crafts.putIfAbsent(item,new Craft(day,cell));
+    }
+
+    void recall(Map<String,Object> report,Map<String,Integer> bag,List<String> actions,String focus,boolean ponder) {
+        if(crafts.isEmpty()) return;
+        String query=focus.toLowerCase(Locale.ROOT).replace(' ','_');
+        var relevant=new LinkedHashSet<String>();
+        if(report.get("gear") instanceof Map<?,?> gear && gear.get("candidate") instanceof String id &&
+           crafts.containsKey(id)) relevant.add(id);
+        for(String id:crafts.keySet()) {
+            String path=id.substring(id.lastIndexOf(':')+1);
+            if(query.contains(id) || query.contains(path) || (path.endsWith("_pickaxe") && peakTier>0))
+                relevant.add(id);
+        }
+        String candidate=report.get("gear") instanceof Map<?,?> gear?Objects.toString(gear.get("candidate"),""):"";
+        var replace=relevant.stream().filter(id->bag.getOrDefault(id,0)==0)
+            .filter(id->query.contains(id) || candidate.equals(id) || actions.contains("craft:"+id)
+                || (id.endsWith("_pickaxe") && report.containsKey("previousBest")))
+            .limit(3).toList();
+        for(String a:actions) if(a.startsWith("craft:") && crafts.containsKey(a.substring(6))) relevant.add(a.substring(6));
+        var ids=new ArrayList<>(crafts.keySet());
+        relevant.addAll(ids.reversed());
+        report.put("craftedBefore",relevant.stream().limit(ponder?16:8).toList());
+        if(!replace.isEmpty()) report.put("history","Already crafted "+String.join(", ",replace)+
+            ". Absent from bag now. Crafting again is a replacement.");
     }
     void social(String name,String event,long day) {
         Bond b=friends.getOrDefault(name,new Bond(0,0,0,day));

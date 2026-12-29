@@ -196,7 +196,9 @@ final class SkillRunner {
         boolean skyOverhead=p!=null && w!=null && w.isSkyVisible(p.getBlockPos());
         if(p!=null && (p.isTouchingWater() || (skyOverhead && !sky))) choices.add("move:land");
         if(!nightOrSunset && ctx.hasRecentDeathLoot()) choices.add("move:death_loot");
-        if(ctx.campDistance()>12) choices.add("move:camp");
+        var campPos=ctx.campAnchor();
+        boolean campVerticallyReachable=sky || (p!=null && campPos!=null && Math.abs(campPos.getY()-p.getBlockY())<=6);
+        if(ctx.campDistance()>12 && campVerticallyReachable) choices.add("move:camp");
         if(sky || skyOverhead) choices.add("move:explore");
         boolean hungry=p!=null && p.getHungerManager().getFoodLevel()<=12;
         if((nightOrSunset && !hungry && ctx.hasLocalShelter() && !lastOutcome.startsWith("Take a breather")) || choices.isEmpty())

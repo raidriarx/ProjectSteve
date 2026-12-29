@@ -28,6 +28,15 @@ final class ProjectAdvisor {
         var old=options.get(action);
         if(old==null || old.score<score) options.put(action,new Step(action,score,why));
     }
+    void reuse(String item,ExperienceBook.Point known) {
+        for(String verb:List.of("craft:","place:")) {
+            String action=verb+item;
+            if(!allowed.contains(action)) continue;
+            cautions.add(action+" duplicates station at "+known.coords());
+            options.put(action,new Step(action,-50,"reuse station"));
+            if(known.equals(book.camps.get(s.here.dimension()))) offer("move:camp",71,"use existing "+item);
+        }
+    }
     void material(String id,int deficit,String next) {
         if(deficit<=0) return;
         String why="need "+deficit+" more "+id;
@@ -81,6 +90,8 @@ final class ProjectAdvisor {
             report.put(friend,Map.of("conversations",bond.conversations(),"games",bond.sharedGames(),"visits",bond.visits()));
         if(!book.phase.isEmpty() && (ponder || s.addressed || s.tier<book.peakTier))
             report.put("resume",book.phase.substring(0,Math.min(80,book.phase.length())));
+        var camp=book.camps.get(s.here.dimension());
+        if(camp!=null) report.put("baseTable",camp.coords());
         var landmarks=new LinkedHashMap<String,String>();
         for(var l:book.nearby(s.here)) {
             landmarks.putIfAbsent(l.type(),l.at().coords()+" day "+l.day());

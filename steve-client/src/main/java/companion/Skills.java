@@ -710,7 +710,7 @@ final class Skills {
             } else if("death_loot".equals(target)) {
                 goalPos=ctx.deathPos;
             } else if("camp".equals(target) || "shelter".equals(target)) {
-                goalPos=ctx.home!=null?ctx.home:ctx.table;
+                goalPos=ctx.campAnchor();
             } else if("explore".equals(target)) {
                 double a=Math.random()*Math.PI*2;
                 goalPos=p.add((int)(Math.cos(a)*26),0,(int)(Math.sin(a)*26));

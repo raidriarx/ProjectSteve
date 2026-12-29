@@ -48,7 +48,30 @@ final class BrainTestExperience {
             var home=new ExperienceBook.Point("overworld",5,64,-8);
             var far=new ExperienceBook.Point("overworld",100,64,-8);
             var nether=new ExperienceBook.Point("nether",5,64,-8);
+            Files.writeString(file,"""
+                {"peakTier":2,"lessons":[
+                  {"cell":"minecraft:overworld/1/1/-2","action":"craft:stone_pickaxe","balance":-1,"day":0},
+                  {"cell":"minecraft:overworld/0/2/-1","action":"craft:stone_pickaxe","balance":1,"day":0},
+                  {"cell":"minecraft:overworld/0/2/-1","action":"craft:iron_pickaxe","balance":-1,"day":0}]}
+                """);
             var book=ExperienceBook.load(file);
+            assert book.crafts.containsKey("stone_pickaxe") && !book.crafts.containsKey("iron_pickaxe");
+            book.result(home,"craft:stone_pickaxe",false,25);
+            book.result(home,"craft:mod:hammer",true,25);
+            for(int n=0;n<150;n++) book.result(far,"mine:"+n,true,26);
+            book.save(file);
+            book=ExperienceBook.load(file);
+            var history=new LinkedHashMap<String,Object>();
+            book.recall(history,Map.of("wooden_pickaxe",1),List.of(),"my first stone pickaxe",false);
+            assert history.get("history").toString().contains("replacement");
+            assert history.get("craftedBefore").toString().contains("mod:hammer");
+            assert !history.get("craftedBefore").toString().contains("iron_pickaxe");
+            history.clear();
+            book.recall(history,Map.of("stone_pickaxe",1),List.of("craft:stone_pickaxe"),"stone pickaxe",true);
+            assert !history.containsKey("history");
+            book=new ExperienceBook();
+            assert book.crafts.isEmpty();
+            System.out.println("Craft history migration and replacement recall passed");
             book.see("chest",home,3,Map.of("pack:marble",12));
             book.see("chest",home,4,null);
             book.see("furnace",far,3,null);
@@ -89,6 +112,22 @@ final class BrainTestExperience {
             assert report.get("reserve").toString().startsWith("2/3");
             assert report.get("rxdr").toString().contains("games=1");
             assert !report.get("options").toString().contains("invite");
+            book.see("table",home,4,null);
+            assert book.updateCamp(home,null).equals(home);
+            book.see("table",far,4,null);
+            assert book.updateCamp(far,null).equals(home);
+            assert book.updateCamp(nether,null).equals(nether);
+            book.save(file);
+            book=ExperienceBook.load(file);
+            assert book.updateCamp(far,null).equals(home);
+            var reuse=new ArrayList<>(List.of("place:crafting_table","move:camp"));
+            var plan=new ProjectAdvisor(book,s,reuse);
+            plan.reuse("crafting_table",home);
+            plan.plan("rxdr",false);
+            assert reuse.getFirst().equals("move:camp");
+            assert book.updateCamp(far,far).equals(far);
+            book.places.removeIf(l->l.at().equals(far));
+            assert book.updateCamp(far,null).equals(home);
             book.result(home,"mine:descend",true,4);
             assert book.experience(home,"mine:descend",4)>0;
             book.see("chest",home,4,Map.of());

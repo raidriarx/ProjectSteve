@@ -221,9 +221,16 @@ final class SkillContext {
         return list;
     }
 
-    int campDistance() {
+    PlayerMemoryBridge playerMemory;
+    BlockPos campAnchor() {
         loadLandmarks();
-        BlockPos anchor=home!=null?home:table;
+        if(home!=null) return home;
+        var base=playerMemory==null?null:playerMemory.camp(c);
+        return base!=null?base:table;
+    }
+
+    int campDistance() {
+        BlockPos anchor=campAnchor();
         if(anchor==null || c.player==null) return -1;
         return (int)Math.round(Math.sqrt(c.player.getBlockPos().getSquaredDistance(anchor)));
     }
