@@ -502,8 +502,13 @@ final class SkillContext {
     }
 
     boolean hasPlantableSeeds() {
-        for(var s:c.player.getInventory().main) if(isCropSeed(s)) return true;
-        return false;
+        return countPlantableSeeds()>0;
+    }
+
+    int countPlantableSeeds() {
+        int total=0;
+        for(var s:c.player.getInventory().main) if(isCropSeed(s)) total+=s.getCount();
+        return total;
     }
 
     static boolean isCropSeed(ItemStack stack) {

@@ -154,7 +154,7 @@ final class SkillRunner {
                 if(WorldSkills.FarmSkill.findMatureCrop(ctx)!=null) choices.add("farm:harvest");
                 if(ctx.hasPlantableSeeds() && WorldSkills.FarmSkill.findEmptyFarmland(ctx)!=null) choices.add("farm:plant");
                 if(ctx.hasHoe() && WorldSkills.FarmSkill.findTillablePlot(ctx)!=null) choices.add("farm:till");
-                if(!ctx.hasPlantableSeeds() && WorldSkills.FarmSkill.findGrassTarget(ctx)!=null) choices.add("farm:seeds");
+                if(ctx.countPlantableSeeds()<8 && WorldSkills.FarmSkill.findGrassTarget(ctx)!=null) choices.add("farm:seeds");
             }
 
             // 4. Universal Chest storage affordances (offer deposit when bags are tight, withdraw only when useful items are cached!)

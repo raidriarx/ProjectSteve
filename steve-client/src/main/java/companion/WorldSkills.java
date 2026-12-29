@@ -540,12 +540,14 @@ final class WorldSkills {
             var origin=ctx.c.player.getBlockPos();
             BlockPos best=null;
             double bestSq=Double.POSITIVE_INFINITY;
-            int radius=20;
+            int radius=36;
             for(int dx=-radius;dx<=radius;dx++) {
                 for(int dz=-radius;dz<=radius;dz++) {
                     int d2=dx*dx+dz*dz;
                     if(d2>radius*radius || d2>bestSq) continue;
-                    for(int dy=-3;dy<=3;dy++) {
+                    // Step 2 outside 16m to keep scanning instantaneous while reaching nearby inland ponds/streams!
+                    if(d2>256 && ((dx&1)!=0 || (dz&1)!=0)) continue;
+                    for(int dy=-6;dy<=4;dy++) {
                         var q=origin.add(dx,dy,dz);
                         if(ctx.rejected.contains(q) || ctx.isProtected(q) || !w.isChunkLoaded(q)) continue;
                         var st=w.getBlockState(q);

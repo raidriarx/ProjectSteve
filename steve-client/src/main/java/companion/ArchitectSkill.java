@@ -268,13 +268,13 @@ final class ArchitectSkill implements Skill {
             p.swingHand(Hand.MAIN_HAND);
             ctx.waitUntil=ctx.ticks+6;
             retries=0;
-        } else if(++retries>40) {
-            // Try direct interactBlock fallback if within reach & unobstructed
+        } else if(++retries>18) {
+            // Try direct interactBlock fallback when crosshair is grazed by an adjacent roof/wall corner
             var fallbackHit=new BlockHitResult(aim,support.side,support.anchor,false);
             ctx.c.interactionManager.interactBlock(p,Hand.MAIN_HAND,fallbackHit);
             p.swingHand(Hand.MAIN_HAND);
             ctx.waitUntil=ctx.ticks+6;
-            if(retries>55) {
+            if(retries>30) {
                 passSkipped.add(currentCell);
                 currentCell=null;
             }
