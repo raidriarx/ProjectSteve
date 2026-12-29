@@ -50,6 +50,20 @@ final class BrainTestExperience {
         graph.smeltInputs.put("mod:alloy",List.of("mod:raw","mod:alloy_ore"));
         assert graph.next("mod:pick",tools,List.of("gather:alloy_ore")).equals("gather:alloy_ore");
         assert graph.nearestUpgrade(2,tools,Set.of(),List.of("gather:stone"))==null;
+        for(int y:List.of(74,24,4)) for(int meals:List.of(0,3)) {
+            var pos=new ExperienceBook.Point("minecraft:overworld",30,y,-34);
+            var state=new ProjectAdvisor.Situation(pos,21,18,17,meals,2,0,true,false,0,0,false,false);
+            var moves=new ArrayList<>(List.of("build:work","mine:descend","mine:branch","mine:surface"));
+            var search=new ProjectAdvisor(new ExperienceBook(),state,moves);
+            search.mining(graph,Map.of("torch",8,"stick",2),100,y<74);
+            var advice=search.plan("rxdr",false);
+            if(meals==0) assert advice.get("mining").toString().contains("meals");
+            else assert moves.getFirst().equals(y>40?"mine:descend":y>=10?"mine:branch":"mine:surface");
+            var loaded=new ProjectAdvisor(new ExperienceBook(),state,moves);
+            loaded.mining(graph,Map.of("raw_iron",2,"iron_ingot",1),100,true);
+            assert loaded.plan("rxdr",false).get("mining").toString().contains("Enough");
+            assert moves.getFirst().equals("mine:surface");
+        }
         System.out.println("Recipe dependencies and resource allocation passed");
     }
 
@@ -338,7 +352,12 @@ final class BrainTestExperience {
             book.see("furnace",far,3,null);
             book.see("table",nether,3,null);
             book.track("Workshop","Finish marble floor",3);
+            var socialFacts=new LinkedHashMap<String,Object>();
+            book.socialRecall(socialFacts,"rxdr",false,true);
+            assert socialFacts.containsKey("socialHistory");
             book.social("rxdr","chat",3);
+            for(int i=0;i<4;i++) book.encounter("rxdr","I saw rxdr nearby",3,home,"birch_forest");
+            book.encounter("rxdr","I played tag with rxdr",3,home,"birch_forest");
             book.social("rxdr","game",3);
             book.result(home,"mine:descend",false,3);
             book.result(home,"mine:descend",false,3);
@@ -347,6 +366,11 @@ final class BrainTestExperience {
             book.peakTier=3;
             book.save(file);
             book=ExperienceBook.load(file);
+            socialFacts.clear();
+            book.socialRecall(socialFacts,"rxdr",false,true);
+            assert book.encounters.size()==2 && socialFacts.toString().contains("played tag");
+            assert socialFacts.get("friendVisibleWithin12").equals(false);
+            assert !socialFacts.containsKey("socialHistory");
             assert book.nearby(home).size()==2;
             assert book.nearby(home).getFirst().contents().get("pack:marble")==12;
             assert book.nearby(nether).size()==1;

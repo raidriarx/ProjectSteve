@@ -50,6 +50,8 @@ final class SkillContext {
     final Map<BlockPos,Map<String,Integer>> chestCache=new HashMap<>();
 
     int ticks, waitUntil, trips;
+    double lastExploreAngle=Double.NaN;
+    int lastExploreTick=-9999;
     String phase="";
 
     SkillContext(MinecraftClient client,Brain brain,boolean allowWorldModify) {

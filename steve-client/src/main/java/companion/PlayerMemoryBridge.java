@@ -41,6 +41,8 @@ final class PlayerMemoryBridge {
     void onBuild(MinecraftClient c,String name,BlockPos pos,int done,int total,boolean home,boolean habitable) {
         if(!ready(c)) return;
         var at=point(c,pos);
+        if(ProjectProgress.canConfirm(done,total,home,habitable) && visibleFriend(c))
+            rememberEncounter(c,"I finished "+name+" with rxdr nearby");
         book.progress.confirm(name,at.dimension()+" "+at.coords(),done,total,home,habitable);
         book.save(file);
     }
@@ -50,8 +52,24 @@ final class PlayerMemoryBridge {
         book.death(point(c,c.player.getBlockPos()),day(c));
         book.save(file);
     }
+    private boolean visibleFriend(MinecraftClient c) {
+        return c.world.getPlayers().stream().anyMatch(p->p!=c.player &&
+            p.getGameProfile().getName().equalsIgnoreCase("rxdr") &&
+            c.player.squaredDistanceTo(p)<144 && c.player.canSee(p));
+    }
+    private void rememberEncounter(MinecraftClient c,String activity) {
+        var pos=c.player.getBlockPos();
+        var biome=c.world.getBiome(pos).getKey().map(k->k.getValue().toString()).orElse("unknown");
+        book.encounter("rxdr",activity,day(c),point(c,pos),biome);
+    }
     void onSocial(MinecraftClient c,String event) {
-        if(ready(c)) book.social("rxdr",event,day(c));
+        if(!ready(c)) return;
+        book.social("rxdr",event,day(c));
+        switch(event) {
+            case "chat" -> rememberEncounter(c,"I received a message from rxdr");
+            case "visit" -> rememberEncounter(c,"I saw rxdr nearby");
+            case "game" -> rememberEncounter(c,"I played tag with rxdr");
+        }
     }
     private static ActionHistory.Snapshot snapshot(MinecraftClient c) {
         var bag=new HashMap<String,Integer>();
@@ -275,6 +293,8 @@ final class PlayerMemoryBridge {
             .filter(st->st.getItem() instanceof PickaxeItem && RecipeEngine.harvestTier(st)==tier)
             .max(Comparator.comparingDouble(RecipeEngine::durabilityRatio));
         bestPick.ifPresent(st->advisor.wornPick(id(st.getItem()),st.getMaxDamage()-st.getDamage(),st.getMaxDamage(),tier));
+        advisor.mining(index,bag,bestPick.map(st->st.isDamageable()?st.getMaxDamage()-st.getDamage():Integer.MAX_VALUE).orElse(0),
+            allowed.contains("mine:surface") || allowed.contains("mine:branch"));
         var dominated=new HashSet<String>();
         equipment.forEach((key,item)->{
             if(RecipeEngine.isDominatedEquipment(c.player,item.getDefaultStack())) dominated.add(key);
@@ -307,8 +327,7 @@ final class PlayerMemoryBridge {
             ?new ExperienceBook.Point(here.dimension(),mindset.siteX,mindset.siteY,mindset.siteZ):null;
         book.updateCamp(here,site);
         if(mindset!=null) book.track(mindset.projectTitle,mindset.currentPhase(),day(c));
-        boolean near=c.world.getPlayers().stream().anyMatch(p->p.getGameProfile().getName().equalsIgnoreCase("rxdr")
-            && c.player.squaredDistanceTo(p)<144 && c.player.canSee(p));
+        boolean near=visibleFriend(c);
         if(near && !together) onSocial(c,"visit");
         if(near && b.tagging && !playing) onSocial(c,"game");
         together=near;
@@ -343,6 +362,8 @@ final class PlayerMemoryBridge {
             advisor.observeBuild(context,Objects.hash(mindset.activeBuild.palette,mindset.activeBuild.layers));
         advisor.reconcileGoal(context);
         var report=advisor.plan("rxdr",context.containsKey("terrainMap"));
+        if(near || s.addressed() || context.containsKey("terrainMap"))
+            book.socialRecall(report,"rxdr",near,context.containsKey("terrainMap"));
         if(s.meals()<2 || context.containsKey("terrainMap")) {
             long tick=c.world.getTime();
             var trail=book.foodTrail(here,tick,s.day());

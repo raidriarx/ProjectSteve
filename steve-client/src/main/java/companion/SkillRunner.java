@@ -226,7 +226,16 @@ final class SkillRunner {
         boolean nearSurfaceSky=p!=null && w!=null && (sky || skyOverhead ||
             w.isSkyVisible(p.getBlockPos().north(3)) || w.isSkyVisible(p.getBlockPos().south(3)) ||
             w.isSkyVisible(p.getBlockPos().east(3)) || w.isSkyVisible(p.getBlockPos().west(3)));
-        if(nearSurfaceSky) choices.add("move:explore");
+        if(nearSurfaceSky) {
+            choices.add("move:explore");
+            // Offer real compass expedition choices when on surface so Alden (or rxdr's chat advice!) can venture far in a chosen direction!
+            if(choices.size()<=14) {
+                choices.add("move:north");
+                choices.add("move:east");
+                choices.add("move:south");
+                choices.add("move:west");
+            }
+        }
         boolean hungry=p!=null && p.getHungerManager().getFoodLevel()<=12;
         if((nightOrSunset && !hungry && ctx.hasLocalShelter() && !lastOutcome.startsWith("Take a breather")) || choices.isEmpty())
             choices.add("rest");
@@ -252,7 +261,8 @@ final class SkillRunner {
     boolean direct(String action,String target,ClassBrain.Archetype arch,int caution,
                    LoopWatch loopWatch,int seconds,boolean forceOverride) {
         if("continue".equals(action)) return true;
-        boolean urgentFoodMove="move".equals(action) && ("explore".equals(target) || "land".equals(target)) &&
+        boolean urgentFoodMove="move".equals(action) &&
+            ("explore".equals(target) || "land".equals(target) || "north".equals(target) || "south".equals(target) || "east".equals(target) || "west".equals(target)) &&
             ctx.c.player!=null && Combat.countSafeFood(ctx.c.player)<2 && ctx.c.player.getHungerManager().getFoodLevel()<=14;
         if(!forceOverride && !urgentFoodMove && isProductiveTask() && "move".equals(action)) return false;
         // Commit to climbing/mining out once EscapeSkill or MineSkill(surface) is underway!

@@ -341,6 +341,11 @@ public final class Steve implements ClientModInitializer {
             ?skills.availableActions(archetype,needs.caution,loopWatch,b.seconds,nightOrSunset)
             :List.of("move:explore","rest"));
         if(friend!=null) allowed.addAll(List.of("visit","invite"));
+        if(answering && c.world.isSkyVisible(pos)) {
+            for(String dir:List.of("move:north","move:east","move:south","move:west")) {
+                if(!allowed.contains(dir) && allowed.size()<18) allowed.add(dir);
+            }
+        }
         if(animal!=null && allowed.size()<18) allowed.add("inspect");
         context.put("area",c.world.getRegistryKey().getValue()+"/"+(pos.getX()>>4)+"/"+(pos.getY()>>4)+"/"+(pos.getZ()>>4));
         var visible=context.put("inv",compactInventory(Integer.MAX_VALUE));

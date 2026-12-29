@@ -586,10 +586,10 @@ final class Skills {
                 }
                 return pickupTicks>1?Status.SUCCEEDED:Status.FAILED;
             }
-            if(++chaseTicks>600) return Status.FAILED;
+            if(++chaseTicks>1000) return Status.FAILED;
             double dist=p.distanceTo(prey);
             if(dist<bestDist-1.5) { bestDist=dist; staleTicks=0; }
-            else if(++staleTicks>140) return Status.FAILED;
+            else if(++staleTicks>160) return Status.FAILED;
             ctx.label("Hunting "+prey.getType().getName().getString().toLowerCase(Locale.ROOT)+" ("+Math.round(dist)+"m)");
             int w=Combat.findBestWeapon(p,arch);
             if(w>=0) p.getInventory().selectedSlot=w;
@@ -694,7 +694,8 @@ final class Skills {
         private final String target;
         private int moveTicks, legs, replans;
         private Vec3d heading;
-        private BlockPos goalPos, lastLegPos;
+        private BlockPos goalPos, lastLegPos, startPos;
+        private String startBiome="";
         private EscapeSkill canopyHelper;
         private boolean foodScouting;
         MoveSkill(String target) {
@@ -740,7 +741,10 @@ final class Skills {
             moveTicks=0; legs=0; replans=0; goalPos=null; heading=null; canopyHelper=null; foodScouting=false;
             ctx.nav.clear();
             var p=ctx.c.player.getBlockPos();
+            startPos=p;
             lastLegPos=p;
+            startBiome=ctx.c.world.getBiome(p).getKey().map(k->k.getValue().getPath()).orElse("");
+            boolean needFood=Combat.countSafeFood(ctx.c.player)<2 || ctx.c.player.getHungerManager().getFoodLevel()<=14;
             if("land".equals(target)) {
                 if(ctx.c.world.getBlockState(p.down()).isIn(BlockTags.LEAVES) && ctx.allowWorldModify) {
                     canopyHelper=new EscapeSkill();
@@ -753,9 +757,10 @@ final class Skills {
             } else if("camp".equals(target) || "shelter".equals(target)) {
                 goalPos=ctx.campAnchor();
             } else if("explore".equals(target)) {
-                boolean needFood=Combat.countSafeFood(ctx.c.player)<2 || ctx.c.player.getHungerManager().getFoodLevel()<=14;
                 boolean daytime=(ctx.c.world.getTimeOfDay()%24000)<12000;
-                if(needFood && daytime && ctx.c.player.getHealth()>9f && ctx.playerMemory!=null) {
+                // Keep sustained outward momentum across consecutive explore trips so Alden actually ventures far into new biomes!
+                boolean continuingExpedition=!Double.isNaN(ctx.lastExploreAngle) && (ctx.ticks-ctx.lastExploreTick)<=3600;
+                if(!continuingExpedition && needFood && daytime && ctx.c.player.getHealth()>9f && ctx.playerMemory!=null) {
                     BlockPos remembered=ctx.playerMemory.foodTarget(ctx.c);
                     if(remembered!=null) {
                         goalPos=remembered;
@@ -763,9 +768,26 @@ final class Skills {
                     }
                 }
                 if(goalPos==null) {
-                    double a=Math.random()*Math.PI*2;
-                    goalPos=p.add((int)(Math.cos(a)*26),0,(int)(Math.sin(a)*26));
+                    double a;
+                    if(continuingExpedition) {
+                        a=ctx.lastExploreAngle+(Math.random()-0.5)*0.65;
+                    } else {
+                        // Bias initial expedition away from camp so we explore genuinely new ground!
+                        var camp=ctx.campAnchor();
+                        if(camp!=null && p.getSquaredDistance(camp)>16*16) {
+                            double away=Math.atan2(p.getZ()-camp.getZ(),p.getX()-camp.getX());
+                            a=away+(Math.random()-0.5)*1.4;
+                        } else {
+                            a=Math.random()*Math.PI*2;
+                        }
+                    }
+                    ctx.lastExploreAngle=a;
+                    ctx.lastExploreTick=ctx.ticks;
+                    goalPos=p.add((int)Math.round(Math.cos(a)*64),0,(int)Math.round(Math.sin(a)*64));
                     foodScouting=needFood;
+                } else {
+                    ctx.lastExploreAngle=Math.atan2(goalPos.getZ()-p.getZ(),goalPos.getX()-p.getX());
+                    ctx.lastExploreTick=ctx.ticks;
                 }
             } else {
                 heading=switch(target) {
@@ -779,8 +801,11 @@ final class Skills {
                     case "sw","southwest" -> new Vec3d(-0.707,0,0.707);
                     default -> new Vec3d(Math.cos(Math.random()*Math.PI*2),0,Math.sin(Math.random()*Math.PI*2));
                 };
-                // Cap directional legs to ~30 blocks so Steve pauses to re-evaluate nearby trees/animals/camp!
-                goalPos=p.add((int)Math.round(heading.x*30),0,(int)Math.round(heading.z*30));
+                ctx.lastExploreAngle=Math.atan2(heading.z,heading.x);
+                ctx.lastExploreTick=ctx.ticks;
+                foodScouting=needFood;
+                // Real expedition leg (~72 blocks) so choosing a compass direction genuinely travels into new terrain!
+                goalPos=p.add((int)Math.round(heading.x*72),0,(int)Math.round(heading.z*72));
             }
             if(heading==null && goalPos!=null) heading=Vec3d.ofBottomCenter(goalPos).subtract(ctx.c.player.getPos()).normalize();
             if(heading==null) heading=new Vec3d(1,0,0);
@@ -798,7 +823,7 @@ final class Skills {
             if(p==null || w==null) return false;
             for(var e:w.getEntities()) {
                 if(e instanceof AnimalEntity a && a.isAlive() && !a.isBaby() && !a.hasCustomName() &&
-                   p.squaredDistanceTo(a)<=28*28 && p.canSee(a)) {
+                   p.squaredDistanceTo(a)<=36*36 && (p.canSee(a) || w.isSkyVisible(a.getBlockPos()))) {
                     String id=Registries.ENTITY_TYPE.getId(a.getType()).getPath();
                     if("sheep".equals(id) || "cow".equals(id) || "pig".equals(id) || "chicken".equals(id) || "rabbit".equals(id))
                         return true;
@@ -810,11 +835,24 @@ final class Skills {
         public Status tick(SkillContext ctx) {
             if(canopyHelper!=null) return canopyHelper.tick(ctx);
             if(isSatisfied(ctx)) return Status.SUCCEEDED;
-            if(++moveTicks>300) return Status.SUCCEEDED;
+            boolean expedition="explore".equals(target) || "north".equals(target) || "south".equals(target) ||
+                "east".equals(target) || "west".equals(target);
+            int maxTicks=expedition?700:300;
+            if(++moveTicks>maxTicks) return Status.SUCCEEDED;
             // While scouting for food, yield immediately as soon as a live edible animal comes into view so Fast State can hunt it!
             if(foodScouting && moveTicks>=10 && moveTicks%10==0 && seesLiveFoodAnimal(ctx)) {
                 ctx.nav.clear();
                 return Status.SUCCEEDED;
+            }
+            // During long expeditions, pause to take in a brand-new biome once we've traveled at least 36 blocks!
+            if(expedition && moveTicks%20==0 && startPos!=null && !startBiome.isEmpty() &&
+               ctx.c.player.getBlockPos().getSquaredDistance(startPos)>=36*36) {
+                String curBiome=ctx.c.world.getBiome(ctx.c.player.getBlockPos()).getKey().map(k->k.getValue().getPath()).orElse("");
+                if(!curBiome.isEmpty() && !curBiome.equals(startBiome)) {
+                    ctx.b.remember("Discovered "+curBiome.replace('_',' ')+" at "+ctx.c.player.getBlockPos().toShortString()+".");
+                    ctx.nav.clear();
+                    return Status.SUCCEEDED;
+                }
             }
             var p=ctx.c.player;
             boolean inWater=p.isTouchingWater() || !ctx.c.world.getFluidState(p.getBlockPos().down()).isEmpty();

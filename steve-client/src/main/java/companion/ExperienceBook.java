@@ -74,6 +74,21 @@ final class ExperienceBook {
     final Map<String,Craft> crafts=new LinkedHashMap<>();
     final Set<Point> unstable=new LinkedHashSet<>();
     final Map<String,Point> camps=new LinkedHashMap<>();
+    record Encounter(String friend,String activity,long day,Point at,String biome) {}
+    final List<Encounter> encounters=new ArrayList<>();
+    void encounter(String friend,String activity,long day,Point at,String biome) {
+        if(encounters.stream().anyMatch(e->e.friend.equals(friend) && e.activity.equals(activity) &&
+            e.day==day && e.at.distance(at)<32*32)) return;
+        encounters.addFirst(new Encounter(friend,activity,day,at,biome));
+        if(encounters.size()>16) encounters.removeLast();
+    }
+    void socialRecall(Map<String,Object> report,String friend,boolean visible,boolean reflect) {
+        var recent=encounters.stream().filter(e->e.friend.equals(friend)).limit(reflect?3:1)
+            .map(e->"Day "+e.day+" in "+e.biome+" ("+e.at.dimension+" "+e.at.coords()+"): "+e.activity).toList();
+        if(!recent.isEmpty()) report.put("encountersWith_"+friend,recent);
+        else if(!friends.containsKey(friend)) report.put("socialHistory","No recorded contact with "+friend+" in this world yet.");
+        report.put("friendVisibleWithin12",visible);
+    }
     final Map<String,Bond> friends=new LinkedHashMap<>();
     final Map<String,Integer> interests=new LinkedHashMap<>();
     final ActionHistory history=new ActionHistory();

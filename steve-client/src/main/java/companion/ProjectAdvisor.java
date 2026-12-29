@@ -232,6 +232,46 @@ final class ProjectAdvisor {
         }
         if(s.armor<8 && !s.shield) offer("craft:shield",78,"basic defense");
     }
+    // Use the live pick recipe as the trigger. Depth is a search heuristic, not an ore sighting.
+    void mining(RecipePriorities index,Map<String,Integer> bag,int durability,boolean underground) {
+        if(s.addressed || s.tier!=2 || !s.here.dimension().equals("minecraft:overworld")) return;
+        var route=index.recipes.getOrDefault("iron_pickaxe",List.of()).stream()
+            .filter(r->r.tier()>s.tier && r.slots().stream().anyMatch(slot->slot.equals(List.of("iron_ingot"))))
+            .map(r->index.estimate(r,bag)).min(Comparator.comparingInt(RecipePriorities.Need::missing)).orElse(null);
+        if(route==null) return;
+        int need=route.deficits().getOrDefault("iron_ingot",0);
+        if(need==0) {
+            String next=index.next(route.output(),bag,allowed);
+            if(next!=null) offer(next,104,"finish iron pick before mining deeper");
+            return;
+        }
+        var inputs=index.smeltInputs.getOrDefault("iron_ingot",List.of());
+        if(!inputs.contains("raw_iron")) return;
+        int raw=inputs.stream().distinct().filter(id->id.equals("raw_iron") || id.endsWith("iron_ore"))
+            .mapToInt(id->bag.getOrDefault(id,0)).sum();
+        if(raw>=need) {
+            report.put("mining","Enough iron inputs for pick. Process ore and craft before digging deeper.");
+            if(underground) offer("mine:surface",101,"return with iron");
+            return;
+        }
+        if(s.hp<15 || s.food<14 || s.meals<2 || durability<48 || bag.getOrDefault("torch",0)<4) {
+            String gap=s.hp<15?"recover health":s.food<14 || s.meals<2?"eat and pack two safe meals":
+                durability<48?"replace worn pick":"prepare torches";
+            report.put("mining","Before a deep trip: "+gap);
+            if(underground) offer("mine:surface",99,"resupply before going deeper");
+            if(durability<48) offer("craft:stone_pickaxe",93,"replace worn pick");
+            if(bag.getOrDefault("torch",0)<4) offer("craft:torch",92,"light the mine");
+            return;
+        }
+        if(s.night && !underground) return;
+        report.put("mining","Iron pick short "+need+" ingots, "+raw+" ore inputs held. Y="+s.here.y()+
+            ". Check exposed ore first. Try a dry staircase toward Y 16-40 if none visible. Pack generation may differ.");
+        offer("gather:iron_ore",108,"iron for pick");
+        offer("mine:vein",104,"work exposed ore before tunneling");
+        if(s.here.y()>40) offer("mine:descend",98,"search lower for iron");
+        else if(s.here.y()>=10) offer("mine:branch",98,"search this layer for iron");
+        else offer("mine:surface",94,"return toward iron search layers");
+    }
     void smelting(RecipePriorities.SmeltingGoal goal) {
         if(goal==null) return;
         var inputs=new LinkedHashMap<String,Object>();
