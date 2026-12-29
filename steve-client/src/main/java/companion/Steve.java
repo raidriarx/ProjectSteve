@@ -18,7 +18,6 @@ import net.minecraft.client.option.KeyBinding;
 import net.minecraft.client.util.InputUtil;
 import net.minecraft.component.DataComponentTypes;
 import net.minecraft.entity.*;
-import net.minecraft.entity.mob.HostileEntity;
 import net.minecraft.entity.passive.AnimalEntity;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.registry.Registries;
@@ -40,7 +39,7 @@ public final class Steve implements ClientModInitializer {
     private SkillRunner skills;
     private final Walk.Navigator tacticalNav=new Walk.Navigator();
     private Combat.ThreatAssessment combat;
-    private HostileEntity lastEngaged;
+    private LivingEntity lastEngaged;
     private PlayerEntity friend;
     private AnimalEntity animal;
     private int ticks, gesture, nextWave, nextSpeech, hurtTicks, evadeUntil, lastDangerLog=-400, previous=-1;
@@ -539,7 +538,12 @@ public final class Steve implements ClientModInitializer {
                 b.choose(evade?EVADE:DEFEND,2);
             }
         }
+        boolean fastThreatScan=hurtTicks>0 || (combat!=null && combat.danger()) || (c.world.getTimeOfDay()%24000)>=12500;
         if(ticks++%20==0) decide();
+        else if(fastThreatScan && ticks%5==0) {
+            combat=Combat.assess(c,archetype,hurtTicks>0);
+            if(combat.threat()!=null) lastEngaged=combat.threat();
+        }
 
         if(friend!=null && (friend.isRemoved() || !c.player.canSee(friend))) friend=null;
         if(friend!=null && friend.distanceTo(c.player)<5) {

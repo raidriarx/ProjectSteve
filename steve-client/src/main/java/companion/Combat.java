@@ -4,11 +4,13 @@ import net.minecraft.client.MinecraftClient;
 import net.minecraft.component.DataComponentTypes;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.EquipmentSlot;
+import net.minecraft.entity.LivingEntity;
 import net.minecraft.entity.ai.RangedAttackMob;
 import net.minecraft.entity.attribute.EntityAttributes;
 import net.minecraft.entity.effect.StatusEffectCategory;
 import net.minecraft.entity.mob.CreeperEntity;
-import net.minecraft.entity.mob.HostileEntity;
+import net.minecraft.entity.mob.FlyingEntity;
+import net.minecraft.entity.mob.Monster;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.entity.projectile.ProjectileEntity;
 import net.minecraft.item.*;
@@ -29,7 +31,7 @@ final class Combat {
     private static int unreachableTicks=0;
 
     record ThreatAssessment(
-        HostileEntity threat, int hostileCount, boolean ranged, boolean projectileIncoming,
+        LivingEntity threat, int hostileCount, boolean ranged, boolean projectileIncoming,
         boolean creeperDanger, boolean hasShield, boolean hasWeapon, int armorScore,
         int weaponSlot, int foodSlot, int edibleCount
     ) {
@@ -43,14 +45,18 @@ final class Combat {
         }
     }
 
-    static boolean isRanged(HostileEntity h) {
+    static boolean isRanged(LivingEntity h) {
         return h instanceof RangedAttackMob || h.getMainHandStack().getItem() instanceof RangedWeaponItem;
     }
 
-    /** Evaluates melee/ranged hostiles up to 16m, incoming projectiles, best class weapon, armor, and safe food. */
+    static boolean isAerial(LivingEntity h) {
+        return h instanceof FlyingEntity;
+    }
+
+    /** Evaluates ALL Monsters (melee, ranged, flying phantoms/ghasts, slimes, modded bosses) up to 20m + projectiles. */
     static ThreatAssessment assess(MinecraftClient c,ClassBrain.Archetype arch,boolean recentlyHurt) {
         var p=c.player;
-        HostileEntity bestThreat=null;
+        LivingEntity bestThreat=null;
         double bestScore=Double.POSITIVE_INFINITY;
         int hostileCount=0;
         boolean ranged=false;
@@ -62,6 +68,7 @@ final class Combat {
         boolean night=tod>=12500;
         double meleeRadius=recentlyHurt?15.0:(night?13.0:10.0);
         double rangedRadius=night?18.0:16.5;
+        double aerialRadius=20.0;
 
         for(var e:c.world.getEntities()) {
             if(!e.isAlive() || e==p || e.isInvisibleTo(p)) continue;
@@ -74,15 +81,17 @@ final class Combat {
                 }
                 continue;
             }
-            if(!(e instanceof HostileEntity h) || dist>rangedRadius) continue;
-            // Ignore mobs proven unreachable behind cave walls/chasms unless they actually close into melee/threat range!
-            Long ignoreUntil=IGNORED_UNTIL.get(h.getId());
-            if(ignoreUntil!=null && nowTick<ignoreUntil && dist>3.8 && !(recentlyHurt && dist<6.5)) continue;
-            if(!p.canSee(h)) continue;
+            if(!(e instanceof LivingEntity h) || !(e instanceof Monster)) continue;
+            boolean aerial=isAerial(h);
             boolean isMobRanged=isRanged(h);
-            if(!isMobRanged && dist>meleeRadius) continue;
+            double maxRad=aerial?aerialRadius:(isMobRanged?rangedRadius:meleeRadius);
+            if(dist>maxRad) continue;
+            // Ignore ground mobs proven unreachable behind cave walls/chasms unless they close in (never ignore swooping aerial mobs!).
+            Long ignoreUntil=IGNORED_UNTIL.get(h.getId());
+            if(!aerial && ignoreUntil!=null && nowTick<ignoreUntil && dist>3.8 && !(recentlyHurt && dist<6.5)) continue;
+            if(!p.canSee(h)) continue;
             hostileCount++;
-            double score=dist-(h instanceof CreeperEntity?3.5:0.0)-(isMobRanged?1.5:0.0);
+            double score=dist-(h instanceof CreeperEntity?3.5:0.0)-(isMobRanged?1.5:0.0)-(aerial && dist<12.0?2.5:0.0);
             if(score<bestScore) {
                 bestScore=score;
                 bestThreat=h;
@@ -313,6 +322,29 @@ final class Combat {
 
         // Dodge roll away if suddenly surrounded in melee.
         if(t.hostileCount>=2 && dist<3.0 && ClassBrain.ModBridge.tryDodgeRoll(c)) return;
+
+        // Aerial swooping attackers (e.g. Phantoms, Ghasts): hold shield during dive, strike immediately when swooping into reach!
+        if(isAerial(target)) {
+            unreachableTicks=0;
+            float cd=p.getAttackCooldownProgress(0);
+            if(dist<3.8 && cd>=0.90f) {
+                if(ClassBrain.ModBridge.hasBetterCombat()) {
+                    c.options.attackKey.setPressed(true);
+                } else {
+                    c.interactionManager.attackEntity(p,target);
+                    p.swingHand(Hand.MAIN_HAND);
+                }
+                return;
+            }
+            if(t.hasShield && dist<10.5) {
+                raiseShield(c,target);
+                return;
+            }
+            // No shield: sidestep perpendicularly while watching the swoop so dives miss!
+            if((ticks/14)%2==0) c.options.leftKey.setPressed(true);
+            else c.options.rightKey.setPressed(true);
+            return;
+        }
 
         // Shield cadence against ranged attackers while closing distance.
         if(t.ranged && dist>3.3 && t.hasShield && (ticks%26)<12) {
