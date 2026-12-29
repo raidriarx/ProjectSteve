@@ -32,6 +32,7 @@ final class Skills {
         private final int batchGoal;
         private BlockPos targetBlock;
         private int gathered, aimTicks, replans, pickupTicks, staleTicks;
+        private String failReason="";
 
         GatherSkill(String target) {
             String q=(target==null || target.isBlank())?"logs":target.toLowerCase(Locale.ROOT).strip().replace(' ','_');
@@ -46,6 +47,7 @@ final class Skills {
         public String id() { return "gather"; }
         public String project() { return "Gather "+query; }
         public boolean worldModifying() { return true; }
+        public String failureReason() { return failReason; }
 
         private boolean matchesBlock(SkillContext ctx,BlockState st) {
             if(st.isAir() || Walk.hazard(st)) return false;
@@ -115,7 +117,7 @@ final class Skills {
         }
 
         public void onStart(SkillContext ctx) {
-            targetBlock=null; gathered=0; aimTicks=0; replans=0; pickupTicks=0; staleTicks=0;
+            targetBlock=null; gathered=0; aimTicks=0; replans=0; pickupTicks=0; staleTicks=0; failReason="";
             ctx.nav.clear();
             ctx.intent(project(),"Heading to gather "+query+".");
         }
@@ -141,6 +143,8 @@ final class Skills {
 
             if(++staleTicks>700) {
                 if(targetBlock!=null) ctx.reject(targetBlock);
+                failReason="timeout";
+                if(gathered==0) System.out.println("GATHER fail target="+query+" reason="+failReason);
                 return gathered>0?Status.SUCCEEDED:Status.FAILED;
             }
             if(ctx.nav.active()) {
@@ -150,7 +154,11 @@ final class Skills {
                    (stepRes==Walk.Navigator.StepResult.ARRIVED && targetBlock!=null && p.getEyePos().distanceTo(targetBlock.toCenterPos())>4.5)) {
                     if(targetBlock!=null) ctx.reject(targetBlock);
                     targetBlock=null;
-                    if(++replans>4) return gathered>0?Status.SUCCEEDED:Status.FAILED;
+                    if(++replans>4) {
+                        failReason=stepRes==Walk.Navigator.StepResult.STUCK?"nav_stuck":"out_of_reach";
+                        if(gathered==0) System.out.println("GATHER fail target="+query+" reason="+failReason);
+                        return gathered>0?Status.SUCCEEDED:Status.FAILED;
+                    }
                 }
                 return Status.RUNNING;
             }
@@ -178,27 +186,51 @@ final class Skills {
 
             if(targetBlock==null) {
                 var found=findNearestTarget(ctx);
-                if(found==null) return gathered>0?Status.SUCCEEDED:Status.FAILED;
+                if(found==null) {
+                    failReason="no_target";
+                    if(gathered==0) System.out.println("GATHER fail target="+query+" reason="+failReason);
+                    return gathered>0?Status.SUCCEEDED:Status.FAILED;
+                }
                 targetBlock=found;
                 aimTicks=0;
-                if(p.getEyePos().distanceTo(found.toCenterPos())>4.2) {
+                Vec3d foundCenter=found.toCenterPos();
+                if(p.getEyePos().distanceTo(foundCenter)>4.2) {
                     int dist=(int)Math.ceil(Math.sqrt(p.getBlockPos().getSquaredDistance(found)));
+                    // Plan to exact eye-height reach (pos.y + 1.62) and reject non-reaching partial paths upfront!
                     boolean planned=ctx.nav.plan(w,p.getBlockPos(),
-                        pos->pos.toCenterPos().distanceTo(found.toCenterPos())<=3.8,found,5000,Math.max(48,dist+14));
-                    if(!planned) {
+                        pos->Vec3d.ofBottomCenter(pos).add(0,1.62,0).distanceTo(foundCenter)<=3.6,found,5000,Math.max(48,dist+14));
+                    BlockPos endCell=planned?ctx.nav.route.peekLast():null;
+                    boolean reaches=endCell!=null && Vec3d.ofBottomCenter(endCell).add(0,1.62,0).distanceTo(foundCenter)<=4.1;
+                    if(!planned || !reaches) {
+                        ctx.nav.clear();
                         ctx.reject(found);
                         targetBlock=null;
-                        if(++replans>4) return gathered>0?Status.SUCCEEDED:Status.FAILED;
+                        if(++replans>4) {
+                            failReason="unreachable_block";
+                            if(gathered==0) System.out.println("GATHER fail target="+query+" reason="+failReason);
+                            return gathered>0?Status.SUCCEEDED:Status.FAILED;
+                        }
                     }
                     return Status.RUNNING;
                 }
             }
 
-            if(p.getEyePos().distanceTo(targetBlock.toCenterPos())>4.5) {
+            Vec3d tbCenter=targetBlock.toCenterPos();
+            if(p.getEyePos().distanceTo(tbCenter)>4.5) {
                 int dist=(int)Math.ceil(Math.sqrt(p.getBlockPos().getSquaredDistance(targetBlock)));
                 boolean planned=ctx.nav.plan(w,p.getBlockPos(),
-                    pos->pos.toCenterPos().distanceTo(targetBlock.toCenterPos())<=3.6,targetBlock,4000,Math.max(44,dist+12));
-                if(!planned) { ctx.reject(targetBlock); targetBlock=null; if(++replans>4) return Status.FAILED; }
+                    pos->Vec3d.ofBottomCenter(pos).add(0,1.62,0).distanceTo(tbCenter)<=3.6,targetBlock,4000,Math.max(44,dist+12));
+                BlockPos endCell=planned?ctx.nav.route.peekLast():null;
+                boolean reaches=endCell!=null && Vec3d.ofBottomCenter(endCell).add(0,1.62,0).distanceTo(tbCenter)<=4.1;
+                if(!planned || !reaches) {
+                    ctx.nav.clear();
+                    ctx.reject(targetBlock); targetBlock=null;
+                    if(++replans>4) {
+                        failReason="out_of_reach";
+                        if(gathered==0) System.out.println("GATHER fail target="+query+" reason="+failReason);
+                        return gathered>0?Status.SUCCEEDED:Status.FAILED;
+                    }
+                }
                 return Status.RUNNING;
             }
 
@@ -223,7 +255,11 @@ final class Skills {
                 ctx.reject(targetBlock);
                 targetBlock=null;
                 aimTicks=0;
-                if(++replans>5) return gathered>0?Status.SUCCEEDED:Status.FAILED;
+                if(++replans>5) {
+                    failReason="occluded";
+                    if(gathered==0) System.out.println("GATHER fail target="+query+" reason="+failReason);
+                    return gathered>0?Status.SUCCEEDED:Status.FAILED;
+                }
             }
             return Status.RUNNING;
         }

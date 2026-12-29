@@ -75,8 +75,13 @@ final class Walk {
                 var p=new BlockPos(x,y,z);
                 if(allowWater && !safe(w,p) && waterSurface(w,p)) return 4.5;
                 double pen=0.0;
-                // Strongly discourage casually climbing up onto tree canopies when solid ground routes exist.
-                if(w.isChunkLoaded(p.down()) && w.getBlockState(p.down()).isIn(BlockTags.LEAVES)) pen+=6.0;
+                // Strongly discourage casually climbing up onto tree canopies or trampling planted farmland/crops.
+                if(w.isChunkLoaded(p.down())) {
+                    var below=w.getBlockState(p.down());
+                    if(below.isIn(BlockTags.LEAVES)) pen+=6.0;
+                    if(below.isOf(Blocks.FARMLAND)) pen+=8.0;
+                }
+                if(w.isChunkLoaded(p) && w.getBlockState(p).getBlock() instanceof net.minecraft.block.CropBlock) pen+=8.0;
                 for(int i=0;i<4;i++) {
                     var adj=new BlockPos(x+AStar.DX[i],y-1,z+AStar.DZ[i]);
                     if(!w.isChunkLoaded(adj)) continue;
