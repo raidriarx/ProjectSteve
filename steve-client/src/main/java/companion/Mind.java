@@ -68,9 +68,10 @@ final class Mind {
            - "rules": up to 5 concise personal habits (e.g. "Keep chests and furnaces inside my cabin", "Save iron for iron pickaxe and armor before extra tools", "Mine inland away from water").
            - "tuning": adjust any weights (0..100) you want: homeFocus, buildFocus, mineFocus, farmFocus, exploreFocus, cautionBias, stationDiscipline, ponderIntervalSec (60..600).
         4. DESIGN ANYTHING YOU WANT TO BUILD ("blueprint", optional!):
+           - Check "playerMemory.designBudget" (if present) for your REAL block/log counts and conversion ratios so you design something you can realistically build!
            - Only output a "blueprint" when you want to start or revise a real build AND you are on/near a good dry flat site (if not on good flat inland ground yet, plan "build:scout" first!).
            - You can build ANYTHING: a cozy plank-and-log cottage with windows/door/roof/bed/furnace/chest, a stone watchtower, a fenced wheat garden, a barn, a porch, a bridge, a minehead shelter, or a room expansion!
-           - Keep footprints practical and human-scale (e.g. 5x5 to 9x9, 3 to 6 layers tall, <=13x13x10 max) using materials you can realistically gather/craft (e.g. oak_planks, oak_log, cobblestone, oak_door, torch, glass, oak_fence, crafting_table, furnace, chest, white_bed, dirt).
+           - Keep footprints practical and human-scale (e.g. 5x5 to 9x9, 3 to 6 layers tall, <=13x13x10 max) using materials you can realistically gather/craft (e.g. oak_planks, birch_planks, oak_log, cobblestone, oak_door, torch, glass, oak_fence, crafting_table, furnace, chest, white_bed, dirt).
            - Format for "blueprint":
              - "name": short build title
              - "isHome": true if this is your living house/base
@@ -79,7 +80,7 @@ final class Mind {
            - Leave "blueprint" null/omitted if you already have a good activeBuild in progress or aren't designing a new build right now. Set "abandonBuild": true ONLY if the current activeBuild is in a bad/flooded spot and should be scrapped.
         5. Pick one exact "nextAction" from "available" to resume with after pondering.
 
-        Return ONLY valid JSON matching the schema.
+        Return ONLY compact valid JSON matching the schema (no markdown, no extra whitespace).
         """.formatted(BOT_NAME);
     }
 
@@ -242,41 +243,64 @@ final class Mind {
             });
     }
 
-    /** Long Think Mode ("ponder"): enables full chain-of-thought (think:true) + Vision frame + deep self-modification. */
+    /**
+     * Long Think Mode ("ponder"):
+     * Stage 1: Freeform deep reflection with Vision screenshot + 2D terrain map + think:true (fast & creative, ~10-15s).
+     * Stage 2: Structured schema-constrained JSON synthesis from those exact thoughts (~3-5s, never truncates!).
+     */
     static CompletableFuture<PonderResult> askLongThink(Map<String,Object> context) {
-        byte[] rawFrame=gameFrame;
-        byte[] scaled=downscaleFrame(rawFrame);
-        return CompletableFuture.supplyAsync(()->requestLongThink(context,scaled,true,null))
+        byte[] scaled=downscaleFrame(gameFrame);
+        return CompletableFuture.supplyAsync(()->requestLongThinkReflect(context,scaled))
             .thenCompose(request->HTTP.sendAsync(request,HttpResponse.BodyHandlers.ofString()))
             .thenCompose(r->{
-                if(r.statusCode()!=200) throw new IllegalStateException("Ollama LongThink HTTP "+r.statusCode());
+                if(r.statusCode()!=200) throw new IllegalStateException("Ollama LongThink reflect HTTP "+r.statusCode());
                 var result=JsonParser.parseString(r.body()).getAsJsonObject();
                 var msgObj=result.has("message")?result.getAsJsonObject("message"):null;
                 String content=msgObj!=null && msgObj.has("content")?msgObj.get("content").getAsString():"";
                 String thinking=msgObj!=null && msgObj.has("thinking")?msgObj.get("thinking").getAsString():"";
-                String reason=result.has("done_reason")?result.get("done_reason").getAsString():"";
-                long ms=result.has("total_duration")?result.get("total_duration").getAsLong()/1_000_000L:0L;
-                // If deep thinking consumed the token budget before emitting JSON, synthesize final JSON cleanly from its own thoughts!
-                if(content.isBlank() || !content.contains("{")) {
-                    System.out.println(BOT_NAME+" LONG_THINK ("+THINK_MODEL+") thinking used "+ms+"ms (reason="+reason+"), finalizing JSON from thoughts...");
-                    String notes=thinking.length()>1600?thinking.substring(thinking.length()-1600):thinking;
-                    var req2=requestLongThink(context,null,false,notes);
-                    return HTTP.sendAsync(req2,HttpResponse.BodyHandlers.ofString()).thenApply(r2->{
-                        if(r2.statusCode()!=200) throw new IllegalStateException("Ollama LongThink finalize HTTP "+r2.statusCode());
-                        var res2=JsonParser.parseString(r2.body()).getAsJsonObject();
-                        String c2=res2.has("message")?res2.getAsJsonObject("message").get("content").getAsString():"";
-                        long ms2=res2.has("total_duration")?res2.get("total_duration").getAsLong()/1_000_000L:0L;
-                        var parsed=parsePonder(c2);
-                        System.out.println(BOT_NAME+" LONG_THINK ("+THINK_MODEL+") totalMs="+(ms+ms2)+" project=["+parsed.projectTitle()+
-                            "] build="+(parsed.blueprint()!=null?parsed.blueprint().name:"none")+" next="+parsed.nextAction());
-                        return parsed;
-                    });
-                }
-                var parsed=parsePonder(content);
-                System.out.println(BOT_NAME+" LONG_THINK ("+THINK_MODEL+") ms="+ms+" project=["+parsed.projectTitle()+
-                    "] build="+(parsed.blueprint()!=null?parsed.blueprint().name:"none")+" next="+parsed.nextAction());
-                return CompletableFuture.completedFuture(parsed);
+                long ms1=result.has("total_duration")?result.get("total_duration").getAsLong()/1_000_000L:0L;
+                String combined=(!content.isBlank()?content:thinking);
+                if(combined.length()>2200) combined=combined.substring(combined.length()-2200);
+                var req2=requestLongThink(context,null,false,combined);
+                return HTTP.sendAsync(req2,HttpResponse.BodyHandlers.ofString()).thenApply(r2->{
+                    if(r2.statusCode()!=200) throw new IllegalStateException("Ollama LongThink synthesize HTTP "+r2.statusCode());
+                    var res2=JsonParser.parseString(r2.body()).getAsJsonObject();
+                    String c2=res2.has("message")?res2.getAsJsonObject("message").get("content").getAsString():"";
+                    long ms2=res2.has("total_duration")?res2.get("total_duration").getAsLong()/1_000_000L:0L;
+                    var parsed=parsePonder(c2);
+                    System.out.println(BOT_NAME+" LONG_THINK ("+THINK_MODEL+") ms="+(ms1+ms2)+" (think="+ms1+"ms, json="+ms2+"ms) project=["+parsed.projectTitle()+
+                        "] build="+(parsed.blueprint()!=null?parsed.blueprint().name:"none")+" next="+parsed.nextAction());
+                    return parsed;
+                });
             });
+    }
+
+    /** Stage 1 freeform reflection request: Vision + 2D map + think:true without schema bottleneck. */
+    static HttpRequest requestLongThinkReflect(Map<String,Object> context,byte[] frame) {
+        String sys="You are "+BOT_NAME+", a human-like Minecraft player pausing to ponder. " +
+            "Look at your screenshot, 2D terrainMap, inventory, playerMemory (landmarks, lessons, designBudget), and current mindset. " +
+            "In 150-250 words, reflect honestly on: (1) what you see and what's working or messy, (2) your multi-step project plan, " +
+            "(3) any habits/rules or focus sliders (homeFocus/buildFocus/mineFocus/farmFocus/stationDiscipline) you want to adjust, " +
+            "(4) if on a good dry site, what structure you want to design & build within your designBudget, and (5) your exact nextAction from available.";
+        var system=Map.of("role","system","content",sys);
+        Map<String,Object> user=new LinkedHashMap<>(Map.of("role","user","content",JSON.toJson(context)));
+        if(frame!=null) user.put("images",List.of(Base64.getEncoder().encodeToString(frame)));
+        var options=new LinkedHashMap<String,Object>();
+        options.put("num_ctx",6144);
+        options.put("num_predict",850);
+        options.put("temperature",0.6);
+        options.put("repeat_penalty",1.12);
+        var body=new LinkedHashMap<String,Object>();
+        body.put("model",THINK_MODEL);
+        body.put("stream",false);
+        body.put("think",true);
+        body.put("messages",List.of(system,user));
+        body.put("options",options);
+        return HttpRequest.newBuilder(ENDPOINT)
+            .timeout(Duration.ofSeconds(90))
+            .header("Content-Type","application/json")
+            .POST(HttpRequest.BodyPublishers.ofString(JSON.toJson(body)))
+            .build();
     }
 
     static HttpRequest request(Map<String,Object> context,byte[] frame) {
@@ -363,8 +387,8 @@ final class Mind {
         if(frame!=null) user.put("images",List.of(Base64.getEncoder().encodeToString(frame)));
         var options=new LinkedHashMap<String,Object>();
         options.put("num_ctx",6144);
-        options.put("num_predict",enableThink?2600:900);
-        options.put("temperature",enableThink?0.55:0.35);
+        options.put("num_predict",enableThink?1400:2200);
+        options.put("temperature",enableThink?0.55:0.3);
         options.put("repeat_penalty",1.12);
         var body=new LinkedHashMap<String,Object>();
         body.put("model",THINK_MODEL);

@@ -54,7 +54,7 @@ final class ArchitectSkill implements Skill {
         passSkipped.clear();
         ctx.nav.clear();
         if("scout".equals(mode)) {
-            scoutGoal=findBestInlandSite(ctx.c.world,ctx.c.player.getBlockPos());
+            scoutGoal=findBestReachableInlandSite(ctx);
             ctx.intent(project(),"Searching for flat, dry inland ground for a real base.");
         } else {
             String nm=ctx.mindset!=null && ctx.mindset.activeBuild!=null?ctx.mindset.activeBuild.name:"custom build";
@@ -89,8 +89,17 @@ final class ArchitectSkill implements Skill {
             return Status.SUCCEEDED;
         }
         if(!ctx.nav.active()) {
-            if(++replans>4 || !ctx.nav.plan(ctx.c.world,p.getBlockPos(),q->q.getSquaredDistance(scoutGoal)<=9,scoutGoal,3500,64))
-                return Status.FAILED;
+            boolean planned=ctx.nav.plan(ctx.c.world,p.getBlockPos(),q->q.getSquaredDistance(scoutGoal)<=9,scoutGoal,3500,64);
+            if(!planned) {
+                // Step toward an intermediate waypoint 18m in the direction of the site so dense trees/hills don't fail scouting!
+                Vec3d dir=Vec3d.ofBottomCenter(scoutGoal).subtract(p.getPos());
+                double len=dir.horizontalLength();
+                if(len>16.0) {
+                    var mid=p.getBlockPos().add((int)Math.round(dir.x/len*16.0),0,(int)Math.round(dir.z/len*16.0));
+                    planned=ctx.nav.plan(ctx.c.world,p.getBlockPos(),q->q.getSquaredDistance(mid)<=16,mid,2400,32);
+                }
+            }
+            if(!planned && ++replans>3) return Status.FAILED;
         }
         ctx.label("Scouting flat inland site  |  "+ctx.nav.remaining()+" steps");
         var res=ctx.nav.follow(ctx.c,true);
@@ -471,18 +480,36 @@ final class ArchitectSkill implements Skill {
         return walledSides>=3;
     }
 
+    /** Picks the highest-scoring dry inland site that A* can actually walk to (or current spot if already ideal!). */
+    static BlockPos findBestReachableInlandSite(SkillContext ctx) {
+        var w=ctx.c.world;
+        var origin=ctx.c.player.getBlockPos();
+        var ranked=rankInlandSites(w,origin,3,1,1);
+        if(ranked.isEmpty()) ranked=rankInlandSites(w,origin,6,3,3);
+        if(ranked.isEmpty()) ranked=rankInlandSites(w,origin,10,5,6);
+        for(int i=0;i<Math.min(5,ranked.size());i++) {
+            var cand=ranked.get(i);
+            if(origin.getSquaredDistance(cand)<=9) return cand;
+            var path=Walk.findPath(w,origin,q->q.getSquaredDistance(cand)<=9,cand,ctx.nav.activeBlocked(),2600,56);
+            if(!path.isEmpty()) return cand;
+        }
+        return ranked.isEmpty()?null:ranked.get(0);
+    }
+
     /** Scores surrounding terrain to find the best flat, dry, inland building site away from ocean cliffs & ravines! */
     static BlockPos findBestInlandSite(ClientWorld w,BlockPos origin) {
         if(w==null || origin==null) return null;
-        BlockPos strict=scanSite(w,origin,3,1,1);
-        if(strict!=null) return strict;
-        // Fallback on hilly/forested terrain: pick the flattest dry inland terrace available!
-        return scanSite(w,origin,6,3,3);
+        var strict=rankInlandSites(w,origin,3,1,1);
+        if(!strict.isEmpty()) return strict.get(0);
+        var relaxed=rankInlandSites(w,origin,6,3,3);
+        if(!relaxed.isEmpty()) return relaxed.get(0);
+        var anyDry=rankInlandSites(w,origin,10,5,6);
+        return anyDry.isEmpty()?null:anyDry.get(0);
     }
 
-    private static BlockPos scanSite(ClientWorld w,BlockPos origin,int maxSpread,int maxWater,int maxCliff) {
-        BlockPos best=null;
-        double bestScore=-1e9;
+    private static List<BlockPos> rankInlandSites(ClientWorld w,BlockPos origin,int maxSpread,int maxWater,int maxCliff) {
+        record Scored(BlockPos pos,double score) {}
+        var list=new ArrayList<Scored>();
         for(int dx=-48;dx<=48;dx+=6) {
             for(int dz=-48;dz<=48;dz+=6) {
                 int x=origin.getX()+dx, z=origin.getZ()+dz;
@@ -517,10 +544,11 @@ final class ArchitectSkill implements Skill {
                 double dist=Math.sqrt(dx*dx+dz*dz);
                 double score=100.0 - spread*22.0 - waterCount*35.0 - cliffCount*30.0 + grassCount*2.5 - dist*0.35;
                 if(biome.contains("plains") || biome.contains("meadow") || biome.contains("forest") || biome.contains("birch")) score+=20.0;
-                if(score>bestScore) { bestScore=score; best=cand; }
+                list.add(new Scored(cand,score));
             }
         }
-        return best;
+        list.sort((a,b)->Double.compare(b.score(),a.score()));
+        return list.stream().map(Scored::pos).toList();
     }
 
     /** Generates a compact 11x11 top-down ASCII map (4-block stride = 44x44m, N=top, W=left) for Long Think spatial awareness! */

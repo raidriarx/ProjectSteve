@@ -4,7 +4,45 @@ import java.nio.file.*;
 import java.util.*;
 
 final class BrainTestExperience {
+    static void testRecipes() {
+        var graph=new RecipePriorities();
+        var alloy=List.of("mod:alloy");
+        var sticks=List.of("stick");
+        var handle=List.of("stick","mod:stick");
+        graph.add(new RecipePriorities.Recipe("mod:pick",List.of(alloy,alloy,alloy,sticks,handle),3,0,true));
+        graph.add(new RecipePriorities.Recipe("mod:window",List.of(List.of("mod:glass")),0,0,false));
+        graph.add(new RecipePriorities.Recipe("mod:glass",List.of(List.of("mod:window")),0,0,false));
+        graph.smeltInputs.put("mod:alloy",List.of("mod:raw"));
+        var bag=Map.of("mod:alloy",2,"stick",1,"mod:stick",1);
+        var actions=List.of("smelt:mod:raw","move:camp");
+        var plan=graph.nearestUpgrade(2,bag,Set.of(),actions);
+        assert plan.output().equals("mod:pick") && plan.table();
+        assert plan.missing()==1 && plan.held()==4;
+        assert plan.deficits().equals(Map.of("mod:alloy",1));
+        assert graph.next("mod:pick",bag,actions).equals("smelt:mod:raw");
+        assert graph.next("mod:window",bag,actions)==null;
+        assert graph.next("mod:window",bag,List.of("craft:mod:glass")).equals("craft:mod:glass");
+        assert graph.nearestUpgrade(3,bag,Set.of(),actions)==null;
+        assert graph.nearestUpgrade(2,bag,Set.of("mod:pick"),actions)==null;
+        assert graph.nearestUpgrade(1,Map.of("stick",3),Set.of(),List.of("move:camp"))==null;
+        System.out.println("Recipe dependencies and resource allocation passed");
+    }
+
     static void run() throws Exception {
+        testRecipes();
+        var progress=new ProjectProgress();
+        for(int i=0;i<8;i++) progress.finished(i%2==0?"craft:stick":"gather:logs");
+        assert progress.repetitive().size()==2;
+        progress.construction("Lodge","24,74,-15",3,27);
+        assert progress.repetitive().isEmpty() && progress.attempts==0;
+        progress.finished("build:work");
+        progress.construction("Lodge","24,74,-15",3,27);
+        assert progress.attempts==1;
+        progress.construction("Lodge","24,74,-15",27,27);
+        assert progress.achievements.getFirst().startsWith("finished Lodge");
+        var palette=ProjectProgress.palette(Map.of("pack:log",4,"stone",9),Map.of("pack:log","3 pack:plank"));
+        assert palette.get("blocksCarried").equals(Map.of("pack:log",4,"stone",9));
+        assert palette.get("conversionPerLog").equals(Map.of("pack:log","3 pack:plank"));
         Path file=Files.createTempDirectory("experience-test").resolve("memory.json");
         try {
             var home=new ExperienceBook.Point("overworld",5,64,-8);

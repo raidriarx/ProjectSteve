@@ -16,6 +16,8 @@ final class ProjectAdvisor {
 
     ProjectAdvisor(ExperienceBook book,Situation s,List<String> allowed) {
         this.book=book; this.s=s; this.allowed=allowed;
+        if(s.tier>book.peakTier) book.progress.milestone("pick tier "+s.tier);
+        if(s.armor>book.peakArmor) book.progress.milestone("armor "+s.armor);
         book.peakTier=Math.max(book.peakTier,s.tier);
         book.peakArmor=Math.max(book.peakArmor,s.armor);
         if(s.tier<book.peakTier || s.armor<book.peakArmor)
@@ -46,11 +48,32 @@ final class ProjectAdvisor {
         } else if(newTier>s.tier) offer(action,92,"upgrade harvest tier "+s.tier+" to "+newTier);
         else if(protection>0) offer(action,Math.min(91,82+protection),"improve protection");
     }
+    void upgrade(RecipePriorities.Need goal,String next) {
+        var plan=new LinkedHashMap<String,Object>();
+        plan.put("candidate",goal.output());
+        if(goal.table()) plan.put("needsTable",true);
+        if(!goal.deficits().isEmpty()) plan.put("missingForRoute",goal.deficits());
+        report.put("gear",plan);
+        goal.reserved().entrySet().stream().max(Map.Entry.comparingByValue()).ifPresent(e->
+            reserve(e.getKey(),e.getValue(),e.getValue()+goal.deficits().getOrDefault(e.getKey(),0),goal.output()));
+        if(next!=null) offer(next,goal.tier()>s.tier?89:76,"toward "+goal.output());
+        else if(goal.table() && goal.missing()==0) {
+            offer("place:crafting_table",87,"workbench for "+goal.output());
+            offer("craft:crafting_table",85,"workbench for "+goal.output());
+        }
+    }
     void reserve(String resource,int held,int cost,String goal) {
         if(cost<=0 || held<=0) return;
         report.put("reserve",Math.min(cost,held)+"/"+cost+" "+resource+" for "+goal);
     }
     Map<String,Object> plan(String friend,boolean ponder) {
+        book.progress.describe(report,ponder);
+        var repeat=book.progress.repetitive();
+        if(s.tier<=1) {
+            report.put("harvest",s.tier==0?"a wooden pick can collect stone":"can collect stone now; need tier 2 for iron");
+            if(s.tier==1) offer("gather:stone",74,"stone for a stronger pick");
+        }
+        if(book.progress.attempts>=8 && !repeat.isEmpty()) offer("ponder",69,"reconsider repetitive work");
         var danger=book.danger(s.here,s.day);
         danger.ifPresent(r->report.put("risk",r.deaths()+" recent deaths near "+r.at().coords()));
         var bond=book.friends.get(friend);
@@ -94,6 +117,9 @@ final class ProjectAdvisor {
             int score=step.score;
             if(!safety) {
                 score+=book.interests.getOrDefault(a.split(":",2)[0],0);
+                if(repeat.contains(a) && score<70 && (a.startsWith("craft:") || a.startsWith("gather:"))) {
+                    score-=45; cautions.add(a+" repeated; check stock against project needs");
+                }
                 if(learned<=-2) { score-=95; cautions.add(a+" failed repeatedly here"); }
                 if(a.equals("move:death_loot") && danger.isPresent() && vulnerable) {
                     score-=90; cautions.add("unsafe loot recovery");

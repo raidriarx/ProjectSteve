@@ -26,6 +26,7 @@ final class ExperienceBook {
     final List<Danger> risks=new ArrayList<>();
     final Map<String,Bond> friends=new LinkedHashMap<>();
     final Map<String,Integer> interests=new LinkedHashMap<>();
+    final ProjectProgress progress=new ProjectProgress();
     int peakTier,peakArmor;
     String project="",phase="";
     long sinceDay;
@@ -84,6 +85,7 @@ final class ExperienceBook {
     }
     void result(Point here,String action,boolean ok,long day) {
         if(action==null || action.isBlank() || action.equals("rest") || action.equals("continue")) return;
+        progress.finished(action);
         int score=experience(here,action,day);
         lessons.removeIf(l->l.cell.equals(here.cell()) && l.action.equals(action));
         lessons.addFirst(new Lesson(here.cell(),action,ok?Math.min(3,Math.max(0,score)+1):

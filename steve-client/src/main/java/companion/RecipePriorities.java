@@ -1,0 +1,78 @@
+package companion;
+
+import java.util.*;
+
+/** Bounded backward planning. Ingredient slots consume inventory once, including tag alternatives.
+ * A hint describes one recipe batch; it never grants a craft or bypasses live feasibility checks. */
+final class RecipePriorities {
+    record Recipe(String output,List<List<String>> slots,int tier,int armor,boolean table) {}
+    record Need(String output,int tier,int armor,int held,int missing,Map<String,Integer> reserved,
+                Map<String,Integer> deficits,boolean table) {}
+    final Map<String,List<Recipe>> recipes=new HashMap<>();
+    final List<Recipe> gear=new ArrayList<>();
+    final Map<String,List<String>> smeltInputs=new HashMap<>();
+    final Set<String> logs=new HashSet<>(), stone=new HashSet<>();
+
+    void add(Recipe recipe) {
+        if(recipe.slots.isEmpty() || recipe.slots.stream().anyMatch(List::isEmpty)) return;
+        recipes.computeIfAbsent(recipe.output,k->new ArrayList<>()).add(recipe);
+        if(recipe.tier>0 || recipe.armor>0) gear.add(recipe);
+    }
+    Need estimate(Recipe r,Map<String,Integer> bag) {
+        var used=new LinkedHashMap<String,Integer>();
+        var shortfall=new LinkedHashMap<String,Integer>();
+        int held=0;
+        for(var slot:r.slots) {
+            String best=slot.getFirst();
+            int bestCount=-1;
+            for(String option:slot) {
+                int remaining=bag.getOrDefault(option,0)-used.getOrDefault(option,0);
+                if(remaining>bestCount) {bestCount=remaining;best=option;}
+            }
+            if(bestCount>0) {used.merge(best,1,Integer::sum);held++;}
+            else shortfall.merge(best,1,Integer::sum);
+        }
+        return new Need(r.output,r.tier,r.armor,held,r.slots.size()-held,used,shortfall,r.table);
+    }
+    Need nearestUpgrade(int tier,Map<String,Integer> bag,Set<String> dominated,List<String> available) {
+        Need best=null;
+        int score=Integer.MIN_VALUE;
+        for(var recipe:gear) {
+            if(recipe.tier<=tier && recipe.armor==0 || dominated.contains(recipe.output)) continue;
+            var n=estimate(recipe,bag);
+            boolean now=available.contains("craft:"+n.output);
+            boolean hasMaterial=n.reserved.keySet().stream().anyMatch(id->!id.equals("stick"));
+            boolean smelt=n.deficits.keySet().stream().anyMatch(id->canSmelt(id,available)!=null);
+            if(!now && !hasMaterial && !smelt) continue;
+            int value=(now?1000:0)+(smelt?35:0)+(n.tier>tier?60:0)+10*n.held/recipe.slots.size()
+                -n.missing*9 + Math.min(8,n.armor)+Math.min(4,n.tier);
+            if(value>score) { score=value; best=n; }
+        }
+        return best;
+    }
+    private String canSmelt(String out,List<String> allowed) {
+        for(String input:smeltInputs.getOrDefault(out,List.of()))
+            if(allowed.contains("smelt:"+input)) return "smelt:"+input;
+        return null;
+    }
+    String next(String out,Map<String,Integer> bag,List<String> allowed) {
+        var queue=new ArrayDeque<String>();
+        var visited=new HashSet<String>();
+        queue.add(out);
+        while(!queue.isEmpty() && visited.size()<24) {
+            String id=queue.removeFirst();
+            if(!visited.add(id)) continue;
+            if(allowed.contains("craft:"+id)) return "craft:"+id;
+            String smelt=canSmelt(id,allowed);
+            if(smelt!=null) return smelt;
+            String gather="gather:"+(logs.contains(id)?"logs":stone.contains(id)?"stone":id);
+            if(allowed.contains(gather)) return gather;
+            // Explore the cheapest known variants before deeper intermediates. Avoid recycling loops.
+            recipes.getOrDefault(id,List.of()).stream().limit(12).map(r->estimate(r,bag))
+                .filter(n->n.deficits.keySet().stream().noneMatch(visited::contains))
+                .sorted(Comparator.comparingInt(Need::missing)).limit(2)
+                .forEach(n->queue.addAll(n.deficits.keySet()));
+        }
+        return null;
+    }
+}

@@ -16,6 +16,10 @@ final class PlayerMemoryBridge {
     private boolean together,playing;
     private final Map<BlockPos,Map<String,Integer>> snapshots=new HashMap<>();
     private String dimension="";
+    private RecipePriorities index;
+    private final Map<String,String> planks=new HashMap<>();
+    private Object recipeManager;
+    private final Map<String,Item> equipment=new HashMap<>();
 
     void open(Brain brain) {
         close();
@@ -27,7 +31,7 @@ final class PlayerMemoryBridge {
     }
     void close() {
         if(book!=null) book.save(file);
-        book=null;
+        book=null; index=null; recipeManager=null; equipment.clear();
     }
     private static ExperienceBook.Point point(MinecraftClient c,BlockPos pos) {
         return new ExperienceBook.Point(c.world.getRegistryKey().getValue().toString(),pos.getX(),pos.getY(),pos.getZ());
@@ -96,25 +100,66 @@ final class PlayerMemoryBridge {
         var id=Registries.ITEM.getId(item);
         return id.getNamespace().equals("minecraft")?id.getPath():id.toString();
     }
-    private static void materials(MinecraftClient c,Map<String,Object> context,ProjectAdvisor advisor,List<String> allowed) {
-        if(!(context.get("mindset") instanceof Map<?,?> m) || !(m.get("activeBuild") instanceof Map<?,?> build) ||
-           !(build.get("missingMaterials") instanceof Map<?,?> missing)) return;
-        int checked=0;
-        for(var e:missing.entrySet()) {
-            if(!(e.getValue() instanceof Number n) || n.intValue()<=0) continue;
-            String need=e.getKey().toString();
-            String next=null;
-            if(!allowed.contains("craft:"+need) && checked++<2) {
-                var item=RecipeEngine.resolveItem(c,need);
-                if(item!=null && id(item).equals(need)) {
-                    var sub=RecipeEngine.findNextCraftStep(c,item);
-                    if(sub!=null) next="craft:"+id(sub.output());
+    private void indexRecipes(MinecraftClient c) {
+        var manager=c.world.getRecipeManager();
+        if(manager==recipeManager && index!=null) return;
+        var idx=new RecipePriorities();
+        planks.clear();
+        idx.stone.addAll(List.of("cobblestone","cobbled_deepslate"));
+        var registry=c.world.getRegistryManager();
+        equipment.clear();
+        for(var entry:manager.listAllOfType(net.minecraft.recipe.RecipeType.CRAFTING)) {
+            var r=entry.value();
+            var out=r.getResult(registry);
+            if(out.isEmpty() || r.getIngredients().size()>9) continue;
+            var slots=new ArrayList<List<String>>();
+            for(var ing:r.getIngredients()) {
+                if(ing.isEmpty()) continue;
+                var alternatives=new ArrayList<String>();
+                for(var st:ing.getMatchingStacks()) {
+                    String key=id(st.getItem());
+                    if(st.isIn(net.minecraft.registry.tag.ItemTags.LOGS)) idx.logs.add(key);
+                    alternatives.add(key);
                 }
+                slots.add(alternatives);
             }
-            advisor.material(need,n.intValue(),next);
+            slots.sort(Comparator.comparingInt(List::size));
+            String target=id(out.getItem());
+            if(slots.size()==1 && out.isIn(net.minecraft.registry.tag.ItemTags.PLANKS))
+                for(var log:slots.getFirst()) if(idx.logs.contains(log)) planks.put(log,out.getCount()+" "+target);
+            int tier=out.getItem() instanceof PickaxeItem?RecipeEngine.harvestTier(out):0;
+            int armor=out.getItem() instanceof ArmorItem a?a.getProtection():0;
+            if(tier>0 || armor>0) equipment.put(target,out.getItem());
+            idx.add(new RecipePriorities.Recipe(target,slots,tier,armor,!r.fits(2,2)));
         }
+        for(var entry:manager.listAllOfType(net.minecraft.recipe.RecipeType.SMELTING)) {
+            var r=entry.value();
+            var out=r.getResult(registry);
+            if(out.isEmpty()) continue;
+            for(var ing:r.getIngredients()) for(var st:ing.getMatchingStacks())
+                idx.smeltInputs.computeIfAbsent(id(out.getItem()),k->new ArrayList<>()).add(id(st.getItem()));
+        }
+        index=idx;
+        recipeManager=manager;
     }
-    private static void equipment(MinecraftClient c,List<String> allowed,ProjectAdvisor advisor,int tier) {
+    private void dependencies(MinecraftClient c,Map<String,Object> context,ProjectAdvisor advisor,List<String> allowed,int tier) {
+        indexRecipes(c);
+        var bag=new HashMap<String,Integer>();
+        for(var item:c.player.getInventory().main)
+            if(!item.isEmpty()) bag.merge(id(item.getItem()),item.getCount(),Integer::sum);
+        if(context.get("mindset") instanceof Map<?,?> m && m.get("activeBuild") instanceof Map<?,?> build &&
+            build.get("missingMaterials") instanceof Map<?,?> missing) {
+            int checked=0;
+            for(var e:missing.entrySet()) {
+                if(!(e.getValue() instanceof Number n) || n.intValue()<=0) continue;
+                String need=e.getKey().toString();
+                advisor.material(need,n.intValue(),checked++<6?index.next(need,bag,allowed):null);
+            }
+        }
+        var dominated=new HashSet<String>();
+        equipment.forEach((key,item)->{
+            if(RecipeEngine.isDominatedEquipment(c.player,item.getDefaultStack())) dominated.add(key);
+        });
         for(String action:allowed) {
             if(!action.startsWith("craft:")) continue;
             var item=RecipeEngine.resolveItem(c,action.substring(6));
@@ -123,23 +168,9 @@ final class PlayerMemoryBridge {
             advisor.gear(action,item instanceof PickaxeItem?RecipeEngine.harvestTier(stack):0,
                 item instanceof ArmorItem armor?armor.getProtection():0,RecipeEngine.isDominatedEquipment(c.player,stack));
         }
-        // Only reserve iron if the current pack actually uses it in this upgrade.
-        if(tier>=3) return;
-        int iron=c.player.getInventory().count(Items.IRON_INGOT);
-        if(iron==0 && !allowed.contains("smelt:raw_iron")) return;
-        for(var entry:c.world.getRecipeManager().listAllOfType(net.minecraft.recipe.RecipeType.CRAFTING)) {
-            var recipe=entry.value();
-            if(!recipe.getResult(c.world.getRegistryManager()).isOf(Items.IRON_PICKAXE)) continue;
-            int cost=(int)recipe.getIngredients().stream().filter(i->i.test(Items.IRON_INGOT.getDefaultStack())).count();
-            if(cost==0) continue;
-            advisor.reserve("iron_ingot",iron,cost,"iron_pickaxe");
-            if(iron<cost) advisor.offer("smelt:raw_iron",88,"prepare harvest upgrade");
-            else if(!allowed.contains("craft:iron_pickaxe")) {
-                var next=RecipeEngine.findNextCraftStep(c,Items.IRON_PICKAXE);
-                if(next!=null) advisor.offer("craft:"+id(next.output()),89,"prepare harvest upgrade");
-            }
-            break;
-        }
+        var goal=index.nearestUpgrade(tier,bag,dominated,allowed);
+        if(goal==null) return;
+        advisor.upgrade(goal,index.next(goal.output(),bag,allowed));
     }
     void enrich(MinecraftClient c,Map<String,Object> context,List<String> allowed,Brain b,SkillRunner skills,Mindset mindset) {
         if(!ready(c) || skills==null || !(context.get("self") instanceof Map<?,?> self)) return;
@@ -157,9 +188,27 @@ final class PlayerMemoryBridge {
             Boolean.TRUE.equals(self.get("shield")),Set.of("sunset","night").contains(String.valueOf(self.get("phase"))),
             b.boredom,b.social,b.seconds<b.quietUntil,Boolean.TRUE.equals(context.get("addressed")));
         var advisor=new ProjectAdvisor(book,s,allowed);
-        materials(c,context,advisor,allowed);
-        equipment(c,allowed,advisor,s.tier());
+        dependencies(c,context,advisor,allowed,s.tier());
         var report=advisor.plan("rxdr",context.containsKey("terrainMap"));
+        if(mindset!=null && mindset.hasScoutedSite) {
+            String site=mindset.siteX+","+mindset.siteY+","+mindset.siteZ;
+            if(!site.equals(book.progress.lastSite)) {
+                book.progress.lastSite=site;
+                book.progress.milestone("scouted "+site);
+            }
+        }
+        if(context.get("mindset") instanceof Map<?,?> state && state.get("activeBuild") instanceof Map<?,?> build &&
+           build.get("progress") instanceof String text) {
+            var counts=java.util.regex.Pattern.compile("^(\\d+)/(\\d+)").matcher(text);
+            if(counts.find()) book.progress.construction(String.valueOf(build.get("name")),String.valueOf(build.get("anchor")),
+                Integer.parseInt(counts.group(1)),Integer.parseInt(counts.group(2)));
+        }
+        if(context.containsKey("terrainMap")) {
+            var blocks=new HashMap<String,Integer>();
+            for(var st:c.player.getInventory().main)
+                if(st.getItem() instanceof BlockItem) blocks.merge(id(st.getItem()),st.getCount(),Integer::sum);
+            if(!blocks.isEmpty()) report.put("designBudget",ProjectProgress.palette(blocks,planks));
+        }
         context.put("playerMemory",report);
         if(b.seconds-lastSave>=30) {
             book.save(file);
