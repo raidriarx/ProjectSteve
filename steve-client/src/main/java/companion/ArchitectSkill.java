@@ -354,21 +354,23 @@ final class ArchitectSkill implements Skill {
         if(ctx==null || ctx.c.world==null || bp==null || !bp.valid())
             return new BuildReport(0,0,0,false,Map.of());
         var w=ctx.c.world;
-        // Snap unstarted floating blueprints (e.g. legacy treetop siteY=80 over Y=72 ground) onto real terrain ground!
+        // Snap unstarted floating OR corrupted (<55, e.g. -64) blueprints onto real loaded terrain ground!
         int midX=bp.anchorX+bp.widthX()/2, midZ=bp.anchorZ+bp.depthZ()/2;
         if(bp.hasAnchor && w.isChunkLoaded(new BlockPos(midX,64,midZ))) {
             int groundY=terrainGroundY(w,midX,midZ);
-            if(bp.anchorY>groundY+1) {
+            if(groundY>=55 && groundY<=140 && (bp.anchorY>groundY+1 || bp.anchorY<55)) {
                 boolean anyPlaced=false;
-                for(int dx=0;dx<bp.widthX() && !anyPlaced;dx++) {
-                    for(int dz=0;dz<bp.depthZ() && !anyPlaced;dz++) {
-                        var st=w.getBlockState(new BlockPos(bp.anchorX+dx,bp.anchorY,bp.anchorZ+dz));
-                        if(!st.isAir() && !st.isReplaceable() && !st.isIn(BlockTags.LEAVES)) anyPlaced=true;
+                if(bp.anchorY>=55) {
+                    for(int dx=0;dx<bp.widthX() && !anyPlaced;dx++) {
+                        for(int dz=0;dz<bp.depthZ() && !anyPlaced;dz++) {
+                            var st=w.getBlockState(new BlockPos(bp.anchorX+dx,bp.anchorY,bp.anchorZ+dz));
+                            if(!st.isAir() && !st.isReplaceable() && !st.isIn(BlockTags.LEAVES)) anyPlaced=true;
+                        }
                     }
                 }
                 if(!anyPlaced) {
                     bp.anchorY=groundY;
-                    if(ctx.mindset!=null && ctx.mindset.hasScoutedSite && ctx.mindset.siteY>groundY+1) {
+                    if(ctx.mindset!=null && ctx.mindset.hasScoutedSite && (ctx.mindset.siteY>groundY+1 || ctx.mindset.siteY<55)) {
                         ctx.mindset.siteY=groundY;
                     }
                     if(ctx.mindset!=null) ctx.mindset.save();
@@ -532,14 +534,26 @@ final class ArchitectSkill implements Skill {
         return walledSides>=3;
     }
 
-    /** Finds true terrain ground Y under tree trunks/leaves so forest floors aren't rejected as leaf blocks! */
+    /** Finds true terrain ground Y under tree trunks/leaves; returns -999 if client chunk heightmap isn't populated yet! */
     private static int terrainGroundY(ClientWorld w,int x,int z) {
         int y=w.getTopY(Heightmap.Type.MOTION_BLOCKING_NO_LEAVES,x,z);
-        for(int i=0;i<16 && y>50;i++) {
+        if(y<55) {
+            // Fallback direct downward column scan when heightmap hasn't initialized yet
+            for(int cy=135;cy>=55;cy--) {
+                var st=w.getBlockState(new BlockPos(x,cy,z));
+                if(!st.isAir() && !st.isReplaceable() && !st.isIn(BlockTags.LOGS) && !st.isIn(BlockTags.LEAVES)) {
+                    return cy+1;
+                }
+            }
+            return -999;
+        }
+        for(int i=0;i<24 && y>55;i++) {
             var below=w.getBlockState(new BlockPos(x,y-1,z));
             if(below.isAir() || below.isReplaceable() || below.isIn(BlockTags.LOGS) || below.isIn(BlockTags.LEAVES)) y--;
             else break;
         }
+        var floor=w.getBlockState(new BlockPos(x,y-1,z));
+        if(floor.isAir() || floor.isReplaceable() || floor.isIn(BlockTags.LOGS) || floor.isIn(BlockTags.LEAVES)) return -999;
         return y;
     }
 
