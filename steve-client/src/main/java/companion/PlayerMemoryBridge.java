@@ -310,7 +310,7 @@ final class PlayerMemoryBridge {
     private static String skillsGoal(Map<String,Object> context) {
         return context.get("goal") instanceof Map<?,?> m?Objects.toString(m.get("text"),""):"";
     }
-    private void dependencies(MinecraftClient c,Map<String,Object> context,ProjectAdvisor advisor,List<String> allowed,int tier) {
+    private void dependencies(MinecraftClient c,Map<String,Object> context,ProjectAdvisor advisor,List<String> allowed,int tier,SkillRunner skills) {
         indexRecipes(c);
         var bag=new HashMap<String,Integer>();
         for(var item:c.player.getInventory().main)
@@ -363,7 +363,8 @@ final class PlayerMemoryBridge {
         int rawFood=RecipeEngine.countSmeltableFood(c);
         int foodLvl=c.player.getHungerManager().getFoodLevel();
         String dim=c.world.getRegistryKey().getValue().toString();
-        boolean knownBed=localBed || book.places.stream().anyMatch(l->"bed".equals(l.type()) && dim.equals(l.at().dimension()));
+        boolean knownBed=localBed || (skills!=null && skills.ctx.bed!=null && "minecraft:overworld".equals(dim)) ||
+            book.places.stream().anyMatch(l->"bed".equals(l.type()) && dim.equals(l.at().dimension()));
         boolean ownsBed=knownBed || index.beds.stream().anyMatch(bag::containsKey);
         var bedRoute=ownsBed?null:index.bed(bag);
         if(safeNutrition<12) {
@@ -433,6 +434,22 @@ final class PlayerMemoryBridge {
             if(allowed.contains("craft:"+goal.output())) prereqs.add("craft:"+goal.output());
             String nextDep=index.next(goal.output(),bag,allowed);
             if(nextDep!=null && !prereqs.contains(nextDep)) prereqs.add(nextDep);
+            // If deep mining is needed for ore and torches < 4, include torch preparation right in the prerequisite chain!
+            int torches=bag.getOrDefault("torch",0);
+            if(prereqs.isEmpty() && torches<4 && missing>0) {
+                if(allowed.contains("craft:torch")) prereqs.add("craft:torch");
+                else if(allowed.contains("gather:coal_ore")) prereqs.add("gather:coal_ore");
+                else if(allowed.contains("smelt:collect")) prereqs.add("smelt:collect");
+                else {
+                    allowed.stream().filter(a->a.startsWith("smelt:") && a.endsWith("_log")).findFirst().ifPresent(prereqs::add);
+                }
+            }
+            if(prereqs.isEmpty() && torches>=4) {
+                if(allowed.contains("mine:vein")) prereqs.add("mine:vein");
+                else if(allowed.contains("mine:descend") && c.player.getBlockY()>40) prereqs.add("mine:descend");
+                else if(allowed.contains("mine:branch")) prereqs.add("mine:branch");
+                else if(allowed.contains("mine:descend")) prereqs.add("mine:descend");
+            }
             String exactNext=prereqs.isEmpty()?"":prereqs.getFirst();
             var viable=new ArrayList<String>();
             if(!exactNext.isEmpty()) viable.add(ProjectProgress.approachOf(exactNext));
@@ -468,7 +485,7 @@ final class PlayerMemoryBridge {
             Boolean.TRUE.equals(self.get("shield")),Set.of("sunset","night").contains(String.valueOf(self.get("phase"))),
             b.boredom,b.social,b.seconds<b.quietUntil,Boolean.TRUE.equals(context.get("addressed")));
         var advisor=new ProjectAdvisor(book,s,allowed);
-        dependencies(c,context,advisor,allowed,s.tier());
+        dependencies(c,context,advisor,allowed,s.tier(),skills);
         boolean newSite=site!=null && site.distance(here)<=16*16;
         if(mindset==null || mindset.activeBuild==null) {
             for(var place:book.nearby(here)) {

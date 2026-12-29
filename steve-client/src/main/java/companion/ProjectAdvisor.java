@@ -115,7 +115,10 @@ final class ProjectAdvisor {
                 int curScore=cur!=null?cur.score:0;
                 options.put(a,new Step(a,Math.min(curScore,40),"carried inputs suffice; do "+obj.nextAction+" first"));
             } else if(!obj.approach.isEmpty() && app.equals(obj.approach)) {
-                offer(a,109,"active strategy ("+obj.approach+") for "+obj.label);
+                // For general "explore" strategy, boost move:explore cleanly without biasing forever toward move:north!
+                if(!"explore".equals(obj.approach) || "move:explore".equals(a)) {
+                    offer(a,109,"active strategy ("+obj.approach+") for "+obj.label);
+                }
             } else if(readyLocalApproach && "explore".equals(app)) {
                 // When a direct ready approach (smelt/craft/place/farm/hunt) is available right here, discourage wandering away!
                 var cur=options.get(a);

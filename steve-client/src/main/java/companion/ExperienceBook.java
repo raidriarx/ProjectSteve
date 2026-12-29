@@ -154,7 +154,15 @@ final class ExperienceBook {
         // An unopened container is unknown. Never manufacture a new inventory snapshot.
         var stock=contents!=null ? Map.copyOf(contents) : previous.map(Landmark::contents).orElse(Map.of());
         places.addFirst(new Landmark(type,at,day,stock));
-        if(places.size()>96) unstable.remove(places.removeLast().at);
+        if(places.size()>96) {
+            // Preserve durable home & bed landmarks when evicting oldest field stations.
+            int evict=places.size()-1;
+            for(int i=places.size()-1;i>=0;i--) {
+                String t=places.get(i).type();
+                if(!"bed".equals(t) && !"home".equals(t)) { evict=i; break; }
+            }
+            unstable.remove(places.remove(evict).at);
+        }
     }
     List<Landmark> nearby(Point here) {
         return places.stream().filter(l->here.dimension.equals(l.at.dimension) && !unstable.contains(l.at))

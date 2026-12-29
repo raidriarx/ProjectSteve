@@ -853,11 +853,15 @@ final class Skills {
                 }
                 if(goalPos==null) {
                     double a;
-                    if(continuingExpedition) {
+                    var camp=ctx.campAnchor();
+                    if(camp!=null && p.getSquaredDistance(camp)>240*240) {
+                        // Far from home (>240m): arc gently back toward the home valley instead of marching 800m out into open ocean!
+                        double toward=Math.atan2(camp.getZ()-p.getZ(),camp.getX()-p.getX());
+                        a=toward+(Math.random()-0.5)*1.4;
+                    } else if(continuingExpedition) {
                         a=ctx.lastExploreAngle+(Math.random()-0.5)*0.65;
                     } else {
                         // Bias initial expedition away from camp so we explore genuinely new ground!
-                        var camp=ctx.campAnchor();
                         if(camp!=null && p.getSquaredDistance(camp)>16*16) {
                             double away=Math.atan2(p.getZ()-camp.getZ(),p.getX()-camp.getX());
                             a=away+(Math.random()-0.5)*1.4;
