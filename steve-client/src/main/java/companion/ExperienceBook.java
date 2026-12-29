@@ -94,6 +94,22 @@ final class ExperienceBook {
         camps.put(dim,current);
         return current;
     }
+    // Screen known alternatives before the navigator spends time finding an actual path.
+    Point selectTable(Point here,Point current,int radius,java.util.function.Predicate<Point> usable) {
+        Point best=null;
+        double cost=Double.POSITIVE_INFINITY;
+        var candidates=new LinkedHashSet<Point>();
+        if(current!=null) candidates.add(current);
+        for(var place:places) if(place.type.equals("table")) candidates.add(place.at);
+        for(Point point:candidates) {
+            long squared=point.distance(here);
+            if(squared>(long)radius*radius || !usable.test(point)) continue;
+            double score=Math.sqrt(squared)+3*Math.abs(here.y-point.y);
+            if(point.equals(current)) score-=4;
+            if(score<cost) { cost=score; best=point; }
+        }
+        return best;
+    }
     void death(Point here,long day) {
         var prior=risks.stream().filter(r->r.at.distance(here)<=24*24).findFirst();
         prior.ifPresent(risks::remove);
@@ -141,8 +157,8 @@ final class ExperienceBook {
         }
         String candidate=report.get("gear") instanceof Map<?,?> gear?Objects.toString(gear.get("candidate"),""):"";
         var replace=relevant.stream().filter(id->bag.getOrDefault(id,0)==0)
-            .filter(id->query.contains(id) || candidate.equals(id) || actions.contains("craft:"+id)
-                || (id.endsWith("_pickaxe") && report.containsKey("previousBest")))
+            .filter(id->candidate.equals(id) || (id.endsWith("_pickaxe") &&
+                (query.contains(id) || candidate.isEmpty() && report.containsKey("previousBest"))))
             .limit(3).toList();
         for(String a:actions) if(a.startsWith("craft:") && crafts.containsKey(a.substring(6))) relevant.add(a.substring(6));
         var ids=new ArrayList<>(crafts.keySet());

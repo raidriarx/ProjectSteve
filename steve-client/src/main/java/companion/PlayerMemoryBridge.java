@@ -72,6 +72,17 @@ final class PlayerMemoryBridge {
         }
         book.see(type,point(ctx.c,pos),day(ctx.c),stock);
     }
+    BlockPos workbench(SkillContext ctx,int radius) {
+        var c=ctx.c;
+        if(!ready(c)) return null;
+        var here=point(c,c.player.getBlockPos());
+        var best=book.selectTable(here,ctx.table==null?null:point(c,ctx.table),radius,p->{
+            var pos=new BlockPos(p.x(),p.y(),p.z());
+            return c.world.isChunkLoaded(pos) && ctx.isLocallyAccessible(pos,radius)
+                && matches("table",c.world.getBlockState(pos));
+        });
+        return best==null?null:new BlockPos(best.x(),best.y(),best.z());
+    }
     BlockPos camp(MinecraftClient c) {
         if(!ready(c)) return null;
         var p=book.camps.get(c.world.getRegistryKey().getValue().toString());
@@ -243,7 +254,28 @@ final class PlayerMemoryBridge {
         for(var st:c.player.getInventory().main)
             if(!st.isEmpty()) inventory.merge(id(st.getItem()),st.getCount(),Integer::sum);
         String focus=book.phase+" "+b.memory.getProperty("goal","")+" "+context.get("event")+" "+context.get("goal");
+        for(var equipped:c.player.getInventory().armor)
+            if(!equipped.isEmpty()) inventory.merge(id(equipped.getItem()),equipped.getCount(),Integer::sum);
         book.recall(report,inventory,allowed,focus,context.containsKey("terrainMap"));
+        if(focus.toLowerCase(Locale.ROOT).contains("smelt") || allowed.stream().anyMatch(a->a.startsWith("smelt:"))) {
+            var inputs=new ArrayList<String>();
+            var fuel=new LinkedHashSet<String>();
+            for(var st:c.player.getInventory().main)
+                if(RecipeEngine.fuelBurnTime(st)>0) fuel.add(id(st.getItem()));
+            for(var e:index.smeltInputs.entrySet()) {
+                for(String source:e.getValue()) if(inventory.containsKey(source) && inputs.size()<3)
+                    inputs.add(source+" -> "+e.getKey());
+                if(inputs.size()>=3) break;
+            }
+            var furnace=new LinkedHashMap<String,Object>();
+            furnace.put("carriedFuel",fuel.stream().limit(3).toList());
+            furnace.put("recipesUsingBag",inputs);
+            if(focus.toLowerCase(Locale.ROOT).contains("coal") &&
+               RecipeEngine.fuelBurnTime(Items.COAL.getDefaultStack())>0 &&
+               index.smeltInputs.values().stream().noneMatch(list->list.contains("coal")))
+                furnace.put("fact","Coal burns directly as fuel. No smelting recipe takes coal as input.");
+            report.put("furnace",furnace);
+        }
         context.put("playerMemory",report);
         if(b.seconds-lastSave>=30) {
             book.save(file);

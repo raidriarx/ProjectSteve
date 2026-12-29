@@ -30,6 +30,17 @@ final class BrainTestExperience {
 
     static void run() throws Exception {
         testRecipes();
+        var stations=new ExperienceBook();
+        var above=new ExperienceBook.Point("surface",22,74,-18);
+        var below=new ExperienceBook.Point("surface",53,61,-51);
+        var here=new ExperienceBook.Point("surface",34,77,-38);
+        stations.see("table",above,0,null);
+        stations.see("table",below,1,null);
+        assert stations.selectTable(here,below,64,t->true).equals(above);
+        assert stations.selectTable(here,above,64,t->!t.equals(above)).equals(below);
+        assert stations.selectTable(below,above,64,t->true).equals(below);
+        assert stations.selectTable(here,null,8,t->true)==null;
+        assert stations.selectTable(here,null,64,t->false)==null;
         var progress=new ProjectProgress();
         for(int i=0;i<8;i++) progress.finished(i%2==0?"craft:stick":"gather:logs");
         assert progress.repetitive().size()==2;
@@ -67,6 +78,15 @@ final class BrainTestExperience {
             assert history.get("craftedBefore").toString().contains("mod:hammer");
             assert !history.get("craftedBefore").toString().contains("iron_pickaxe");
             history.clear();
+            book.result(home,"craft:furnace",true,26);
+            book.result(home,"craft:wooden_pickaxe",true,26);
+            history.put("gear",Map.of("candidate","stone_pickaxe"));
+            history.put("previousBest",Map.of("pickTier",2));
+            book.recall(history,Map.of(),List.of("craft:wooden_pickaxe"),"smelt coal to fuel furnace",false);
+            assert history.get("history").toString().contains("stone_pickaxe");
+            assert !history.get("history").toString().contains("furnace");
+            assert !history.get("history").toString().contains("wooden_pickaxe");
+            history.clear();
             book.recall(history,Map.of("stone_pickaxe",1),List.of("craft:stone_pickaxe"),"stone pickaxe",true);
             assert !history.containsKey("history");
             book=new ExperienceBook();
@@ -98,6 +118,8 @@ final class BrainTestExperience {
             var choices=List.of("mine:descend","store:withdraw","craft:shield","craft:pack:pick","invite");
             var available=new ArrayList<>(choices);
             var advisor=new ProjectAdvisor(book,s,available);
+            advisor.upgrade(new RecipePriorities.Need("pack:pick",3,0,5,0,
+                Map.of("pack:steel",3,"stick",2),Map.of(),true),"craft:pack:pick");
             advisor.gear("craft:shield",0,0,true);
             advisor.gear("craft:pack:pick",3,0,false);
             advisor.reserve("pack:steel",2,3,"pack:pick");
@@ -107,6 +129,8 @@ final class BrainTestExperience {
             assert new HashSet<>(available).equals(new HashSet<>(choices));
             assert available.getFirst().equals("craft:pack:pick") && available.get(1).equals("store:withdraw");
             assert available.getLast().equals("mine:descend");
+            assert report.get("gear").toString().contains("no smelting required");
+            assert report.get("gear").toString().contains("pack:steel=3");
             assert report.get("resume").equals("Finish marble floor");
             assert report.get("checkStorage").toString().contains("pack:marble");
             assert report.get("reserve").toString().startsWith("2/3");

@@ -62,6 +62,10 @@ final class ProjectAdvisor {
         plan.put("candidate",goal.output());
         if(goal.table()) plan.put("needsTable",true);
         if(!goal.deficits().isEmpty()) plan.put("missingForRoute",goal.deficits());
+        else {
+            plan.put("ingredientsInBag",goal.reserved());
+            plan.put("method",goal.table()?"craft at table; no smelting required":"craft in inventory; no smelting required");
+        }
         report.put("gear",plan);
         goal.reserved().entrySet().stream().max(Map.Entry.comparingByValue()).ifPresent(e->
             reserve(e.getKey(),e.getValue(),e.getValue()+goal.deficits().getOrDefault(e.getKey(),0),goal.output()));

@@ -480,20 +480,36 @@ final class ArchitectSkill implements Skill {
         return walledSides>=3;
     }
 
-    /** Picks the highest-scoring dry inland site that A* can actually walk to (or current spot if already ideal!). */
+    /** Finds true terrain ground Y under tree trunks/leaves so forest floors aren't rejected as leaf blocks! */
+    private static int terrainGroundY(ClientWorld w,int x,int z) {
+        int y=w.getTopY(Heightmap.Type.MOTION_BLOCKING_NO_LEAVES,x,z);
+        for(int i=0;i<16 && y>50;i++) {
+            var below=w.getBlockState(new BlockPos(x,y-1,z));
+            if(below.isAir() || below.isReplaceable() || below.isIn(BlockTags.LOGS) || below.isIn(BlockTags.LEAVES)) y--;
+            else break;
+        }
+        return y;
+    }
+
+    /** Picks the highest-scoring dry inland site that A* can actually walk to (or current dry inland spot as fallback!). */
     static BlockPos findBestReachableInlandSite(SkillContext ctx) {
         var w=ctx.c.world;
         var origin=ctx.c.player.getBlockPos();
         var ranked=rankInlandSites(w,origin,3,1,1);
         if(ranked.isEmpty()) ranked=rankInlandSites(w,origin,6,3,3);
         if(ranked.isEmpty()) ranked=rankInlandSites(w,origin,10,5,6);
-        for(int i=0;i<Math.min(5,ranked.size());i++) {
+        for(int i=0;i<Math.min(6,ranked.size());i++) {
             var cand=ranked.get(i);
             if(origin.getSquaredDistance(cand)<=9) return cand;
             var path=Walk.findPath(w,origin,q->q.getSquaredDistance(cand)<=9,cand,ctx.nav.activeBlocked(),2600,56);
             if(!path.isEmpty()) return cand;
         }
-        return ranked.isEmpty()?null:ranked.get(0);
+        if(!ranked.isEmpty()) return ranked.get(0);
+        // Ultimate dry inland fallback: if standing on safe dry non-water ground, accept current clearing!
+        if(w!=null && Walk.safe(w,origin) && w.isSkyVisible(origin) && !w.getBlockState(origin.down()).isOf(Blocks.WATER)) {
+            return origin;
+        }
+        return null;
     }
 
     /** Scores surrounding terrain to find the best flat, dry, inland building site away from ocean cliffs & ravines! */
@@ -514,7 +530,7 @@ final class ArchitectSkill implements Skill {
             for(int dz=-48;dz<=48;dz+=6) {
                 int x=origin.getX()+dx, z=origin.getZ()+dz;
                 if(!w.isChunkLoaded(new BlockPos(x,64,z))) continue;
-                int y=w.getTopY(Heightmap.Type.MOTION_BLOCKING_NO_LEAVES,x,z);
+                int y=terrainGroundY(w,x,z);
                 if(y<62 || y>135) continue;
                 var cand=new BlockPos(x,y,z);
                 if(!Walk.safe(w,cand)) continue;
@@ -527,7 +543,7 @@ final class ArchitectSkill implements Skill {
                 int minY=y, maxY=y, waterCount=0, grassCount=0, cliffCount=0;
                 for(int sx=-4;sx<=4;sx+=2) {
                     for(int sz=-4;sz<=4;sz+=2) {
-                        int sy=w.getTopY(Heightmap.Type.MOTION_BLOCKING_NO_LEAVES,x+sx,z+sz);
+                        int sy=terrainGroundY(w,x+sx,z+sz);
                         var g=w.getBlockState(new BlockPos(x+sx,sy-1,z+sz));
                         if(g.isOf(Blocks.WATER) || !w.getFluidState(new BlockPos(x+sx,sy,z+sz)).isEmpty()) waterCount++;
                         if(Math.abs(sx)<=3 && Math.abs(sz)<=3) {

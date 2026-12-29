@@ -659,7 +659,7 @@ final class Skills {
     // -------------------------------------------------------------------------
     static final class MoveSkill implements Skill {
         private final String target;
-        private int moveTicks;
+        private int moveTicks, legs;
         private Vec3d heading;
         private BlockPos goalPos;
         MoveSkill(String target) {
@@ -702,7 +702,7 @@ final class Skills {
         }
 
         public void onStart(SkillContext ctx) {
-            moveTicks=0; goalPos=null; heading=null;
+            moveTicks=0; legs=0; goalPos=null; heading=null;
             ctx.nav.clear();
             var p=ctx.c.player.getBlockPos();
             if("land".equals(target)) {
@@ -758,7 +758,14 @@ final class Skills {
             ctx.label("Moving ("+target+")  |  "+ctx.nav.remaining()+" steps");
             var res=ctx.nav.follow(ctx.c,true);
             if(res==Walk.Navigator.StepResult.STUCK) return Status.FAILED;
-            if(res==Walk.Navigator.StepResult.ARRIVED) return Status.SUCCEEDED;
+            if(res==Walk.Navigator.StepResult.ARRIVED) {
+                // If A* stopped on a partial leg toward a distant camp/goal, continue with another leg instead of quitting halfway!
+                if(!isSatisfied(ctx) && goalPos!=null && ++legs<=3) {
+                    ctx.nav.clear();
+                    return Status.RUNNING;
+                }
+                return Status.SUCCEEDED;
+            }
             return Status.RUNNING;
         }
     }

@@ -141,7 +141,7 @@ final class SkillContext {
 
     // ----------------- Locality-Aware Station Checks -----------------
 
-    private boolean isLocallyAccessible(BlockPos station,int radius) {
+    boolean isLocallyAccessible(BlockPos station,int radius) {
         if(station==null || isStationUnreachable(station) || c.player==null || c.world==null) return false;
         var p=c.player.getBlockPos();
         if(p.getSquaredDistance(station)>(long)radius*radius) return false;
@@ -153,6 +153,10 @@ final class SkillContext {
     boolean hasLocalWorkbench() { return hasWorkbenchWithin(64); }
     boolean hasWorkbenchWithin(int radius) {
         loadLandmarks();
+        if(playerMemory!=null) {
+            var known=playerMemory.workbench(this,radius);
+            if(known!=null) {table=known;return true;}
+        }
         if(isLocallyAccessible(table,radius)) {
             if(!c.world.isChunkLoaded(table) || c.world.getBlockState(table).isOf(Blocks.CRAFTING_TABLE)) return true;
         }
