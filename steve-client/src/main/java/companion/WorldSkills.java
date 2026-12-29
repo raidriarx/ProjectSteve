@@ -28,7 +28,7 @@ final class WorldSkills {
     static final class MineSkill implements Skill {
         private final String mode;
         private Direction heading=Direction.NORTH;
-        private int stepsDone, maxSteps, aimTicks, settleTicks, replans;
+        private int stepsDone, maxSteps, aimTicks, settleTicks, replans, bestY, staleTicks;
         private boolean surfaceDigFallback, walledOpenPit;
         private BlockPos activeBreak, lastStepPos;
         private final Deque<BlockPos> veinQueue=new ArrayDeque<>();
@@ -62,13 +62,14 @@ final class WorldSkills {
         }
 
         public void onStart(SkillContext ctx) {
-            stepsDone=0; aimTicks=0; settleTicks=0; replans=0; pickupTicks=0;
+            stepsDone=0; aimTicks=0; settleTicks=0; replans=0; pickupTicks=0; staleTicks=0;
             surfaceDigFallback=false; walledOpenPit=false;
             activeBreak=null; veinQueue.clear(); veinSeen.clear();
             ctx.nav.clear();
             var p=ctx.c.player;
             var pos=p.getBlockPos();
             lastStepPos=pos;
+            bestY=pos.getY();
             heading=p.getHorizontalFacing();
             if(heading.getAxis()==Direction.Axis.Y) heading=Direction.NORTH;
             if("descend".equals(mode)) {
@@ -93,7 +94,10 @@ final class WorldSkills {
             ctx.intent(project(),"Mining underground ("+mode+").");
         }
 
-        public void onStop(SkillContext ctx) { ctx.c.options.attackKey.setPressed(false); }
+        public void onStop(SkillContext ctx) {
+            ctx.c.options.attackKey.setPressed(false);
+            ctx.c.options.jumpKey.setPressed(false);
+        }
 
         static BlockPos findNearbyOre(SkillContext ctx,int radius) {
             return ctx.findNearestBlockPos((q,st)->SkillContext.isOre(st)
@@ -317,12 +321,44 @@ final class WorldSkills {
         private Status digStep(SkillContext ctx,int dyStep) {
             var p=ctx.c.player;
             var w=ctx.c.world;
-            var pos=p.getBlockPos();
-            if(lastStepPos!=null && !pos.equals(lastStepPos) && (dyStep==0 || pos.getY()!=lastStepPos.getY())) {
+            // Stabilize Y while bobbing in water during upward surface climbs so block-break progress never flickers across integer Y!
+            var pos=(p.isTouchingWater() && dyStep>0)
+                ? BlockPos.ofFloored(p.getX(),Math.floor(p.getY()+0.35),p.getZ())
+                : p.getBlockPos();
+            if(p.isTouchingWater() && dyStep>0) ctx.c.options.jumpKey.setPressed(true);
+
+            boolean madeProgress=false;
+            if(dyStep>0 && pos.getY()>bestY) { bestY=pos.getY(); madeProgress=true; }
+            else if(dyStep<0 && pos.getY()<bestY) { bestY=pos.getY(); madeProgress=true; }
+            else if(dyStep==0 && lastStepPos!=null && (pos.getX()!=lastStepPos.getX() || pos.getZ()!=lastStepPos.getZ())) {
+                madeProgress=true;
+            }
+            if(madeProgress) {
                 stepsDone++;
                 lastStepPos=pos;
                 aimTicks=0;
+                staleTicks=0;
+            } else if(++staleTicks>300) {
+                activeBreak=null;
+                heading=heading.rotateYClockwise();
+                aimTicks=0;
+                staleTicks=0;
+                if(++replans>8) return Status.FAILED;
+                return Status.RUNNING;
             }
+
+            // Commit to finishing an in-progress block break (especially underwater where breaking takes ~3.5s) before recomputing toClear!
+            if(activeBreak!=null) {
+                var ast=w.getBlockState(activeBreak);
+                boolean protectedBlock=dyStep>0?SkillContext.isStationBlock(ast):ctx.isProtected(activeBreak);
+                if(ast.isAir() || ast.isReplaceable() || ast.getHardness(w,activeBreak)<0 || protectedBlock ||
+                   hasAdjacentFluidHazard(ctx,activeBreak,dyStep>0) || p.getEyePos().distanceTo(activeBreak.toCenterPos())>4.3) {
+                    activeBreak=null;
+                } else {
+                    return breakBlock(ctx,activeBreak,"Mining "+mode+" Y="+pos.getY()+" ("+stepsDone+"/"+maxSteps+")");
+                }
+            }
+
             var stepPos=pos.offset(heading).up(dyStep);
 
             // Safety check: never step into an unguarded pit or fluid!
@@ -361,6 +397,7 @@ final class WorldSkills {
                     if(++replans>12) return stepsDone>0?Status.SUCCEEDED:Status.FAILED;
                     return Status.RUNNING;
                 }
+                activeBreak=q;
                 return breakBlock(ctx,q,"Mining "+mode+" Y="+pos.getY()+" ("+stepsDone+"/"+maxSteps+")");
             }
 
@@ -454,7 +491,10 @@ final class WorldSkills {
             ctx.nav.clear();
             ctx.intent(project(),"Working the farm ("+mode+").");
         }
-        public void onStop(SkillContext ctx) { ctx.c.options.attackKey.setPressed(false); }
+        public void onStop(SkillContext ctx) {
+            ctx.c.options.attackKey.setPressed(false);
+            ctx.c.options.jumpKey.setPressed(false);
+        }
 
         static boolean isNearWater(SkillContext ctx,BlockPos ground) {
             var w=ctx.c.world;
