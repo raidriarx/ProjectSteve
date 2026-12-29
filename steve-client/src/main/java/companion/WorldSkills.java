@@ -539,19 +539,29 @@ final class WorldSkills {
         static BlockPos findTillablePlot(SkillContext ctx) {
             var w=ctx.c.world;
             var origin=ctx.c.player.getBlockPos();
+            // Check around remembered irrigated farm plot first (up to 96m) so Alden reuses his riverbank farm!
+            if(ctx.farm!=null && origin.getSquaredDistance(ctx.farm)<=96*96 && w.isChunkLoaded(ctx.farm)) {
+                BlockPos nearFarm=scanTillableAround(ctx,ctx.farm,8);
+                if(nearFarm!=null) return nearFarm;
+            }
+            return scanTillableAround(ctx,origin,44);
+        }
+
+        private static BlockPos scanTillableAround(SkillContext ctx,BlockPos center,int radius) {
+            var w=ctx.c.world;
+            var origin=ctx.c.player.getBlockPos();
             BlockPos best=null;
             double bestSq=Double.POSITIVE_INFINITY;
-            int radius=44;
             for(int dx=-radius;dx<=radius;dx++) {
                 for(int dz=-radius;dz<=radius;dz++) {
                     int d2=dx*dx+dz*dz;
-                    if(d2>radius*radius || d2>bestSq) continue;
+                    if(d2>radius*radius) continue;
                     // Step 2 outside 16m to keep scanning instantaneous while finding riverbanks/ponds down at Y=62..63!
                     if(d2>256 && ((dx&1)!=0 || (dz&1)!=0)) continue;
-                    int x=origin.getX()+dx, z=origin.getZ()+dz;
-                    if(!w.isChunkLoaded(new BlockPos(x,origin.getY(),z))) continue;
+                    int x=center.getX()+dx, z=center.getZ()+dz;
+                    if(!w.isChunkLoaded(new BlockPos(x,center.getY(),z))) continue;
                     int topY=w.getTopY(net.minecraft.world.Heightmap.Type.MOTION_BLOCKING_NO_LEAVES,x,z);
-                    int dy=topY-1-origin.getY();
+                    int dy=topY-1-center.getY();
                     if(dy<-18 || dy>10) continue;
                     var q=new BlockPos(x,topY-1,z);
                     if(w.getBlockState(q).isReplaceable()) q=q.down();
@@ -570,17 +580,26 @@ final class WorldSkills {
         static BlockPos findEmptyFarmland(SkillContext ctx) {
             var w=ctx.c.world;
             var origin=ctx.c.player.getBlockPos();
+            if(ctx.farm!=null && origin.getSquaredDistance(ctx.farm)<=96*96 && w.isChunkLoaded(ctx.farm)) {
+                BlockPos nearFarm=scanEmptyFarmlandAround(ctx,ctx.farm,10);
+                if(nearFarm!=null) return nearFarm;
+            }
+            return scanEmptyFarmlandAround(ctx,origin,44);
+        }
+
+        private static BlockPos scanEmptyFarmlandAround(SkillContext ctx,BlockPos center,int radius) {
+            var w=ctx.c.world;
+            var origin=ctx.c.player.getBlockPos();
             BlockPos best=null;
             double bestSq=Double.POSITIVE_INFINITY;
-            int radius=44;
             for(int dx=-radius;dx<=radius;dx++) {
                 for(int dz=-radius;dz<=radius;dz++) {
                     int d2=dx*dx+dz*dz;
-                    if(d2>radius*radius || d2>bestSq) continue;
-                    int x=origin.getX()+dx, z=origin.getZ()+dz;
-                    if(!w.isChunkLoaded(new BlockPos(x,origin.getY(),z))) continue;
+                    if(d2>radius*radius) continue;
+                    int x=center.getX()+dx, z=center.getZ()+dz;
+                    if(!w.isChunkLoaded(new BlockPos(x,center.getY(),z))) continue;
                     int topY=w.getTopY(net.minecraft.world.Heightmap.Type.MOTION_BLOCKING_NO_LEAVES,x,z);
-                    int dy=topY-1-origin.getY();
+                    int dy=topY-1-center.getY();
                     if(dy<-18 || dy>10) continue;
                     var q=new BlockPos(x,topY-1,z);
                     if(ctx.rejected.contains(q)) continue;
@@ -659,7 +678,7 @@ final class WorldSkills {
                 aimTicks=0;
                 if(p.getEyePos().distanceTo(targetPlot.toCenterPos())>3.6) {
                     boolean planned=ctx.nav.plan(w,p.getBlockPos(),
-                        q->q.toCenterPos().distanceTo(targetPlot.toCenterPos())<=3.2,targetPlot,3200,48);
+                        q->q.toCenterPos().distanceTo(targetPlot.toCenterPos())<=3.2,targetPlot,4500,96);
                     BlockPos endCell=planned?ctx.nav.route.peekLast():null;
                     boolean reaches=endCell!=null && endCell.toCenterPos().distanceTo(targetPlot.toCenterPos())<=4.2;
                     if(!planned || !reaches) {
@@ -693,12 +712,20 @@ final class WorldSkills {
             if("till".equals(mode)) {
                 if(!ctx.selectMatching(s->s.getItem() instanceof HoeItem)) return Status.FAILED;
                 if(w.getBlockState(targetPlot).isOf(Blocks.FARMLAND)) {
-                    done++;
                     if(ctx.farm==null) {
                         ctx.farm=targetPlot;
                         ctx.b.memory.setProperty("farm",targetPlot.toShortString());
                         ctx.b.remember("Started a crop farm by the water at "+targetPlot.toShortString()+".");
                     }
+                    // Immediately plant a carried seed onto the freshly tilled farmland (just like a human player with hoe + seeds!).
+                    if(w.isAir(targetPlot.up()) && ctx.selectMatching(SkillContext::isCropSeed)) {
+                        Vec3d top=Vec3d.ofCenter(targetPlot).add(0,0.47,0);
+                        Walk.face(ctx.c,top);
+                        ctx.c.interactionManager.interactBlock(p,Hand.MAIN_HAND,new BlockHitResult(top,Direction.UP,targetPlot,false));
+                        p.swingHand(Hand.MAIN_HAND);
+                        ctx.waitUntil=ctx.ticks+6;
+                    }
+                    done++;
                     targetPlot=null;
                     return done>=maxBatch?Status.SUCCEEDED:Status.RUNNING;
                 }
@@ -709,14 +736,13 @@ final class WorldSkills {
                     return Status.RUNNING;
                 }
                 ctx.label("Tilling farmland ("+done+"/"+maxBatch+")");
-                Walk.face(ctx.c,Vec3d.ofCenter(targetPlot).add(0,0.45,0));
-                if(ctx.c.crosshairTarget instanceof BlockHitResult hit && hit.getBlockPos().equals(targetPlot)) {
-                    ctx.c.interactionManager.interactBlock(p,Hand.MAIN_HAND,hit);
-                    p.swingHand(Hand.MAIN_HAND);
-                    ctx.waitUntil=ctx.ticks+8;
-                    return Status.RUNNING;
-                }
-                if(++aimTicks>30) { ctx.reject(targetPlot); targetPlot=null; aimTicks=0; }
+                Vec3d top=Vec3d.ofCenter(targetPlot).add(0,0.5,0);
+                Walk.face(ctx.c,top);
+                // Direct Direction.UP interactBlock guarantees tilling succeeds even when standing at a shallow angle!
+                ctx.c.interactionManager.interactBlock(p,Hand.MAIN_HAND,new BlockHitResult(top,Direction.UP,targetPlot,false));
+                p.swingHand(Hand.MAIN_HAND);
+                ctx.waitUntil=ctx.ticks+8;
+                if(++aimTicks>12) { ctx.reject(targetPlot); targetPlot=null; aimTicks=0; }
                 return Status.RUNNING;
             }
 
@@ -727,14 +753,13 @@ final class WorldSkills {
                     return done>=maxBatch?Status.SUCCEEDED:Status.RUNNING;
                 }
                 ctx.label("Planting crops ("+done+"/"+maxBatch+")");
-                Walk.face(ctx.c,Vec3d.ofCenter(targetPlot).add(0,0.45,0));
-                if(ctx.c.crosshairTarget instanceof BlockHitResult hit && hit.getBlockPos().equals(targetPlot)) {
-                    ctx.c.interactionManager.interactBlock(p,Hand.MAIN_HAND,hit);
-                    p.swingHand(Hand.MAIN_HAND);
-                    ctx.waitUntil=ctx.ticks+6;
-                    return Status.RUNNING;
-                }
-                if(++aimTicks>30) { ctx.reject(targetPlot); targetPlot=null; aimTicks=0; }
+                Vec3d top=Vec3d.ofCenter(targetPlot).add(0,0.47,0);
+                Walk.face(ctx.c,top);
+                // Direct Direction.UP hit on top of FARMLAND (side-face clicks on 15/16-tall farmland do nothing in Minecraft!).
+                ctx.c.interactionManager.interactBlock(p,Hand.MAIN_HAND,new BlockHitResult(top,Direction.UP,targetPlot,false));
+                p.swingHand(Hand.MAIN_HAND);
+                ctx.waitUntil=ctx.ticks+6;
+                if(++aimTicks>12) { ctx.reject(targetPlot); targetPlot=null; aimTicks=0; }
                 return Status.RUNNING;
             }
 

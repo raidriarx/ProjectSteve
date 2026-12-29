@@ -583,6 +583,15 @@ final class BrainTestExperience {
             bedAdv.applyObjective();
             bedAdv.plan("rxdr",false);
             assert bedAvail.getFirst().equals("craft:white_bed") : "Bed prerequisite craft:white_bed must outrank hunt:sheep: "+bedAvail;
+            // 8. Promote immediately from "explore" fallback when a direct actionable approach (hunt/farm/smelt) becomes viable!
+            book.progress.activeObjective=null;
+            book.progress.syncObjective("food_recovery","Secure safe food reserve","edibleNutrition>=12",0,12,0,10,book.totalDeaths,30,
+                List.of("explore"),"",List.of());
+            assert "explore".equals(book.progress.activeObjective.approach);
+            book.progress.syncObjective("food_recovery","Secure safe food reserve","edibleNutrition>=12",0,12,0,10,book.totalDeaths,30,
+                List.of("hunt","explore"),"",List.of());
+            assert "hunt".equals(book.progress.activeObjective.approach)
+                : "Direct hunt approach should immediately preempt explore fallback when prey appears";
             System.out.println("Closed-loop objective, respawn guard, and strategy-switch tests passed");
         } finally {
             Files.deleteIfExists(file);

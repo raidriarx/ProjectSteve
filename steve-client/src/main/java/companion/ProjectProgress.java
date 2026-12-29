@@ -169,6 +169,17 @@ final class ProjectProgress {
     private static void pickViableApproach(ActiveObjective obj,List<String> viable) {
         obj.ensureLists();
         if(viable.isEmpty()) return;
+        // "explore" is a search fallback: whenever a direct actionable approach (smelt/craft/place/farm/hunt/mine_ore)
+        // becomes viable and isn't in failedApproaches, immediately promote from "explore" to that direct approach!
+        if("explore".equals(obj.approach)) {
+            for(String v:viable) {
+                if(!"explore".equals(v) && !obj.failedApproaches.contains(v)) {
+                    obj.approach=v;
+                    obj.approachFailures=0;
+                    return;
+                }
+            }
+        }
         if(!obj.approach.isEmpty() && viable.contains(obj.approach) && !obj.failedApproaches.contains(obj.approach)) return;
         for(String v:viable) {
             if(!obj.failedApproaches.contains(v)) { obj.approach=v; return; }

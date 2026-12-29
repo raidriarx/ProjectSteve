@@ -66,6 +66,7 @@ final class SkillContext {
         if(home==null) home=parsePos(b.memory.getProperty("shelter"));
         if(furnace==null) furnace=parsePos(b.memory.getProperty("furnace"));
         if(bed==null) bed=parsePos(b.memory.getProperty("bed"));
+        if(bed!=null && bed.toShortString().equals(b.memory.getProperty("bedBound",""))) bedBound=true;
         if(chest==null) chest=parsePos(b.memory.getProperty("chest"));
         if(mineEntrance==null) mineEntrance=parsePos(b.memory.getProperty("mine"));
         if(farm==null) farm=parsePos(b.memory.getProperty("farm"));
@@ -74,6 +75,14 @@ final class SkillContext {
             try { deathEpochSec=Long.parseLong(b.memory.getProperty("deathEpoch","0")); }
             catch(NumberFormatException ignored) { deathEpochSec=0; }
         }
+    }
+
+    void markBedBound(BlockPos pos) {
+        if(pos==null) return;
+        bed=pos;
+        bedBound=true;
+        b.memory.setProperty("bed",pos.toShortString());
+        b.memory.setProperty("bedBound",pos.toShortString());
     }
 
     boolean hasRecentDeathLoot() {

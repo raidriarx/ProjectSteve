@@ -743,8 +743,11 @@ final class Skills {
             var p=ctx.c.player;
             if(p.isSleeping()) { ctx.label("Sleeping until morning"); return Status.RUNNING; }
             if(clicks>0) {
-                if(("bed".equals(query) || "sleep".equals(query)) && (ctx.c.world.getTimeOfDay()%24000)<12000) {
-                    Journal.say("Memory","Slept through the night — fresh morning!");
+                if("bed".equals(query) || "sleep".equals(query)) {
+                    ctx.markBedBound(targetPos);
+                    if((ctx.c.world.getTimeOfDay()%24000)<12000) {
+                        Journal.say("Memory","Rested and bound respawn point at bed "+targetPos.toShortString()+".");
+                    }
                 }
                 return Status.SUCCEEDED;
             }

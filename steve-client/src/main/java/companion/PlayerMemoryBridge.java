@@ -394,6 +394,12 @@ final class PlayerMemoryBridge {
                 if(allowed.stream().anyMatch(a->a.startsWith("hunt:"))) viable.add("hunt");
                 if(allowed.stream().anyMatch(a->a.equals("move:explore") || a.equals("move:camp"))) viable.add("explore");
             }
+            // Prioritize direct planting/tilling when carrying seeds near irrigated farmland, alongside immediate food sources!
+            if(allowed.contains("farm:plant") && skills!=null && skills.ctx.countPlantableSeeds()>0) {
+                advisor.offer("farm:plant",112,"plant carried seeds on irrigated farmland");
+            } else if(allowed.contains("farm:till") && skills!=null && skills.ctx.countPlantableSeeds()>=3 && foodLvl>=10) {
+                advisor.offer("farm:till",104,"till and plant seeds near water");
+            }
             lastViableApproaches=List.copyOf(viable);
             book.progress.syncObjective("food_recovery","Secure safe food reserve",
                 "edibleNutrition>=12 without intervening death",safeNutrition,12,rawFood,foodLvl,book.totalDeaths,day(c),
