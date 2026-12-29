@@ -303,6 +303,17 @@ final class Combat {
         return total;
     }
 
+    /** Total safe hunger points (per-stack nutrition * count) carried in inventory. */
+    static int totalSafeNutrition(PlayerEntity p) {
+        int total=0;
+        for(var stack:p.getInventory().main) {
+            if(!isSafeFood(stack)) continue;
+            var food=stack.get(DataComponentTypes.FOOD);
+            if(food!=null) total+=food.nutrition()*stack.getCount();
+        }
+        return total;
+    }
+
     /** Executes one Hard-mode combat tick: dodge-roll, spells, shield timing, strafing, and strike. */
     static void engage(MinecraftClient c,ThreatAssessment t,Walk.Navigator nav,int ticks) {
         var p=c.player;

@@ -532,8 +532,12 @@ final class Skills {
         private final ClassBrain.Archetype arch;
         private LivingEntity prey;
         private BlockPos lastPlanPos;
-        private int chaseTicks, pickupTicks, staleTicks;
+        private Vec3d killPos;
+        private int chaseTicks, pickupTicks, staleTicks, unseenTicks, navFails, invBefore;
+        private float startPreyHp;
+        private boolean dealtDamage, sawDrops;
         private double bestDist=Double.POSITIVE_INFINITY;
+        private String failReason="";
         HuntSkill(String target,ClassBrain.Archetype arch) {
             this.query=(target==null || target.isBlank())?"food":target.toLowerCase(Locale.ROOT).strip();
             this.arch=arch;
@@ -541,6 +545,7 @@ final class Skills {
         public String id() { return "hunt"; }
         public String project() { return "Hunt "+query; }
         public boolean worldModifying() { return false; }
+        public String failureReason() { return failReason; }
 
         private boolean matchesEntity(Entity e) {
             if(!(e instanceof LivingEntity le) || !le.isAlive()) return false;
@@ -566,45 +571,80 @@ final class Skills {
             return best;
         }
 
+        private static int totalInvCount(SkillContext ctx) {
+            int sum=0;
+            for(var s:ctx.c.player.getInventory().main) sum+=s.getCount();
+            return sum;
+        }
+
         public boolean canRun(SkillContext ctx) { return findPrey(ctx)!=null; }
-        public boolean isSatisfied(SkillContext ctx) { return prey!=null && !prey.isAlive() && pickupTicks>14; }
+        public boolean isSatisfied(SkillContext ctx) { return prey!=null && !prey.isAlive() && pickupTicks>=32 && totalInvCount(ctx)>invBefore; }
         public void onStart(SkillContext ctx) {
             prey=findPrey(ctx);
-            chaseTicks=0; pickupTicks=0; staleTicks=0; lastPlanPos=null;
+            chaseTicks=0; pickupTicks=0; staleTicks=0; unseenTicks=0; navFails=0;
+            lastPlanPos=null; killPos=null; dealtDamage=false; sawDrops=false; failReason="";
+            startPreyHp=prey!=null?prey.getHealth():0f;
+            invBefore=totalInvCount(ctx);
             bestDist=prey!=null?ctx.c.player.distanceTo(prey):Double.POSITIVE_INFINITY;
             ctx.nav.clear();
             ctx.intent(project(),"Hunting "+(prey!=null?prey.getType().getName().getString().toLowerCase(Locale.ROOT):query)+".");
         }
         public Status tick(SkillContext ctx) {
             var p=ctx.c.player;
-            if(prey==null || !prey.isAlive()) {
+            if(prey==null) { failReason="no_prey"; return Status.FAILED; }
+            if(!prey.isAlive()) {
+                // Minecraft mob drops spawn at end of the 20-tick death animation! Wait at killPos, then collect all drops cleanly.
+                if(killPos==null) killPos=prey.getPos();
                 pickupTicks++;
-                var drops=ctx.c.world.getEntitiesByClass(ItemEntity.class,p.getBoundingBox().expand(6.5),e->e.isAlive());
-                if(!drops.isEmpty() && pickupTicks<55) {
-                    if(drops.get(0).distanceTo(p)>0.6) Walk.moveToward(ctx.c,drops.get(0).getPos(),true);
+                var drops=ctx.c.world.getEntitiesByClass(ItemEntity.class,p.getBoundingBox().expand(8.5),e->e.isAlive());
+                if(!drops.isEmpty()) {
+                    sawDrops=true;
+                    ctx.label("Collecting hunt drops ("+drops.size()+")");
+                    if(drops.get(0).distanceTo(p)>0.55) Walk.moveToward(ctx.c,drops.get(0).getPos(),true);
+                    if(pickupTicks<110) return Status.RUNNING;
+                } else if(pickupTicks<32) {
+                    ctx.label("Waiting for hunt drops");
+                    if(p.getPos().distanceTo(killPos)>1.4) Walk.moveToward(ctx.c,killPos,false);
                     return Status.RUNNING;
                 }
-                return pickupTicks>1?Status.SUCCEEDED:Status.FAILED;
+                if(totalInvCount(ctx)>invBefore || sawDrops) return Status.SUCCEEDED;
+                failReason="no_pickup";
+                return Status.FAILED;
             }
-            if(++chaseTicks>1000) return Status.FAILED;
+            if(prey.getHealth()<startPreyHp-0.1f) dealtDamage=true;
+            killPos=prey.getPos();
+            if(++chaseTicks>1000) {
+                failReason=dealtDamage?"damage_without_kill":"timeout";
+                return Status.FAILED;
+            }
             double dist=p.distanceTo(prey);
+            if(p.canSee(prey)) unseenTicks=0;
+            else if(++unseenTicks>200 && dist>16.0) {
+                failReason=dealtDamage?"damage_without_kill":"lost_sight";
+                return Status.FAILED;
+            }
             if(dist<bestDist-1.5) { bestDist=dist; staleTicks=0; }
-            else if(++staleTicks>160) return Status.FAILED;
+            else if(++staleTicks>180) {
+                failReason=dealtDamage?"damage_without_kill":"unreachable";
+                return Status.FAILED;
+            }
             ctx.label("Hunting "+prey.getType().getName().getString().toLowerCase(Locale.ROOT)+" ("+Math.round(dist)+"m)");
             int w=Combat.findBestWeapon(p,arch);
             if(w>=0) p.getInventory().selectedSlot=w;
             Walk.face(ctx.c,prey.getEyePos());
             if(dist<3.3) {
                 staleTicks=0;
+                navFails=0;
                 if(p.getAttackCooldownProgress(0)>=0.92f) {
                     ctx.c.interactionManager.attackEntity(p,prey);
                     p.swingHand(Hand.MAIN_HAND);
+                    dealtDamage=true;
                 }
                 Walk.moveToward(ctx.c,prey.getPos(),true);
                 return Status.RUNNING;
             }
             // Close-range line-of-sight pursuit: sprint directly after panicked sheep/cows/chickens so A* replans don't lag!
-            if(dist<8.5 && p.canSee(prey) && Math.abs(prey.getY()-p.getY())<=2.0 && !p.isTouchingWater()) {
+            if(dist<9.5 && p.canSee(prey) && Math.abs(prey.getY()-p.getY())<=2.5 && !p.isTouchingWater()) {
                 ctx.nav.clear();
                 Walk.moveToward(ctx.c,prey.getPos(),true);
                 if(p.horizontalCollision && p.isOnGround()) ctx.c.options.jumpKey.setPressed(true);
@@ -613,12 +653,26 @@ final class Skills {
             boolean preyMoved=lastPlanPos==null || prey.getBlockPos().getSquaredDistance(lastPlanPos)>16;
             if(!ctx.nav.active() || (preyMoved && chaseTicks%20==0)) {
                 lastPlanPos=prey.getBlockPos();
-                if(!ctx.nav.plan(ctx.c.world,p.getBlockPos(),pos->pos.getSquaredDistance(prey.getBlockPos())<=4,prey.getBlockPos(),2400,68))
-                    return Status.FAILED;
+                boolean planned=ctx.nav.plan(ctx.c.world,p.getBlockPos(),pos->pos.getSquaredDistance(prey.getBlockPos())<=6,prey.getBlockPos(),2400,68);
+                if(!planned) {
+                    if(++navFails>4) {
+                        failReason=dealtDamage?"damage_without_kill":"unreachable";
+                        return Status.FAILED;
+                    }
+                    // Step directly toward prey with jump-assist instead of quitting immediately when prey stands on tall grass/slope!
+                    Walk.moveToward(ctx.c,prey.getPos(),true);
+                    if(p.horizontalCollision && p.isOnGround()) ctx.c.options.jumpKey.setPressed(true);
+                    return Status.RUNNING;
+                }
+                navFails=0;
             }
             if(ctx.nav.follow(ctx.c,true)==Walk.Navigator.StepResult.STUCK) {
                 ctx.nav.clear();
                 lastPlanPos=null;
+                if(++navFails>5) {
+                    failReason=dealtDamage?"damage_without_kill":"unreachable";
+                    return Status.FAILED;
+                }
             }
             return Status.RUNNING;
         }

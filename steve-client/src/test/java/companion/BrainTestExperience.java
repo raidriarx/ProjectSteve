@@ -306,6 +306,15 @@ final class BrainTestExperience {
             assert book.nextSurvey(home,List.of(west,east),121,26).equals(east);
             assert book.nextSurvey(home,List.of(west,east),6200,26).equals(west);
             assert book.nextSurvey(home,List.of(),121,26)==null;
+            book.recordSurvey(east,130,false);
+            assert book.coverage(home,135).contains("west=26") && !book.coverage(home,135).contains("east");
+            assert book.coverage(home,6600).isEmpty();
+            var scout=new ExperienceBook();
+            scout.camps.put(home.dimension(),home);
+            var outer=new ExperienceBook.Point(home.dimension(),home.x()+120,home.y(),home.z());
+            var middle=new ExperienceBook.Point(home.dimension(),home.x()+64,home.y(),home.z());
+            scout.surveyed(east,130);
+            assert scout.nextSurvey(middle,List.of(east,outer),140,26).equals(outer);
             assert book.foodTrail(home,121,26).at().equals(sheep);
             assert book.foodTrail(home,6121,26)==null && book.foodTrail(home,100,26)==null;
             assert book.foodTrail(new ExperienceBook.Point("other",5,64,-8),121,26)==null;

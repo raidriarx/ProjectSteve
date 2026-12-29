@@ -182,7 +182,7 @@ final class ProjectAdvisor {
             var urgent=new HashSet<>(List.of("move:land","escape","mine:surface","farm:harvest",
                 "store:withdraw","smelt:collect","continue","interact:bed"));
             if(s.night || s.hp<=9) urgent.add("move:camp");
-            else urgent.add("move:explore");
+            else urgent.addAll(List.of("move:explore","move:north","move:east","move:south","move:west"));
             if(meal!=null) urgent.add(meal.action());
             for(String a:allowed)
                 if(a.startsWith("hunt:") && options.containsKey(a)) urgent.add(a);

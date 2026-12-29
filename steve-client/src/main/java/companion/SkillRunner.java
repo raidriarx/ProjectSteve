@@ -480,17 +480,19 @@ final class SkillRunner {
         } else if(status==Skill.Status.FAILED) {
             String failedId=active.id();
             String failedProj=active.project().toLowerCase(Locale.ROOT);
+            String reason=active.failureReason();
+            String failDetail=(reason==null || reason.isBlank())?failedProj:(failedProj+" ("+reason+")");
             int count=failures.merge(failedId,1,Integer::sum);
             int backoff=Math.min(400,100*(1<<Math.min(2,count-1)));
             cooldownUntil.put(failedId,ctx.ticks+backoff);
             if(planner!=null) planner.completed(false);
             if(playerMemory!=null) playerMemory.onOutcome(ctx.c,activeKey.isEmpty()?failedId:activeKey,false);
-            lastOutcome=failedProj+" -> FAIL";
+            lastOutcome=failDetail+" -> FAIL";
             recordTrace(lastOutcome);
-            loopWatch.recordFailure(seconds,failedId,failedProj);
+            loopWatch.recordFailure(seconds,failedId,failDetail);
             if(ctx.ticks-lastSetbackLog>=300) {
                 lastSetbackLog=ctx.ticks;
-                Journal.say("Setback","Couldn't finish "+failedProj+". Rethinking.");
+                Journal.say("Setback","Couldn't finish "+failDetail+". Rethinking.");
             }
             active.onStop(ctx);
             active=null;

@@ -27,4 +27,7 @@ interface Skill {
     Status tick(SkillContext ctx);
 
     default void onStop(SkillContext ctx) {}
+
+    /** Optional coded failure reason (e.g. unreachable, lost_sight, damage_without_kill, no_pickup, timeout). */
+    default String failureReason() { return ""; }
 }

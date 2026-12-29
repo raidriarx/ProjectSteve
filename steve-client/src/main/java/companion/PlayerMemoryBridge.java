@@ -162,9 +162,10 @@ final class PlayerMemoryBridge {
         if(trail==null) {
             var targets=new ArrayList<ExperienceBook.Point>();
             var origin=c.player.getBlockPos();
-            for(int step=0;step<16;step++) {
+            for(int radius:new int[]{56,26}) {
+              for(int step=0;step<16;step++) {
                 double angle=step*Math.PI/8;
-                var column=origin.add((int)Math.round(Math.cos(angle)*26),0,(int)Math.round(Math.sin(angle)*26));
+                var column=origin.add((int)Math.round(Math.cos(angle)*radius),0,(int)Math.round(Math.sin(angle)*radius));
                 if(!c.world.isChunkLoaded(column)) continue;
                 for(int dy=6;dy>=-6;dy--) {
                     var pos=column.up(dy);
@@ -174,11 +175,13 @@ final class PlayerMemoryBridge {
                     targets.add(point(c,pos));
                     break;
                 }
+              }
+              if(!targets.isEmpty()) break;
             }
             var next=book.nextSurvey(here,targets,c.world.getTime(),day(c));
             if(next==null) return null;
             // Briefly remember attempted headings too, so a blocked path does not monopolize scouting.
-            book.surveyed(next,c.world.getTime());
+            book.recordSurvey(next,c.world.getTime(),false);
             return new BlockPos(next.x(),next.y(),next.z());
         }
         if(here.distance(trail.at())<=12*12) return null;
@@ -367,6 +370,10 @@ final class PlayerMemoryBridge {
         if(s.meals()<2 || context.containsKey("terrainMap")) {
             long tick=c.world.getTime();
             var trail=book.foodTrail(here,tick,s.day());
+            if(context.containsKey("terrainMap") || s.addressed()) {
+                String coverage=book.coverage(site!=null?site:book.camps.get(here.dimension()),tick);
+                if(!coverage.isEmpty()) report.put("travelEvidence",coverage);
+            }
             if(trail!=null) report.put("lastAnimalSighted",trail.species()+" at "+trail.at().coords()+
                 " "+((tick-trail.tick())/20)+"s ago. Check again before hunting.");
         }

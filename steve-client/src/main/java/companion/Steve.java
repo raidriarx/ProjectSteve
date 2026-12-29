@@ -178,6 +178,7 @@ public final class Steve implements ClientModInitializer {
 
     boolean startLongThink(String reason) {
         if(longThought!=null || b==null || c.player==null || c.world==null) return false;
+        if(combat!=null && combat.danger()) return false;
         if(thought!=null) { thought.cancel(false); thought=null; answering=false; }
         var p=c.player;
         var pos=p.getBlockPos();
@@ -193,6 +194,8 @@ public final class Steve implements ClientModInitializer {
         self.put("armor",Combat.totalArmorScore(p));
         self.put("shield",combat!=null && combat.hasShield());
         self.put("edible",Combat.countSafeFood(p));
+        self.put("edibleNutrition",Combat.totalSafeNutrition(p));
+        self.put("rawFood",RecipeEngine.countSmeltableFood(c));
         self.put("phase",phase);
         self.put("biome",c.world.getBiome(pos).getKey().map(k->k.getValue().getPath()).orElse("unknown"));
         self.put("terrain",terrainKind());
@@ -298,6 +301,8 @@ public final class Steve implements ClientModInitializer {
         self.put("armor",Combat.totalArmorScore(p));
         self.put("shield",combat!=null && combat.hasShield());
         self.put("edible",Combat.countSafeFood(p));
+        self.put("edibleNutrition",Combat.totalSafeNutrition(p));
+        self.put("rawFood",RecipeEngine.countSmeltableFood(c));
         self.put("phase",phase);
         self.put("diff",c.world.getDifficulty().getName());
         self.put("biome",c.world.getBiome(pos).getKey().map(k->k.getValue().getPath()).orElse("unknown"));
@@ -567,6 +572,12 @@ public final class Steve implements ClientModInitializer {
             crouch=now;
         }
         boolean danger=combat!=null && combat.danger();
+        // Suspend slow Ponder calls immediately if a hostile threat appears so Alden fights/evades instead of standing still!
+        if(danger && longThought!=null) {
+            longThought.cancel(true);
+            longThought=null;
+            if(skills!=null && skills.isPondering()) skills.stopActive();
+        }
         if(ticks<gesture && friend!=null && !danger) {
             Walk.face(c,friend.getEyePos()); c.options.sneakKey.setPressed(true); return;
         }

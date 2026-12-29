@@ -20,24 +20,43 @@ final class ExperienceBook {
     record Landmark(String type,Point at,long day,Map<String,Integer> contents) {}
     // Moving animals are observations, never durable landmarks. Expire on game ticks,
     // including after reconnects, independently of sleep and day/night time changes.
-    record Survey(Point at,long tick) {}
+    record Survey(Point at,long tick,boolean visited) {}
     final List<Survey> surveys=new ArrayList<>();
     void surveyed(Point at,long tick) {
-        surveys.removeIf(v->at.distance(v.at)<=8*8);
-        surveys.addFirst(new Survey(at,tick));
+        recordSurvey(at,tick,true);
+    }
+    void recordSurvey(Point at,long tick,boolean visited) {
+        surveys.removeIf(v->at.distance(v.at)<=8*8 && (visited || !v.visited));
+        surveys.addFirst(new Survey(at,tick,visited));
         if(surveys.size()>48) surveys.removeLast();
+    }
+    String coverage(Point origin,long tick) {
+        if(origin==null) return "";
+        var points=surveys.stream().filter(v->v.visited && tick>=v.tick && tick-v.tick<=6000 &&
+            v.at.dimension.equals(origin.dimension)).toList();
+        if(points.isEmpty()) return "";
+        var ranges=new TreeMap<String,Integer>();
+        for(var v:points) {
+            int dx=v.at.x-origin.x,dz=v.at.z-origin.z;
+            int distance=(int)Math.hypot(dx,dz);
+            if(distance<12) continue;
+            String heading=Math.abs(dx)>Math.abs(dz)?(dx>0?"east":"west"):(dz>0?"south":"north");
+            ranges.merge(heading,distance,Math::max);
+        }
+        return "Recent observed surface positions from "+origin.coords()+" (max horizontal blocks): "+
+            (ranges.isEmpty()?"within 12 blocks":ranges.toString())+". Unvisited areas remain unknown.";
     }
     Point nextSurvey(Point here,List<Point> candidates,long tick,long day) {
         Point camp=camps.get(here.dimension);
         long best=Long.MIN_VALUE;
         Point choice=null;
         for(Point p:candidates) {
-            if(p.distance(here)>32*32) continue;
-            long novelty=surveys.stream().filter(v->tick>=v.tick && tick-v.tick<=6000)
+            if(p.distance(here)>68*68) continue;
+            long novelty=surveys.stream().filter(v->tick>=v.tick && tick-v.tick<=(v.visited?6000:900))
                 .mapToLong(v->v.at.distance(p)).min().orElse(900);
             long value=Math.min(900,novelty)-12L*Math.abs(here.y-p.y);
             if(camp!=null && camp.dimension.equals(here.dimension))
-                value-=Math.max(0,p.distance(camp)-80*80);
+                value-=Math.max(0,p.distance(camp)-192*192);
             for(var risk:risks) if(day>=risk.day && day-risk.day<=3 && risk.at.distance(p)<20*20)
                 value-=500L*risk.deaths;
             if(value>best) { best=value; choice=p; }
