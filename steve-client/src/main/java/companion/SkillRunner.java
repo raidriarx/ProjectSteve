@@ -317,11 +317,50 @@ final class SkillRunner {
         return new Skills.MoveSkill("explore");
     }
 
+    private AStar.Cell landing;
+    private int exitUntil,checkPerch;
+    private boolean stepOffPerch() {
+        var c=ctx.c;
+        var p=c.player;
+        var pos=p.getBlockPos();
+        if(landing!=null && (ctx.ticks>=exitUntil || p.getHealth()<16 ||
+            p.getY()<landing.y()+0.5 || p.getBlockPos().getSquaredDistance(landing.x(),landing.y(),landing.z())>64)) {
+            landing=null;
+        }
+        if(landing==null && ctx.ticks>=checkPerch && p.isOnGround() && !isPondering()) {
+            checkPerch=ctx.ticks+40;
+            if(!c.world.getBlockState(pos.down()).isIn(net.minecraft.registry.tag.BlockTags.LEAVES)) return false;
+            int failures=(int)recentTrace.stream().filter(t->t.contains("-> FAIL")).count();
+            var grid=Walk.worldGrid(c.world,false);
+            landing=PerchExit.choose(grid,new AStar.Cell(pos.getX(),pos.getY(),pos.getZ()),p.getHealth(),failures,true);
+            if(landing==null) return false;
+            var floor=new net.minecraft.util.math.BlockPos(landing.x(),landing.y()-1,landing.z());
+            if(c.world.getBlockState(floor).isIn(net.minecraft.registry.tag.BlockTags.LEAVES)
+                || !c.world.getBlockState(floor).isSideSolidFullSquare(c.world,floor,net.minecraft.util.math.Direction.UP)) {
+                landing=null; return false;
+            }
+            stopActive();
+            if(planner!=null) planner.interrupted();
+            exitUntil=ctx.ticks+36;
+            checkPerch=ctx.ticks+200;
+            readyForNextDecision=true;
+            Journal.say("Recovery","Trapped in the canopy. Stepping down to clear ground.");
+        }
+        if(landing==null) return false;
+        Walk.release(c);
+        var target=new net.minecraft.util.math.Vec3d(landing.x()+0.5,landing.y(),landing.z()+0.5);
+        if(target.subtract(p.getPos()).horizontalLength()>0.26) Walk.moveToward(c,target,false);
+        c.options.jumpKey.setPressed(false);
+        ctx.label("Stepping down from canopy");
+        return true;
+    }
+
     void tick(Needs needs,ClassBrain.Archetype arch,LoopWatch loopWatch,int seconds,boolean modelOnline) {
         ctx.ticks++;
         ctx.c.options.attackKey.setPressed(false);
         if(ctx.c.player.currentScreenHandler!=ctx.c.player.playerScreenHandler) return;
         ctx.loadLandmarks();
+        if(stepOffPerch()) return;
         if(ctx.ticks%40==0 && Combat.autoEquipGear(ctx.c,arch)) {
             ctx.waitUntil=ctx.ticks+8;
             return;

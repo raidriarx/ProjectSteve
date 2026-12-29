@@ -167,6 +167,37 @@ final class ExperienceBook {
         if(!replace.isEmpty()) report.put("history","Already crafted "+String.join(", ",replace)+
             ". Absent from bag now. Crafting again is a replacement.");
     }
+    void ground(Map<String,Object> context,Map<String,Object> report,Point here,Map<String,Integer> inventory,
+                List<String> picks,List<String> tools) {
+        // The compressed inventory in the tactical prompt often drops unique tools.
+        var facts=new LinkedHashMap<String,Object>();
+        facts.put("pickaxesInBag",List.copyOf(picks));
+        if(!tools.isEmpty()) facts.put("toolsInBag",tools.stream().limit(8).toList());
+        var local=new LinkedHashMap<String,String>();
+        for(var place:nearby(here)) {
+            if(place.at.distance(here)>16*16) break;
+            local.putIfAbsent(place.type,place.at.coords());
+        }
+        if(!local.isEmpty()) facts.put("nearbyStations",local);
+        var stored=new LinkedHashMap<String,String>();
+        for(var place:nearby(here)) {
+            if(!place.type.equals("chest")) continue;
+            for(String item:place.contents.keySet()) {
+                if(stored.size()>=3) break;
+                if(crafts.containsKey(item) && !inventory.containsKey(item))
+                    stored.putIfAbsent(item,place.at.coords());
+            }
+        }
+        if(!stored.isEmpty()) facts.put("lastSeenInStorage",stored);
+        // Captions are already deduplicated by Steve. Feeding them back reinforces invented events.
+        context.remove("avoidRepeating");
+        if(context.get("mindset") instanceof Map<?,?> mindset && mindset.containsKey("lastReflection")) {
+            var filtered=new LinkedHashMap<>(mindset);
+            filtered.remove("lastReflection");
+            context.put("mindset",filtered);
+        }
+        report.put("observedNow",facts);
+    }
     void social(String name,String event,long day) {
         Bond b=friends.getOrDefault(name,new Bond(0,0,0,day));
         friends.put(name,new Bond(b.conversations+("chat".equals(event)?1:0),

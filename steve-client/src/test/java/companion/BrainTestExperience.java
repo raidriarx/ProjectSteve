@@ -69,7 +69,31 @@ final class BrainTestExperience {
         assert !advisor.plan("rxdr",false).containsKey("bedRoute");
         System.out.println("Cooking, hunting, wool variants and bed priorities passed");
     }
+    static void testPerchExit() {
+        var start=new AStar.Cell(31,80,-21);
+        class Forest implements AStar.Grid {
+            int floor=74;
+            boolean lava,wall;
+            public boolean isClear(int x,int y,int z) {
+                if(x>31 || z>-21) return false;
+                if(wall && y==77) return false;
+                return y>=floor;
+            }
+            public boolean isSafe(int x,int y,int z) { return !lava && isClear(x,y,z) && y==floor; }
+        }
+        var map=new Forest();
+        assert PerchExit.choose(map,start,20,4,true).y()==74;
+        assert PerchExit.choose(map,start,20,4,false)==null;
+        assert PerchExit.choose(map,start,15,4,true)==null;
+        assert PerchExit.choose(map,start,20,1,true)==null;
+        map.lava=true; assert PerchExit.choose(map,start,20,4,true)==null;
+        map.lava=false; map.wall=true; assert PerchExit.choose(map,start,20,4,true)==null;
+        map.wall=false; map.floor=73; assert PerchExit.choose(map,start,20,4,true)==null;
+        map.floor=78; assert PerchExit.choose(map,start,20,4,true)==null;
+        System.out.println("Canopy escape scenarios passed");
+    }
     static void run() throws Exception {
+        testPerchExit();
         testSurvival();
         testRecipes();
         var stations=new ExperienceBook();
@@ -131,6 +155,14 @@ final class BrainTestExperience {
             history.clear();
             book.recall(history,Map.of("stone_pickaxe",1),List.of("craft:stone_pickaxe"),"stone pickaxe",true);
             assert !history.containsKey("history");
+            var context=new LinkedHashMap<String,Object>();
+            context.put("avoidRepeating",List.of("I lack a table"));
+            context.put("mindset",Map.of("lastReflection","I lack a table","phase","build"));
+            book.see("table",home,26,null);
+            book.ground(context,history,home,Map.of("stone_pickaxe",1),List.of("stone_pickaxe"),List.of("stone_axe"));
+            assert history.get("observedNow").toString().contains("stone_pickaxe");
+            assert history.get("observedNow").toString().contains("table=5,64,-8");
+            assert !context.toString().contains("I lack a table") && context.toString().contains("build");
             book=new ExperienceBook();
             assert book.crafts.isEmpty();
             System.out.println("Craft history migration and replacement recall passed");
@@ -203,6 +235,14 @@ final class BrainTestExperience {
             report=new ProjectAdvisor(book,hurt,available).plan("rxdr",false);
             assert available.getFirst().equals("move:land");
             assert !report.get("options").toString().contains("invite");
+            for(int i=0;i<6;i++) {
+                book.result(home,"gather:logs",false,4);
+                book.result(home,"place:furnace",false,4);
+            }
+            var blocked=new ArrayList<>(List.of("place:furnace","gather:logs","move:explore","mine:surface"));
+            var normal=new ProjectAdvisor.Situation(home,4,20,20,2,2,0,false,false,90,10,false,false);
+            new ProjectAdvisor(book,normal,blocked).plan("rxdr",false);
+            assert blocked.contains("mine:surface") && blocked.contains("move:explore") && blocked.size()==2;
             for(int i=0;i<150;i++) book.result(home,"gather:pack:"+i,false,5);
             assert book.lessons.size()==128;
             System.out.println("World memory, risk, social and project tests passed");

@@ -260,8 +260,16 @@ final class PlayerMemoryBridge {
             if(!blocks.isEmpty()) report.put("designBudget",ProjectProgress.palette(blocks,planks));
         }
         var inventory=new HashMap<String,Integer>();
-        for(var st:c.player.getInventory().main)
-            if(!st.isEmpty()) inventory.merge(id(st.getItem()),st.getCount(),Integer::sum);
+        var tools=new ArrayList<String>();
+        var picks=new ArrayList<String>();
+        for(var st:c.player.getInventory().main) {
+            if(st.isEmpty()) continue;
+            String name=id(st.getItem());
+            inventory.merge(name,st.getCount(),Integer::sum);
+            if(st.getItem() instanceof PickaxeItem) picks.add(name);
+            else if(st.getItem() instanceof ToolItem) tools.add(name);
+        }
+        book.ground(context,report,here,inventory,picks,tools);
         String focus=book.phase+" "+b.memory.getProperty("goal","")+" "+context.get("event")+" "+context.get("goal");
         for(var equipped:c.player.getInventory().armor)
             if(!equipped.isEmpty()) inventory.merge(id(equipped.getItem()),equipped.getCount(),Integer::sum);

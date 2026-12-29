@@ -372,7 +372,8 @@ final class Skills {
             if(!w.isChunkLoaded(q) || ctx.rejected.contains(q)) return false;
             if(!w.getBlockState(q).isReplaceable() || !w.getFluidState(q).isEmpty()) return false;
             var below=w.getBlockState(q.down());
-            if(below.getCollisionShape(w,q.down()).isEmpty() || Walk.hazard(below)) return false;
+            if(below.getCollisionShape(w,q.down()).isEmpty() || Walk.hazard(below) ||
+               below.isIn(BlockTags.LEAVES) || below.isIn(BlockTags.LOGS)) return false;
             if(p.getBoundingBox().intersects(new Box(q))) return false;
             if(isChest && w.getBlockState(q.up()).isSolidBlock(w,q.up())) return false;
             if(isBed) {
@@ -382,7 +383,8 @@ final class Skills {
                 var q2=q.offset(d);
                 if(!w.getBlockState(q2).isReplaceable() || !w.getFluidState(q2).isEmpty()) return false;
                 var b2=w.getBlockState(q2.down());
-                if(b2.getCollisionShape(w,q2.down()).isEmpty() || Walk.hazard(b2)) return false;
+                if(b2.getCollisionShape(w,q2.down()).isEmpty() || Walk.hazard(b2) ||
+                   b2.isIn(BlockTags.LEAVES) || b2.isIn(BlockTags.LOGS)) return false;
             }
             return true;
         }
@@ -1023,10 +1025,11 @@ final class Skills {
         }
     }
 
-    /** Calm Long Think pause: stands still, gazes gently around to take in the scenery while deep reasoning runs. */
+    /** Calm Long Think pause: switches briefly to first-person for unobstructed vision & gazes gently around while thinking. */
     static final class PonderSkill implements Skill {
         private int startTick;
         private float baseYaw;
+        private net.minecraft.client.option.Perspective prevPerspective;
         public String id() { return "ponder"; }
         public String project() { return "Ponder & plan"; }
         public boolean worldModifying() { return false; }
@@ -1036,8 +1039,13 @@ final class Skills {
             ctx.nav.clear();
             startTick=ctx.ticks;
             baseYaw=ctx.c.player!=null?ctx.c.player.getYaw():0f;
+            prevPerspective=ctx.c.options.getPerspective();
+            ctx.c.options.setPerspective(net.minecraft.client.option.Perspective.FIRST_PERSON);
             ctx.intent(project(),"Pausing to look around and think deeply about my next steps.");
             ctx.label("Pondering & planning...");
+        }
+        public void onStop(SkillContext ctx) {
+            if(prevPerspective!=null) ctx.c.options.setPerspective(prevPerspective);
         }
         public Status tick(SkillContext ctx) {
             ctx.label("Pondering & planning...");

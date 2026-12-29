@@ -134,7 +134,13 @@ final class ArchitectSkill implements Skill {
             var next=pickNextStep(ctx,bp,passSkipped);
             if(next==null) {
                 var report=analyzeBuild(ctx,bp);
-                if(report.remaining()==0 || (report.total()>0 && report.done()*100/report.total()>=95 && passSkipped.size()>=report.remaining())) {
+                if(report.total()<8) {
+                    // Invalid or unresolvable palette blocks — drop cleanly without falsely celebrating completion!
+                    ctx.mindset.activeBuild=null;
+                    ctx.mindset.save();
+                    return Status.FAILED;
+                }
+                if(report.remaining()==0 || (report.done()*100/report.total()>=95 && passSkipped.size()>=report.remaining())) {
                     completeBuild(ctx,bp);
                     return Status.SUCCEEDED;
                 }
@@ -319,6 +325,21 @@ final class ArchitectSkill implements Skill {
 
     private record NextStep(BlockPos pos,boolean clear,Item item) {}
 
+    /** Resolves common LLM block aliases (planks, wood, door, bed, stone_brick) cleanly before falling back to Registry lookup. */
+    private static Item resolveBlueprintItem(MinecraftClient c,String rawId) {
+        if(rawId==null || rawId.isBlank()) return null;
+        String k=rawId.toLowerCase(Locale.ROOT).strip().replace(' ','_');
+        if(k.equals("wood_planks") || k.equals("planks") || k.equals("wood") || k.equals("wall") || k.equals("floor") || k.equals("roof"))
+            return Items.OAK_PLANKS;
+        if(k.equals("log") || k.equals("logs") || k.equals("wood_log") || k.equals("pillar")) return Items.OAK_LOG;
+        if(k.equals("door") || k.equals("wooden_door")) return Items.OAK_DOOR;
+        if(k.equals("bed")) return Items.WHITE_BED;
+        if(k.equals("fence") || k.equals("wooden_fence")) return Items.OAK_FENCE;
+        if(k.equals("stone_brick")) return Items.STONE_BRICKS;
+        if(k.equals("cobble")) return Items.COBBLESTONE;
+        return RecipeEngine.resolveItem(c,k);
+    }
+
     static BuildReport analyzeBuild(SkillContext ctx,Mindset.BuildBlueprint bp) {
         if(ctx==null || ctx.c.world==null || bp==null || !bp.valid())
             return new BuildReport(0,0,0,false,Map.of());
@@ -344,7 +365,7 @@ final class ArchitectSkill implements Skill {
                         }
                         continue;
                     }
-                    Item item=RecipeEngine.resolveItem(ctx.c,rawId);
+                    Item item=resolveBlueprintItem(ctx.c,rawId);
                     if(!(item instanceof BlockItem)) continue;
                     total++;
                     if(matchesDesiredBlock(st,item)) {
@@ -393,7 +414,7 @@ final class ArchitectSkill implements Skill {
                         }
                         continue;
                     }
-                    Item item=RecipeEngine.resolveItem(ctx.c,rawId);
+                    Item item=resolveBlueprintItem(ctx.c,rawId);
                     if(!(item instanceof BlockItem)) continue;
                     if(matchesDesiredBlock(st,item)) continue;
                     if(findInventoryBlockItem(ctx,item)==null) continue;
@@ -505,8 +526,10 @@ final class ArchitectSkill implements Skill {
             if(!path.isEmpty()) return cand;
         }
         if(!ranked.isEmpty()) return ranked.get(0);
-        // Ultimate dry inland fallback: if standing on safe dry non-water ground, accept current clearing!
-        if(w!=null && Walk.safe(w,origin) && w.isSkyVisible(origin) && !w.getBlockState(origin.down()).isOf(Blocks.WATER)) {
+        // Ultimate dry inland fallback: if standing on real solid ground (NEVER leaves or tree logs!), accept current clearing!
+        var under=w!=null?w.getBlockState(origin.down()):null;
+        if(w!=null && under!=null && Walk.safe(w,origin) && w.isSkyVisible(origin) &&
+           !under.isOf(Blocks.WATER) && !under.isIn(BlockTags.LEAVES) && !under.isIn(BlockTags.LOGS)) {
             return origin;
         }
         return null;
@@ -535,7 +558,8 @@ final class ArchitectSkill implements Skill {
                 var cand=new BlockPos(x,y,z);
                 if(!Walk.safe(w,cand)) continue;
                 var ground=w.getBlockState(cand.down());
-                if(ground.isOf(Blocks.WATER) || ground.isOf(Blocks.SAND) || ground.isOf(Blocks.GRAVEL) || ground.isOf(Blocks.ICE)) continue;
+                if(ground.isOf(Blocks.WATER) || ground.isOf(Blocks.SAND) || ground.isOf(Blocks.GRAVEL) ||
+                   ground.isOf(Blocks.ICE) || ground.isIn(BlockTags.LEAVES) || ground.isIn(BlockTags.LOGS)) continue;
 
                 String biome=w.getBiome(cand).getKey().map(k->k.getValue().getPath()).orElse("");
                 if(biome.contains("ocean") || biome.contains("river") || biome.contains("beach")) continue;

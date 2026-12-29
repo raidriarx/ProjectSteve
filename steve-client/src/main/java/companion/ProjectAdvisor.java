@@ -24,6 +24,9 @@ final class ProjectAdvisor {
         if(s.tier<book.peakTier || s.armor<book.peakArmor)
             report.put("previousBest",Map.of("pickTier",book.peakTier,"armor",book.peakArmor));
     }
+    private boolean recentFailure(String a) {
+        return book.progress.recent.stream().limit(5).anyMatch(a::equals);
+    }
     void offer(String action,int score,String why) {
         if(!allowed.contains(action)) return;
         var old=options.get(action);
@@ -173,6 +176,20 @@ final class ProjectAdvisor {
         if(!vulnerable && s.boredom>=70) {
             offer("move:explore",56,"discover somewhere new");
             offer("inspect",58,"investigate something interesting");
+        }
+        // Escalate only when several independent strategies keep failing in this same area.
+        var failed=book.lessons.stream().filter(l->l.cell().equals(s.here.cell()) && l.balance()<=-3 &&
+            s.day>=l.day() && s.day-l.day()<=1).map(ExperienceBook.Lesson::action).toList();
+        if(!s.addressed && failed.size()>=2 && book.progress.attempts>=12) {
+            report.put("failedHere",failed.stream().limit(4).toList());
+            if(!vulnerable) {
+                offer("move:explore",93,"change location after repeated failures");
+                offer("ponder",90,"revise blocked project");
+            }
+            if(allowed.stream().anyMatch(a->!failed.contains(a) && !Set.of("rest","continue","ponder").contains(a))) {
+                allowed.removeIf(a->failed.contains(a) && (a.startsWith("place:") || a.startsWith("gather:") ||
+                    a.equals("build:scout") || a.equals("farm:seeds")) && recentFailure(a));
+            }
         }
         var ranked=new ArrayList<Step>();
         for(String a:allowed) {
