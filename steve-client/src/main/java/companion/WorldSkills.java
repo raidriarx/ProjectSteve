@@ -669,7 +669,7 @@ final class WorldSkills {
         FarmSkill(String mode) {
             String m=Objects.toString(mode,"harvest").toLowerCase(Locale.ROOT).strip();
             this.mode=m.isEmpty()?"harvest":m;
-            this.maxBatch="seeds".equals(this.mode)?10:("till".equals(this.mode)?6:8);
+            this.maxBatch="seeds".equals(this.mode)?10:("till".equals(this.mode)?8:("grow".equals(this.mode)?12:8));
         }
 
         public String id() { return "farm"; }
@@ -683,6 +683,7 @@ final class WorldSkills {
                 case "seeds" -> findGrassTarget(ctx)!=null;
                 case "till" -> ctx.hasHoe() && findTillablePlot(ctx)!=null;
                 case "plant" -> ctx.hasPlantableSeeds() && findEmptyFarmland(ctx)!=null;
+                case "grow" -> ctx.count(Items.BONE_MEAL)>0 && findImmatureCrop(ctx)!=null;
                 case "harvest" -> findMatureCrop(ctx)!=null;
                 default -> false;
             };
@@ -720,10 +721,16 @@ final class WorldSkills {
         static BlockPos findTillablePlot(SkillContext ctx) {
             var w=ctx.c.world;
             var origin=ctx.c.player.getBlockPos();
-            // Check around remembered irrigated farm plot first (up to 96m) so Alden reuses his riverbank farm!
+            // 1. Expand around existing planted farm first (within simulation-distance <= 96m).
             if(ctx.farm!=null && origin.getSquaredDistance(ctx.farm)<=96*96 && w.isChunkLoaded(ctx.farm)) {
-                BlockPos nearFarm=scanTillableAround(ctx,ctx.farm,8);
+                BlockPos nearFarm=scanTillableAround(ctx,ctx.farm,10);
                 if(nearFarm!=null) return nearFarm;
+            }
+            // 2. Prefer irrigated ground near home/camp (<=80m) so crops stay loaded & ticking inside simulation-distance=6!
+            var camp=ctx.campAnchor();
+            if(camp!=null && origin.getSquaredDistance(camp)<=80*80 && w.isChunkLoaded(camp)) {
+                BlockPos nearHome=scanTillableAround(ctx,camp,44);
+                if(nearHome!=null) return nearHome;
             }
             return scanTillableAround(ctx,origin,44);
         }
@@ -796,15 +803,33 @@ final class WorldSkills {
             return best;
         }
 
-        static int countPlantedCrops(SkillContext ctx,int radius) {
+        /** Returns [totalCrops, matureCrops, maxAge] around player and remembered farm (within loaded chunks). */
+        static int[] cropStats(SkillContext ctx,int radius) {
             var w=ctx.c.world;
-            if(w==null || ctx.c.player==null) return 0;
+            if(w==null || ctx.c.player==null) return new int[]{0,0,0};
             var origin=ctx.c.player.getBlockPos();
             var seen=new HashSet<BlockPos>();
             countCropsAround(w,origin,radius,seen);
             if(ctx.farm!=null && origin.getSquaredDistance(ctx.farm)<=96*96 && w.isChunkLoaded(ctx.farm))
-                countCropsAround(w,ctx.farm,12,seen);
-            return seen.size();
+                countCropsAround(w,ctx.farm,14,seen);
+            int mature=0, maxAge=0;
+            for(var q:seen) {
+                var st=w.getBlockState(q);
+                if(st.getBlock() instanceof CropBlock crop) {
+                    int age=crop.getAge(st);
+                    if(age>maxAge) maxAge=age;
+                    if(crop.isMature(st)) mature++;
+                } else if(st.isOf(Blocks.NETHER_WART)) {
+                    int age=st.get(NetherWartBlock.AGE);
+                    if(age>maxAge) maxAge=age;
+                    if(age>=3) mature++;
+                }
+            }
+            return new int[]{seen.size(),mature,maxAge};
+        }
+
+        static int countPlantedCrops(SkillContext ctx,int radius) {
+            return cropStats(ctx,radius)[0];
         }
 
         private static void countCropsAround(net.minecraft.world.World w,BlockPos center,int radius,Set<BlockPos> seen) {
@@ -822,33 +847,65 @@ final class WorldSkills {
             }
         }
 
+        static BlockPos findImmatureCrop(SkillContext ctx) {
+            var w=ctx.c.world;
+            var origin=ctx.c.player.getBlockPos();
+            if(ctx.farm!=null && origin.getSquaredDistance(ctx.farm)<=96*96 && w.isChunkLoaded(ctx.farm)) {
+                BlockPos near=scanCropAround(ctx,ctx.farm,14,false);
+                if(near!=null) return near;
+            }
+            return scanCropAround(ctx,origin,44,false);
+        }
+
         static BlockPos findMatureCrop(SkillContext ctx) {
+            var w=ctx.c.world;
+            var origin=ctx.c.player.getBlockPos();
+            if(ctx.farm!=null && origin.getSquaredDistance(ctx.farm)<=96*96 && w.isChunkLoaded(ctx.farm)) {
+                BlockPos near=scanCropAround(ctx,ctx.farm,14,true);
+                if(near!=null) return near;
+            }
+            return scanCropAround(ctx,origin,44,true);
+        }
+
+        private static BlockPos scanCropAround(SkillContext ctx,BlockPos center,int radius,boolean wantMature) {
             var w=ctx.c.world;
             var origin=ctx.c.player.getBlockPos();
             BlockPos best=null;
             double bestSq=Double.POSITIVE_INFINITY;
-            int radius=44;
             for(int dx=-radius;dx<=radius;dx++) {
                 for(int dz=-radius;dz<=radius;dz++) {
                     int d2=dx*dx+dz*dz;
-                    if(d2>radius*radius || d2>bestSq) continue;
-                    int x=origin.getX()+dx, z=origin.getZ()+dz;
-                    if(!w.isChunkLoaded(new BlockPos(x,origin.getY(),z))) continue;
+                    if(d2>radius*radius) continue;
+                    int x=center.getX()+dx, z=center.getZ()+dz;
+                    if(!w.isChunkLoaded(new BlockPos(x,center.getY(),z))) continue;
                     int topY=w.getTopY(net.minecraft.world.Heightmap.Type.MOTION_BLOCKING_NO_LEAVES,x,z);
-                    int dy=topY-origin.getY();
+                    int dy=topY-center.getY();
                     if(dy<-18 || dy>10) continue;
                     var q=new BlockPos(x,topY,z);
                     if(ctx.rejected.contains(q)) continue;
                     var st=w.getBlockState(q);
-                    boolean mature=(st.getBlock() instanceof CropBlock crop && crop.isMature(st)) ||
-                        (st.isOf(Blocks.NETHER_WART) && st.get(NetherWartBlock.AGE)>=3);
-                    if(mature) {
+                    boolean match;
+                    if(wantMature) {
+                        match=(st.getBlock() instanceof CropBlock crop && crop.isMature(st)) ||
+                              (st.isOf(Blocks.NETHER_WART) && st.get(NetherWartBlock.AGE)>=3);
+                    } else {
+                        match=(st.getBlock() instanceof CropBlock crop && !crop.isMature(st));
+                    }
+                    if(match) {
                         double sq=origin.getSquaredDistance(q);
                         if(sq<bestSq) { bestSq=sq; best=q; }
                     }
                 }
             }
             return best;
+        }
+
+        private static void registerPlantedFarm(SkillContext ctx,BlockPos farmlandPos,String verb) {
+            ctx.farm=farmlandPos;
+            ctx.b.memory.setProperty("farm",farmlandPos.toShortString());
+            if(ctx.playerMemory!=null) ctx.playerMemory.onCropPlanted(ctx.c,farmlandPos);
+            int[] stats=cropStats(ctx,48);
+            System.out.println("FARM "+verb+" at "+farmlandPos.toShortString()+" (total="+stats[0]+", mature="+stats[1]+", maxAge="+stats[2]+")");
         }
 
         public Status tick(SkillContext ctx) {
@@ -885,6 +942,7 @@ final class WorldSkills {
                     case "seeds" -> findGrassTarget(ctx);
                     case "till" -> findTillablePlot(ctx);
                     case "plant" -> findEmptyFarmland(ctx);
+                    case "grow" -> findImmatureCrop(ctx);
                     case "harvest" -> findMatureCrop(ctx);
                     default -> null;
                 };
@@ -962,7 +1020,7 @@ final class WorldSkills {
                         return Status.RUNNING;
                     }
                     if(!w.isAir(targetPlot.up())) {
-                        System.out.println("FARM tilled+planted at "+targetPlot.toShortString());
+                        registerPlantedFarm(ctx,targetPlot,"tilled+planted");
                     }
                     done++;
                     targetPlot=null;
@@ -989,7 +1047,7 @@ final class WorldSkills {
 
             if("plant".equals(mode)) {
                 if(!w.isAir(targetPlot.up())) {
-                    System.out.println("FARM planted crop at "+targetPlot.toShortString());
+                    registerPlantedFarm(ctx,targetPlot,"planted");
                     done++; targetPlot=null; aimTicks=0;
                     return done>=maxBatch?Status.SUCCEEDED:Status.RUNNING;
                 }
@@ -1009,17 +1067,41 @@ final class WorldSkills {
                 return Status.RUNNING;
             }
 
+            if("grow".equals(mode)) {
+                var st=w.getBlockState(targetPlot);
+                if(!(st.getBlock() instanceof CropBlock crop) || crop.isMature(st)) {
+                    System.out.println("FARM bonemealed_mature at "+targetPlot.toShortString());
+                    done++; targetPlot=null; aimTicks=0;
+                    return done>=maxBatch?Status.SUCCEEDED:Status.RUNNING;
+                }
+                if(!p.getMainHandStack().isOf(Items.BONE_MEAL)) {
+                    if(!ctx.select(Items.BONE_MEAL)) return done>0?Status.SUCCEEDED:Status.FAILED;
+                    ctx.waitUntil=ctx.ticks+2;
+                    return Status.RUNNING;
+                }
+                ctx.label("Fertilizing crops ("+done+"/"+maxBatch+")");
+                Vec3d top=Vec3d.ofCenter(targetPlot);
+                Walk.face(ctx.c,top);
+                ctx.c.interactionManager.interactBlock(p,Hand.MAIN_HAND,new BlockHitResult(top,Direction.UP,targetPlot,false));
+                p.swingHand(Hand.MAIN_HAND);
+                ctx.waitUntil=ctx.ticks+6;
+                if(++aimTicks>12) { ctx.reject(targetPlot); targetPlot=null; aimTicks=0; }
+                return Status.RUNNING;
+            }
+
             if("harvest".equals(mode)) {
                 var st=w.getBlockState(targetPlot);
                 if(st.isAir()) {
-                    // Replant immediately on the farmland beneath if we hold crop seeds!
+                    // Replant immediately on the farmland beneath using direct Direction.UP hit!
                     var below=targetPlot.down();
                     if(w.getBlockState(below).isOf(Blocks.FARMLAND) && ctx.selectMatching(SkillContext::isCropSeed)) {
-                        Walk.face(ctx.c,Vec3d.ofCenter(below).add(0,0.45,0));
-                        if(ctx.c.crosshairTarget instanceof BlockHitResult hit && hit.getBlockPos().equals(below)) {
-                            ctx.c.interactionManager.interactBlock(p,Hand.MAIN_HAND,hit);
-                            p.swingHand(Hand.MAIN_HAND);
-                        }
+                        Vec3d top=Vec3d.ofCenter(below).add(0,0.47,0);
+                        Walk.face(ctx.c,top);
+                        ctx.c.interactionManager.interactBlock(p,Hand.MAIN_HAND,new BlockHitResult(top,Direction.UP,below,false));
+                        p.swingHand(Hand.MAIN_HAND);
+                        registerPlantedFarm(ctx,below,"harvested+replanted");
+                    } else {
+                        System.out.println("FARM harvested at "+targetPlot.toShortString());
                     }
                     done++;
                     targetPlot=null;

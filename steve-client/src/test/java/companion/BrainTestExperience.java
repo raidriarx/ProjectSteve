@@ -768,6 +768,27 @@ final class BrainTestExperience {
             assert !respawnBook.progress.activeObjective.failedApproaches.contains("hunt")
                 && "hunt".equals(respawnBook.progress.activeObjective.approach)
                 : "Exploring >=20m must unban hunt for fresh area";
+
+            // 17. Codex 09:31 sustainable home farm: farm landmark survives 100 station insertions & reload,
+            // and farm:grow / craft:bone_meal / craft:bread survive food_recovery with meals=0!
+            var farmBook=new ExperienceBook();
+            var farmPt=new ExperienceBook.Point("minecraft:overworld",28,62,-10);
+            farmBook.see("farm",farmPt,49,null);
+            for(int i=0;i<110;i++) farmBook.see("table",new ExperienceBook.Point("minecraft:overworld",i*5,70,0),49,null);
+            farmBook.save(file);
+            var reloadedFarm=ExperienceBook.load(file);
+            assert reloadedFarm.places.stream().anyMatch(l->"farm".equals(l.type()) && l.at().equals(farmPt))
+                : "Planted farm landmark must persist across 110 station inserts and reload";
+            reloadedFarm.progress.syncObjective("food_recovery","Secure safe food reserve","edibleNutrition>=12",
+                0,12,0,12,42,49,List.of("farm","hunt","explore"),"farm:grow",List.of("farm:grow","craft:bone_meal","farm:harvest","craft:bread"));
+            var growAvail=new ArrayList<>(List.of("gather:logs","craft:bone_meal","farm:grow","craft:bread","move:explore"));
+            var growAdv=new ProjectAdvisor(reloadedFarm,new ProjectAdvisor.Situation(farmPt,49,20,12,0,2,0,true,false,10,0,false,false),growAvail);
+            growAdv.farmStatus(4,0,3,"28, 62, -10",5);
+            growAdv.applyObjective();
+            var growRep=growAdv.plan("rxdr",false);
+            assert growAvail.getFirst().equals("farm:grow") && growAvail.contains("craft:bone_meal") && growAvail.contains("craft:bread")
+                && !growAvail.contains("gather:logs") && growRep.containsKey("farmStatus")
+                : "farm:grow / craft:bone_meal / craft:bread must survive food_recovery and report farmStatus: "+growAvail;
             System.out.println("Closed-loop objective, respawn guard, and strategy-switch tests passed");
         } finally {
             Files.deleteIfExists(file);

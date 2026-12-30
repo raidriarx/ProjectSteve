@@ -159,6 +159,7 @@ final class SkillRunner {
             // 3. Universal Farming affordances FIRST on surface (including under forest canopy!) so they are never clipped by the 18-action cap!
             if(nearSurfaceSky) {
                 if(WorldSkills.FarmSkill.findMatureCrop(ctx)!=null) choices.add("farm:harvest");
+                if(ctx.count(Items.BONE_MEAL)>0 && WorldSkills.FarmSkill.findImmatureCrop(ctx)!=null) choices.add("farm:grow");
                 if(ctx.hasPlantableSeeds() && WorldSkills.FarmSkill.findEmptyFarmland(ctx)!=null) choices.add("farm:plant");
                 if(ctx.hasHoe() && WorldSkills.FarmSkill.findTillablePlot(ctx)!=null) choices.add("farm:till");
                 if(ctx.countPlantableSeeds()<8 && WorldSkills.FarmSkill.findGrassTarget(ctx)!=null) choices.add("farm:seeds");
@@ -267,7 +268,7 @@ final class SkillRunner {
                 for(String act:playerMemory.priorityObjectiveActions())
                     if(list.contains(act) && !mustKeep.contains(act)) mustKeep.add(act);
             }
-            for(String essential:List.of("mine:surface","mine:vein","smelt:collect","move:explore")) {
+            for(String essential:List.of("farm:harvest","farm:grow","craft:bread","mine:surface","mine:vein","smelt:collect","move:explore")) {
                 if(list.contains(essential) && !mustKeep.contains(essential)) mustKeep.add(essential);
             }
             var trimmed=new ArrayList<>(list.subList(0,18));

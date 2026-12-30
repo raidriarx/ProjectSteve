@@ -695,17 +695,17 @@ final class Skills {
                 return Status.FAILED;
             }
             double dist=p.distanceTo(prey);
-            if(p.canSee(prey)) unseenTicks=0;
-            else if(++unseenTicks>200 && dist>16.0) {
-                failReason=dealtDamage?"damage_without_kill":"lost_sight";
-                System.out.println("HUNT fail reason="+failReason+" dist="+Math.round(dist)+"m");
-                return Status.FAILED;
-            }
-            if(dist<bestDist-1.5) { bestDist=dist; staleTicks=0; }
+            if(dist<bestDist-1.5) { bestDist=dist; staleTicks=0; unseenTicks=0; }
             else if(++staleTicks>180) {
                 failReason=dealtDamage?"damage_without_kill":"unreachable";
                 if("unreachable".equals(failReason)) UNREACHABLE_PREY.put(prey.getId(),ctx.c.world.getTime()+1800L);
                 System.out.println("HUNT fail reason="+failReason+" dist="+Math.round(dist)+"m best="+Math.round(bestDist)+"m");
+                return Status.FAILED;
+            }
+            if(p.canSee(prey)) unseenTicks=0;
+            else if(++unseenTicks>300 && staleTicks>100 && dist>16.0) {
+                failReason=dealtDamage?"damage_without_kill":"lost_sight";
+                System.out.println("HUNT fail reason="+failReason+" dist="+Math.round(dist)+"m");
                 return Status.FAILED;
             }
             ctx.label("Hunting "+prey.getType().getName().getString().toLowerCase(Locale.ROOT)+" ("+Math.round(dist)+"m)");

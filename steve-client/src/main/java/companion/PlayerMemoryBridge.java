@@ -47,6 +47,13 @@ final class PlayerMemoryBridge {
         book.progress.confirm(name,at.dimension()+" "+at.coords(),done,total,home,habitable);
         book.save(file);
     }
+    /** Immediately registers & persists a real planted farm landmark at actual planting coordinates. */
+    void onCropPlanted(MinecraftClient c,BlockPos farmlandPos) {
+        if(!ready(c) || farmlandPos==null) return;
+        var at=point(c,farmlandPos);
+        book.see("farm",at,day(c),null);
+        book.save(file);
+    }
     void onDeath(MinecraftClient c) {
         if(!ready(c)) return;
         interrupt();
@@ -420,27 +427,47 @@ final class PlayerMemoryBridge {
             book.places.stream().anyMatch(l->"bed".equals(l.type()) && dim.equals(l.at().dimension()));
         boolean ownsBed=knownBed || index.beds.stream().anyMatch(bag::containsKey);
         var bedRoute=ownsBed?null:index.bed(bag);
-        // Always surface high-value direct farming affordances when ready (harvest mature crops, plant/till carried seeds near water).
+        // Always surface high-value direct farming affordances & crop growth status (keep crops ticking inside simulation-distance=6!).
+        int[] cStats=skills!=null?WorldSkills.FarmSkill.cropStats(skills.ctx,64):new int[]{0,0,0};
+        int liveCrops=cStats[0], matureCrops=cStats[1], maxCropAge=cStats[2];
+        BlockPos knownFarmPos=skills!=null && skills.ctx.farm!=null?skills.ctx.farm:
+            book.places.stream().filter(l->"farm".equals(l.type()) && dim.equals(l.at().dimension()))
+                .map(l->new BlockPos(l.at().x(),l.at().y(),l.at().z())).findFirst().orElse(null);
+        int farmDist=knownFarmPos!=null?(int)Math.round(Math.sqrt(c.player.getBlockPos().getSquaredDistance(knownFarmPos))):-1;
+        if(liveCrops>0 || knownFarmPos!=null) {
+            advisor.farmStatus(liveCrops,matureCrops,maxCropAge,knownFarmPos!=null?knownFarmPos.toShortString():"",farmDist);
+        }
         if(allowed.contains("farm:harvest")) {
-            advisor.offer("farm:harvest",115,"harvest mature crops for renewable food");
+            advisor.offer("farm:harvest",118,"harvest mature crops for wheat/bread");
+        } else if(allowed.contains("craft:bread")) {
+            advisor.offer("craft:bread",117,"craft bread from harvested wheat");
+        } else if(allowed.contains("farm:grow") && liveCrops>0) {
+            advisor.offer("farm:grow",115,"bonemeal planted crops to harvest faster");
+        } else if(allowed.contains("craft:bone_meal") && liveCrops>0 && matureCrops==0 && bag.getOrDefault("bone",0)>0) {
+            advisor.offer("craft:bone_meal",113,"craft bone meal to ripen crops now");
         } else if(allowed.contains("farm:plant") && skills!=null && skills.ctx.countPlantableSeeds()>0) {
             advisor.offer("farm:plant",112,"plant carried seeds on irrigated farmland");
-        } else if(allowed.contains("farm:till") && skills!=null && skills.ctx.countPlantableSeeds()>=3 && foodLvl>=10) {
-            advisor.offer("farm:till",104,"till and plant seeds near water");
+        } else if(allowed.contains("farm:till") && skills!=null && skills.ctx.countPlantableSeeds()>0 && (liveCrops<6 || foodLvl>=10)) {
+            advisor.offer("farm:till",106,"expand renewable irrigated crop plot");
         }
 
         // Sync reusable closed-loop objective with unified prerequisite dependency chains:
         // 1. Food recovery stays active whenever actual safe nutrition < 12 (even for 2+ low-nutrition items totaling <12!).
         // 2. Next gate: Bed setup when no known bed exists in this dimension and carrying wool (or frequent deaths).
-        // 3. Renewable farm gate: Plant a real verified crop plot (>=3 live crops in world) when carrying seeds + hoe/farmland.
-        // 4. Otherwise: Non-food gear upgrade (ore upgrades -> torch prep + mining; animal-drop upgrades -> hunt/explore!).
-        int liveCrops=skills!=null?WorldSkills.FarmSkill.countPlantedCrops(skills.ctx,48):0;
-        boolean farmEstablished=liveCrops>=3 || book.progress.achievements.stream().anyMatch(m->m.contains("Plant a renewable crop plot"));
+        // 3. Renewable farm gate: Establish a real verified renewable crop plot (>=6 live crops in world) when carrying seeds + hoe/farmland.
+        // 4. Otherwise: Non-food gear upgrade (ore upgrades -> torch prep + mining; animal-drop upgrades -> bound producer hunt/rescore!).
+        boolean farmEstablished=liveCrops>=6 || (book.progress.achievements.stream().anyMatch(m->m.contains("Plant a renewable crop plot")) && liveCrops>=3);
         if(safeNutrition<12) {
             var prereqs=new ArrayList<String>();
             if(allowed.contains("smelt:collect")) prereqs.add("smelt:collect");
+            if(allowed.contains("craft:bread")) prereqs.add("craft:bread");
+            if(allowed.contains("farm:harvest")) prereqs.add("farm:harvest");
+            if(liveCrops>0 && matureCrops==0) {
+                if(allowed.contains("farm:grow")) prereqs.add("farm:grow");
+                else if(allowed.contains("craft:bone_meal") && bag.getOrDefault("bone",0)>0) prereqs.add("craft:bone_meal");
+            }
             var mealOpt=index.meal(bag,allowed);
-            if(mealOpt!=null) prereqs.add(mealOpt.action());
+            if(mealOpt!=null && !prereqs.contains(mealOpt.action())) prereqs.add(mealOpt.action());
             if(rawFood>0) {
                 if(allowed.contains("place:furnace")) prereqs.add("place:furnace");
                 if(allowed.contains("craft:furnace")) prereqs.add("craft:furnace");
@@ -453,7 +480,7 @@ final class PlayerMemoryBridge {
             var viable=new ArrayList<String>();
             if(!exactNext.isEmpty()) viable.add(ProjectProgress.approachOf(exactNext));
             if(!carriedCanCloseGap) {
-                if(allowed.stream().anyMatch(a->a.equals("farm:harvest") || a.equals("farm:plant") || a.equals("farm:till")))
+                if(allowed.stream().anyMatch(a->a.equals("farm:harvest") || a.equals("farm:grow") || a.equals("farm:plant") || a.equals("farm:till")))
                     viable.add("farm");
                 if(allowed.stream().anyMatch(a->a.startsWith("hunt:"))) viable.add("hunt");
                 if(allowed.stream().anyMatch(a->a.equals("move:explore") || a.equals("move:north") || a.equals("move:east") ||
@@ -466,7 +493,7 @@ final class PlayerMemoryBridge {
             lastViableApproaches=List.copyOf(viable);
             book.progress.syncObjective("food_recovery","Secure safe food reserve",
                 "edibleNutrition>=12 without intervening death",safeNutrition,12,rawFood,foodLvl,book.totalDeaths,day(c),
-                viable,carriedCanCloseGap || mealOpt!=null?exactNext:"",prereqs);
+                viable,carriedCanCloseGap || mealOpt!=null || !prereqs.isEmpty()?exactNext:"",prereqs);
         } else if(book.progress.activeObjective!=null && "food_recovery".equals(book.progress.activeObjective.id)) {
             lastViableApproaches=List.of();
             book.progress.syncObjective("food_recovery","Secure safe food reserve",
@@ -505,12 +532,12 @@ final class PlayerMemoryBridge {
             String exactNext=prereqs.getFirst();
             lastViableApproaches=List.of("farm");
             book.progress.syncObjective("farm_setup","Plant a renewable crop plot",
-                "crops>=3 planted near water",liveCrops,3,0,foodLvl,book.totalDeaths,day(c),
-                List.of("farm"),exactNext,prereqs,"farm:plant",liveCrops>=3);
-        } else if(liveCrops>=3 && book.progress.activeObjective!=null && "farm_setup".equals(book.progress.activeObjective.id)) {
+                "crops>=6 planted near water",liveCrops,6,0,foodLvl,book.totalDeaths,day(c),
+                List.of("farm"),exactNext,prereqs,"farm:plant",liveCrops>=6);
+        } else if(liveCrops>=6 && book.progress.activeObjective!=null && "farm_setup".equals(book.progress.activeObjective.id)) {
             lastViableApproaches=List.of();
             book.progress.syncObjective("farm_setup","Plant a renewable crop plot",
-                "crops>=3 planted near water",liveCrops,3,0,foodLvl,book.totalDeaths,day(c),List.of(),"",List.of(),"farm:plant",true);
+                "crops>=6 planted near water",liveCrops,6,0,foodLvl,book.totalDeaths,day(c),List.of(),"",List.of(),"farm:plant",true);
         } else if(goal!=null) {
             int held=goal.reserved().values().stream().mapToInt(Integer::intValue).sum();
             int missing=goal.deficits().values().stream().mapToInt(Integer::intValue).sum();

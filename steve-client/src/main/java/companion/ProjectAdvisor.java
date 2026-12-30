@@ -52,6 +52,25 @@ final class ProjectAdvisor {
         if(!defer.isEmpty() && allowed.stream().anyMatch(a->!defer.contains(a) && !Set.of("rest","ponder","continue").contains(a)))
             allowed.removeIf(defer::contains);
     }
+    void farmStatus(int totalCrops,int matureCrops,int maxAge,String coords,int dist) {
+        String loc=coords.isEmpty()?"nearby":coords+(dist>=0?" ("+dist+"m away)":"");
+        if(matureCrops>0) {
+            report.put("farmStatus",matureCrops+"/"+totalCrops+" crops MATURE at "+loc+" — harvest and craft bread now!");
+        } else if(totalCrops>0) {
+            report.put("farmStatus",totalCrops+" growing crops at "+loc+" (max stage "+maxAge+"/7; stay within 80m or bonemeal so crops keep ticking)");
+            // Gently prefer nearby productive work over wandering out of simulation-distance=6 while crops are growing!
+            if(dist>=0 && dist<=80 && s.meals>0) {
+                for(String move:List.of("move:explore","move:north","move:east","move:south","move:west")) {
+                    if(allowed.contains(move)) {
+                        var cur=options.get(move);
+                        options.put(move,new Step(move,(cur!=null?cur.score:0)-25,"stay within 80m so farm crops grow"));
+                    }
+                }
+            }
+        } else if(!coords.isEmpty()) {
+            report.put("farmStatus","Remembered farm at "+loc+" — plant/expand crop plot");
+        }
+    }
     void material(String id,int deficit,String next) {
         if(deficit<=0 || (!s.addressed && s.meals==0)) return;
         String why="need "+deficit+" more "+id;
@@ -107,7 +126,8 @@ final class ProjectAdvisor {
         if("food_recovery".equals(obj.id) && s.meals==0) {
             var keep=new HashSet<String>(List.of("move:land","escape","mine:surface","interact:bed","move:camp",
                 "rest","ponder","continue","visit","invite","store:withdraw","smelt:collect","farm:harvest",
-                "farm:plant","farm:till","move:explore","move:north","move:east","move:south","move:west"));
+                "farm:grow","farm:plant","farm:till","farm:seeds","craft:bone_meal","craft:bread",
+                "move:explore","move:north","move:east","move:south","move:west"));
             if(!obj.nextAction.isEmpty()) keep.add(obj.nextAction);
             keep.addAll(obj.prerequisiteActions);
             for(String a:allowed) {

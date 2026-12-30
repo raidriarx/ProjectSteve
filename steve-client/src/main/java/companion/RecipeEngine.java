@@ -387,6 +387,7 @@ final class RecipeEngine {
         if(path.equals("chest") || path.equals("barrel")) return hasNearChest?0:(freeSlots<=8?94:74);
         if(path.equals("bucket")) return 73;
         if(path.equals("shears")) return 66;
+        if(path.equals("bone_meal")) return 82;
         if(path.equals("bread") || stack.contains(DataComponentTypes.FOOD)) return 78;
         // 3. Modded RPG class gear / weapons / spellbooks.
         if(!id.getNamespace().equals("minecraft") &&
