@@ -489,6 +489,7 @@ final class PlayerMemoryBridge {
         }
         boolean localBed=context.get("localStations") instanceof Collection<?> stations &&
             stations.stream().anyMatch(v->v.toString().startsWith("bed ("));
+        if(skills!=null) advisor.compostStep=skills.compostStep;
         advisor.survival(index,bag,localBed);
         var bestPick=java.util.stream.StreamSupport.stream(c.player.getInventory().main.spliterator(),false)
             .filter(st->st.getItem() instanceof PickaxeItem && RecipeEngine.harvestTier(st)==tier)
@@ -670,6 +671,11 @@ final class PlayerMemoryBridge {
             if(liveCrops>0 && matureCrops==0) {
                 if(allowed.contains("farm:grow")) prereqs.add("farm:grow");
                 else if(allowed.contains("craft:bone_meal") && bag.getOrDefault("bone",0)>0) prereqs.add("craft:bone_meal");
+            }
+            if(liveCrops>0 && matureCrops==0 && rawFood==0 && mealOpt==null && skills!=null &&
+               !skills.compostStep.isEmpty() && allowed.contains(skills.compostStep)) {
+                prereqs.add(skills.compostStep);
+                advisor.offer(skills.compostStep,111,"recycle surplus seeds for bone meal while crops mature");
             }
             if(rawFood>0) {
                 boolean hasLocalFurnace=skills!=null && skills.ctx.hasLocalFurnace();

@@ -8,6 +8,12 @@ import java.util.*;
  * (12 loose fence blocks alone NEVER verify as a pen!).
  */
 final class PastureRules {
+    // Reserve a complete field's worth. Start a new bin only with a plausible batch.
+    static boolean canCompost(int seeds,int level) {
+        if(level>=7) return true;
+        int spare=seeds-FARM_SOFT_TARGET_CROPS;
+        return level<=0 ? spare>=20 : spare>0;
+    }
     enum Cell { FLOOR, WALL, GATE, STEP_OUT, BLOCKED }
 
     record Enclosure(boolean valid,String reason,int interiorArea,int gateCount,int fenceCount,

@@ -1348,6 +1348,9 @@ final class BrainTestExperience {
             assert !PastureRules.canExtendBank(1,1,true,false);
             assert !PastureRules.canExtendBank(1,2,false,false);
             assert !PastureRules.canExtendBank(1,2,true,true);
+            assert !PastureRules.canCompost(37,-1) && PastureRules.canCompost(38,0);
+            assert PastureRules.canCompost(19,6) && !PastureRules.canCompost(18,6);
+            assert PastureRules.canCompost(0,8);
             // 31. Codex 17:56 Work Order — Sustainable Farm & Livestock Regressions:
             // (a) Edge-connected hydrated crop counter separates connected vs isolated vs empty soil vs dry crops!
             var fieldGrid=new PastureRules.PlotState[7][7];

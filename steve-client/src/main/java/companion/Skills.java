@@ -456,6 +456,7 @@ final class Skills {
             if(below.getCollisionShape(w,q.down()).isEmpty() || Walk.hazard(below) ||
                below.isIn(BlockTags.LEAVES) || below.isIn(BlockTags.LOGS)) return false;
             if(p.getBoundingBox().intersects(new Box(q))) return false;
+            if(item==Items.COMPOSTER && (below.isOf(Blocks.FARMLAND) || !w.getBlockState(q.up()).isAir())) return false;
             if(isChest && w.getBlockState(q.up()).isSolidBlock(w,q.up())) return false;
             if(isBed) {
                 // Bed requires a 2-block footprint; check the far side along player->q direction.
@@ -485,7 +486,9 @@ final class Skills {
             var w=ctx.c.world;
             if(isSatisfied(ctx)) {
                 var st=w.getBlockState(placedPos);
-                if(st.isOf(Blocks.CRAFTING_TABLE)) {
+                if(st.isOf(Blocks.COMPOSTER)) {
+                    ctx.b.memory.setProperty(CompostSkill.key(ctx),placedPos.toShortString());
+                } else if(st.isOf(Blocks.CRAFTING_TABLE)) {
                     ctx.table=placedPos;
                     ctx.b.memory.setProperty("camp",placedPos.toShortString());
                     ctx.b.remember("Placed a crafting table at "+placedPos.toShortString()+".");

@@ -12,6 +12,7 @@ import net.minecraft.registry.tag.BlockTags;
  */
 final class SkillRunner {
     final SkillContext ctx;
+    String compostStep="";
     private Skill active;
     private String activeKey="";
     private final Map<String,Integer> cooldownUntil=new HashMap<>();
@@ -37,7 +38,7 @@ final class SkillRunner {
                active instanceof Skills.PlaceSkill || active instanceof Skills.SmeltSkill ||
                active instanceof Skills.HuntSkill || active instanceof Skills.InteractSkill ||
                active instanceof Skills.BuildShelterSkill || active instanceof Skills.EscapeSkill ||
-               active instanceof WorldSkills.MineSkill || active instanceof WorldSkills.FarmSkill ||
+               active instanceof WorldSkills.MineSkill || active instanceof CompostSkill || active instanceof WorldSkills.FarmSkill ||
                active instanceof WorldSkills.BreedSkill || active instanceof WorldSkills.StoreSkill ||
                active instanceof ArchitectSkill;
     }
@@ -47,7 +48,7 @@ final class SkillRunner {
                active instanceof Skills.PonderSkill ||
                (!ctx.nav.active() && (active instanceof Skills.CraftSkill ||
                 active instanceof Skills.SmeltSkill || active instanceof Skills.InteractSkill ||
-                active instanceof WorldSkills.StoreSkill)) ||
+                active instanceof CompostSkill || active instanceof WorldSkills.StoreSkill)) ||
                (ctx.c.options.attackKey.isPressed() &&
                 (active instanceof Skills.GatherSkill || active instanceof WorldSkills.MineSkill ||
                  active instanceof WorldSkills.FarmSkill || active instanceof Skills.EscapeSkill ||
@@ -84,6 +85,7 @@ final class SkillRunner {
      */
     List<String> availableActions(ClassBrain.Archetype arch,int caution,LoopWatch loopWatch,int seconds,boolean nightOrSunset) {
         var choices=new LinkedHashSet<String>();
+        compostStep="";
         var p=ctx.c.player;
         var w=ctx.c.world;
         boolean sky=p!=null && w!=null && Skills.EscapeSkill.onOpenSurface(w,p.getBlockPos());
@@ -171,6 +173,11 @@ final class SkillRunner {
                     p.getBlockPos().getSquaredDistance(bestFarm)<=48*48 ||
                     p.getBlockPos().getSquaredDistance(bestFarm)>260*260;
                 if(WorldSkills.FarmSkill.findMatureCrop(ctx)!=null) choices.add("farm:harvest");
+                else if(p.getHungerManager().getFoodLevel()<=14 && Combat.totalSafeNutrition(ctx.c)==0 &&
+                        WorldSkills.FarmSkill.findImmatureCrop(ctx)!=null) {
+                    compostStep=CompostSkill.next(ctx);
+                    if(compostStep.equals("farm:compost")) choices.add(compostStep);
+                }
                 if(ctx.count(Items.BONE_MEAL)>0 && WorldSkills.FarmSkill.findImmatureCrop(ctx)!=null) choices.add("farm:grow");
                 if(ctx.hasPlantableSeeds() && WorldSkills.FarmSkill.findEmptyFarmland(ctx)!=null) choices.add("farm:plant");
                 if(canExpandHere && ctx.hasHoe() && WorldSkills.FarmSkill.findTillablePlot(ctx)!=null) choices.add("farm:till");
@@ -203,19 +210,20 @@ final class SkillRunner {
             // 7. Universal RecipeManager craftables (pruned for dominance & station dedup, boosted for active build & active objective target!)
             Map<String,Integer> craftBoost=buildMissing;
             var objPriority=playerMemory!=null?playerMemory.priorityObjectiveActions():List.<String>of();
-            if(!objPriority.isEmpty()) {
+            if(!objPriority.isEmpty() || compostStep.startsWith("craft:")) {
                 var boosted=new LinkedHashMap<String,Integer>(buildMissing);
+                if(compostStep.startsWith("craft:")) boosted.put(compostStep.substring(6),1);
                 for(String act:objPriority) {
                     if(act.startsWith("craft:")) boosted.putIfAbsent(act.substring(6),1);
                 }
                 craftBoost=boosted;
             }
             var craftables=RecipeEngine.craftableNow(ctx.c,ctx.hasLocalWorkbench(),nearTable,nearFurnace,nearBed,nearChest,6,craftBoost);
-            for(var item:craftables) choices.add("craft:"+item);
+            for(var item:craftables) if(!item.equals("composter") || compostStep.equals("craft:composter")) choices.add("craft:"+item);
 
             // 8. Placeable utility blocks in bag
             for(var item:RecipeEngine.placeableUtilityInBag(ctx.c,nearTable,nearFurnace,nearBed,nearChest))
-                choices.add("place:"+item);
+                if(!item.equals("composter") || compostStep.equals("place:composter")) choices.add("place:"+item);
 
             // 9. Universal Furnace smelting & collection (FuelRegistry gated; skip new loads while furnace is busy!)
             if(ctx.hasLocalFurnace()) {
@@ -287,7 +295,7 @@ final class SkillRunner {
                 for(String act:playerMemory.priorityObjectiveActions())
                     if(list.contains(act) && !mustKeep.contains(act)) mustKeep.add(act);
             }
-            for(String essential:List.of("interact:bed","move:bed","shelter","move:furnace","farm:harvest","farm:plant","farm:till","farm:grow","craft:bread","move:farm","breed:cow","herd:cow","mine:surface","mine:vein","smelt:collect","move:explore")) {
+            for(String essential:List.of(compostStep,"interact:bed","move:bed","shelter","move:furnace","farm:harvest","farm:plant","farm:till","farm:grow","craft:bread","move:farm","breed:cow","herd:cow","mine:surface","mine:vein","smelt:collect","move:explore")) {
                 if(list.contains(essential) && !mustKeep.contains(essential)) mustKeep.add(essential);
             }
             var trimmed=new ArrayList<>(list.subList(0,18));
@@ -325,7 +333,7 @@ final class SkillRunner {
             case "craft" -> new Skills.CraftSkill(target);
             case "place" -> new Skills.PlaceSkill(target);
             case "smelt" -> new Skills.SmeltSkill(target);
-            case "farm" -> new WorldSkills.FarmSkill(target);
+            case "farm" -> "compost".equals(target)?new CompostSkill():new WorldSkills.FarmSkill(target);
             case "breed" -> new WorldSkills.BreedSkill(target);
             case "herd" -> new WorldSkills.HerdSkill(target);
             case "hunt" -> new Skills.HuntSkill(target,arch);

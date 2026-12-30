@@ -7,6 +7,7 @@ final class ProjectAdvisor {
     record Situation(ExperienceBook.Point here,long day,int hp,int food,int meals,int tier,int armor,
                      boolean shield,boolean night,int boredom,int social,boolean quiet,boolean addressed) {}
     record Step(String action,int score,String reason) {}
+    String compostStep="";
     private final ExperienceBook book;
     private final Situation s;
     private final List<String> allowed;
@@ -372,7 +373,7 @@ final class ProjectAdvisor {
             if(s.meals==0) {
                 var keep=new HashSet<String>(List.of("move:land","escape","mine:surface","interact:bed","move:bed","shelter","move:camp","move:furnace",
                     "rest","ponder","continue","visit","invite","store:withdraw","smelt:collect","farm:harvest",
-                    "farm:grow","farm:plant","farm:till","farm:seeds","move:farm","craft:bone_meal","craft:bread",
+                    "farm:compost","farm:grow","farm:plant","farm:till","farm:seeds","move:farm","craft:bone_meal","craft:bread",
                     "move:explore","move:north","move:east","move:south","move:west"));
                 if(!obj.nextAction.isEmpty()) keep.add(obj.nextAction);
                 keep.addAll(obj.prerequisiteActions);
@@ -543,6 +544,7 @@ final class ProjectAdvisor {
             // Keep ready-meal craft/workbench prerequisites & harvest open!
             var urgent=new HashSet<>(List.of("move:land","escape","mine:surface","farm:harvest",
                 "store:withdraw","smelt:collect","move:furnace","move:farm","continue","interact:bed"));
+            urgent.addAll(List.of("farm:grow","craft:bone_meal",compostStep));
             if(s.night || s.hp<=9) urgent.add("move:camp");
             else urgent.addAll(List.of("move:explore","move:north","move:east","move:south","move:west"));
             if(meal!=null) {
