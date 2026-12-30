@@ -93,10 +93,12 @@ final class PlayerMemoryBridge {
         if(book!=null) book.history.interrupt();
     }
     private String lastReadyGearAction="";
-    /** Returns active objective's exact target & next actions (plus any ready zero-missing tier upgrade!) so they survive caps. */
+    private String lastReadyMealAction="";
+    /** Returns active objective's exact target & next actions (plus any ready bag meal or zero-missing tier upgrade!) so they survive caps. */
     List<String> priorityObjectiveActions() {
         var out=new ArrayList<String>();
-        if(lastReadyGearAction!=null && !lastReadyGearAction.isEmpty()) out.add(lastReadyGearAction);
+        if(lastReadyMealAction!=null && !lastReadyMealAction.isEmpty()) out.add(lastReadyMealAction);
+        if(lastReadyGearAction!=null && !lastReadyGearAction.isEmpty() && !out.contains(lastReadyGearAction)) out.add(lastReadyGearAction);
         if(book==null || book.progress.activeObjective==null) return out;
         var obj=book.progress.activeObjective;
         obj.ensureLists();
@@ -477,6 +479,8 @@ final class PlayerMemoryBridge {
         } else if(goal==null && tierGoal!=null && index.requiresMining(tierGoal.deficits())) {
             goal=tierGoal;
         }
+        String readyMeal=index.readyCraftableMeal(bag);
+        lastReadyMealAction=readyMeal!=null?"craft:"+readyMeal:"";
         lastReadyGearAction=(goal!=null && goal.missing()==0)?"craft:"+goal.output():"";
         if(goal!=null) advisor.upgrade(goal,index.next(goal.output(),bag,allowed));
 
@@ -528,14 +532,14 @@ final class PlayerMemoryBridge {
         if(safeNutrition<12) {
             var prereqs=new ArrayList<String>();
             if(allowed.contains("smelt:collect")) prereqs.add("smelt:collect");
-            if(allowed.contains("craft:bread")) prereqs.add("craft:bread");
+            var mealOpt=index.meal(bag,allowed);
+            if(mealOpt!=null && !prereqs.contains(mealOpt.action())) prereqs.add(mealOpt.action());
+            if(allowed.contains("craft:bread") && !prereqs.contains("craft:bread")) prereqs.add("craft:bread");
             if(allowed.contains("farm:harvest")) prereqs.add("farm:harvest");
             if(liveCrops>0 && matureCrops==0) {
                 if(allowed.contains("farm:grow")) prereqs.add("farm:grow");
                 else if(allowed.contains("craft:bone_meal") && bag.getOrDefault("bone",0)>0) prereqs.add("craft:bone_meal");
             }
-            var mealOpt=index.meal(bag,allowed);
-            if(mealOpt!=null && !prereqs.contains(mealOpt.action())) prereqs.add(mealOpt.action());
             if(rawFood>0) {
                 boolean hasLocalFurnace=skills!=null && skills.ctx.hasLocalFurnace();
                 boolean hasLocalTable=skills!=null && skills.ctx.hasLocalWorkbench();

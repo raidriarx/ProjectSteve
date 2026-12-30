@@ -1086,6 +1086,60 @@ final class BrainTestExperience {
             var ripePick=ripeBook.bestFarm(freshGrowing,campRef,69);
             assert ripePick!=null && ripePick.at().equals(oldGrowing)
                 : "Growing field left ticking across elapsed days should rank higher as ripening-likely: "+ripePick;
+
+            // 25. Codex 14:33 bag-driven ready meal -> workbench acquisition -> craft path under critical hunger (2 HP, 1 hunger):
+            // 3 wheat + 77 planks + 3 iron + 9 sticks:
+            // (a) With nearby workbench -> craft:bread beats hunt:sheep & move:explore even at 2 HP, 1 hunger!
+            // (b) Without nearby workbench (no table in bag, planks available) -> craft:crafting_table survives urgent food<=6 filter & ranks #1!
+            // (c) Without nearby workbench (table in bag) -> place:crafting_table survives urgent food<=6 filter & ranks #1!
+            // (d) Same visit after bread crafted/eaten (food recovered) -> craft:iron_pickaxe ranks #1!
+            var breadIdx=new RecipePriorities();
+            breadIdx.add(new RecipePriorities.Recipe("bread",List.of(List.of("wheat"),List.of("wheat"),List.of("wheat")),0,0,true));
+            breadIdx.meals.put("bread",5);
+            breadIdx.add(new RecipePriorities.Recipe("iron_pickaxe",List.of(
+                List.of("iron_ingot"),List.of("iron_ingot"),List.of("iron_ingot"),List.of("stick"),List.of("stick")),3,0,true));
+            var fullInputsBag=Map.of("wheat",3,"birch_planks",77,"iron_ingot",3,"stick",9);
+            assert "bread".equals(breadIdx.readyCraftableMeal(fullInputsBag)) : "Bag-driven lookup must detect bread before action cap";
+            // (a) Critical hunger (2 HP, 1 hunger) WITH nearby table:
+            var critWithTable=new ArrayList<>(List.of("hunt:sheep","move:camp","move:explore","craft:bread","craft:iron_pickaxe"));
+            var critBook=new ExperienceBook();
+            critBook.progress.syncObjective("food_recovery","Secure safe food reserve","edibleNutrition>=12 without intervening death",
+                0,12,0,1,0,74,List.of("craft","hunt","explore"),"craft:bread",List.of("craft:bread"));
+            var critAdvA=new ProjectAdvisor(critBook,new ProjectAdvisor.Situation(sitePt,74,2,1,0,2,1,true,false,10,0,false,false),critWithTable);
+            critAdvA.survival(breadIdx,fullInputsBag,true);
+            critAdvA.upgrade(breadIdx.nearestUpgrade(2,fullInputsBag,Set.of(),critWithTable),"craft:iron_pickaxe");
+            critAdvA.applyObjective();
+            critAdvA.plan("rxdr",false);
+            assert critWithTable.getFirst().equals("craft:bread")
+                : "At 2 HP / 1 hunger with 3 wheat & nearby table, craft:bread must rank #1 (no scouting!): "+critWithTable;
+            // (b) Critical hunger (2 HP, 1 hunger) WITHOUT nearby table -> resolves craft:crafting_table from bag & keeps it through food<=6 filter!
+            var critNoTable=new ArrayList<>(List.of("hunt:sheep","move:explore","craft:crafting_table"));
+            var mealNoTable=breadIdx.meal(fullInputsBag,critNoTable);
+            assert mealNoTable!=null && "craft:crafting_table".equals(mealNoTable.action())
+                : "3 wheat without nearby table must resolve craft:crafting_table: "+mealNoTable;
+            var critAdvB=new ProjectAdvisor(critBook,new ProjectAdvisor.Situation(sitePt,74,2,1,0,2,1,true,false,10,0,false,false),critNoTable);
+            critAdvB.survival(breadIdx,fullInputsBag,true);
+            critAdvB.plan("rxdr",false);
+            assert critNoTable.getFirst().equals("craft:crafting_table")
+                : "craft:crafting_table for 3 wheat must survive critical hunger filter and rank #1: "+critNoTable;
+            // (c) Critical hunger WITHOUT nearby table, carrying crafting_table -> place:crafting_table ranks #1!
+            var bagWithTable=Map.of("wheat",3,"crafting_table",1,"iron_ingot",3,"stick",9);
+            var critPlaceTable=new ArrayList<>(List.of("move:explore","place:crafting_table"));
+            var critAdvC=new ProjectAdvisor(critBook,new ProjectAdvisor.Situation(sitePt,74,2,1,0,2,1,true,false,10,0,false,false),critPlaceTable);
+            critAdvC.survival(breadIdx,bagWithTable,true);
+            critAdvC.plan("rxdr",false);
+            assert critPlaceTable.getFirst().equals("place:crafting_table")
+                : "place:crafting_table for 3 wheat must survive critical hunger filter and rank #1: "+critPlaceTable;
+            // (d) Same visit after bread baked & eaten (hunger=10, hp=14, still meals=0) -> craft:iron_pickaxe ranks #1!
+            var postBreadBag=Map.of("iron_ingot",3,"stick",9);
+            var sameVisitAvail=new ArrayList<>(List.of("move:explore","craft:iron_pickaxe"));
+            var sameVisitAdv=new ProjectAdvisor(critBook,new ProjectAdvisor.Situation(sitePt,74,14,10,0,2,1,true,false,10,0,false,false),sameVisitAvail);
+            sameVisitAdv.survival(breadIdx,postBreadBag,true);
+            sameVisitAdv.upgrade(breadIdx.nearestUpgrade(2,postBreadBag,Set.of(),sameVisitAvail),"craft:iron_pickaxe");
+            sameVisitAdv.applyObjective();
+            sameVisitAdv.plan("rxdr",false);
+            assert sameVisitAvail.getFirst().equals("craft:iron_pickaxe")
+                : "After bread eaten at same table, craft:iron_pickaxe must rank #1: "+sameVisitAvail;
             System.out.println("Closed-loop objective, respawn guard, and strategy-switch tests passed");
         } finally {
             Files.deleteIfExists(file);

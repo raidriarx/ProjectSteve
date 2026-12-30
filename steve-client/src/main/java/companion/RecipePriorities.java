@@ -153,6 +153,32 @@ final class RecipePriorities {
         return best;
     }
     record Meal(String action,String result,int nutrition) {}
+
+    /** Returns the highest-nutrition craftable food whose ingredients are 100% present in bag (checked BEFORE action caps/filters!). */
+    String readyCraftableMeal(Map<String,Integer> bag) {
+        if(bag==null || bag.isEmpty()) return null;
+        String bestId=null;
+        int bestNutrition=0;
+        for(var e:meals.entrySet()) {
+            String id=e.getKey();
+            int n=e.getValue();
+            if(n<=bestNutrition) continue;
+            for(var r:recipes.getOrDefault(id,List.of())) {
+                if(estimate(r,bag).missing==0) {
+                    bestId=id;
+                    bestNutrition=n;
+                    break;
+                }
+            }
+        }
+        return bestId;
+    }
+
+    /**
+     * Resolves the highest-nutrition immediate meal action from BOTH available actions AND bag-ready crafting recipes!
+     * If all ingredients for a 3x3 food (e.g. 3 wheat -> bread) are in bag without a local table, resolves the workbench prerequisite
+     * (place:crafting_table -> craft:crafting_table -> move:camp) so critical hunger never scouts with full bread inputs!
+     */
     Meal meal(Map<String,Integer> bag,List<String> available) {
         Meal best=null;
         for(String action:available) {
@@ -168,6 +194,27 @@ final class RecipePriorities {
                     int n=meals.getOrDefault(entry.getKey(),0);
                     if(n>meals.getOrDefault(raw,0) && (best==null || n>best.nutrition))
                         best=new Meal(action,entry.getKey(),n);
+                }
+            }
+        }
+        if(bag!=null && !bag.isEmpty()) {
+            for(var e:meals.entrySet()) {
+                String id=e.getKey();
+                int n=e.getValue();
+                if(n<=0 || (best!=null && n<=best.nutrition)) continue;
+                for(var r:recipes.getOrDefault(id,List.of())) {
+                    if(estimate(r,bag).missing!=0) continue;
+                    String step=null;
+                    if(available.contains("craft:"+id)) step="craft:"+id;
+                    else if(r.table) {
+                        if(available.contains("place:crafting_table")) step="place:crafting_table";
+                        else if(available.contains("craft:crafting_table")) step="craft:crafting_table";
+                        else if(available.contains("move:camp")) step="move:camp";
+                    }
+                    if(step!=null) {
+                        best=new Meal(step,id,n);
+                        break;
+                    }
                 }
             }
         }

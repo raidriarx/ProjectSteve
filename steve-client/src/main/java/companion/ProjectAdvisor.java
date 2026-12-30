@@ -385,7 +385,7 @@ final class ProjectAdvisor {
     private void provisioning(RecipePriorities.Meal meal) {
         if(s.meals>0 || s.food>14 || s.addressed) return;
         report.put("priority","No safe meals. Secure food before resuming the project. Seeds need time to grow.");
-        if(meal!=null) offer(meal.action(),114,"prepare "+meal.result()+" now");
+        if(meal!=null) offer(meal.action(),119,"prepare "+meal.result()+" now (ingredients ready in bag)");
         offer("farm:harvest",112,"harvest food now");
         boolean canSource=meal!=null || allowed.contains("farm:harvest");
         if(s.hp>9) {
@@ -403,12 +403,17 @@ final class ProjectAdvisor {
         if(foodDetour) allowed.removeIf(a->a.equals("build:work") || a.equals("build:scout") || a.equals("mine:descend"));
         if(foodDetour && s.food<=6) {
             // A starving player cannot sprint. Avoid exhausting the remaining hunger
-            // on unrelated gathering. Keep the route open if the nearest hunt fails.
+            // on unrelated gathering. Keep ready-meal craft/workbench prerequisites & harvest open!
             var urgent=new HashSet<>(List.of("move:land","escape","mine:surface","farm:harvest",
-                "store:withdraw","smelt:collect","continue","interact:bed"));
+                "store:withdraw","smelt:collect","move:furnace","move:farm","continue","interact:bed"));
             if(s.night || s.hp<=9) urgent.add("move:camp");
             else urgent.addAll(List.of("move:explore","move:north","move:east","move:south","move:west"));
-            if(meal!=null) urgent.add(meal.action());
+            if(meal!=null) {
+                urgent.add(meal.action());
+                if(allowed.contains("place:crafting_table")) urgent.add("place:crafting_table");
+                if(allowed.contains("craft:crafting_table")) urgent.add("craft:crafting_table");
+                if(allowed.contains("craft:"+meal.result())) urgent.add("craft:"+meal.result());
+            }
             for(String a:allowed)
                 if(a.startsWith("hunt:") && options.containsKey(a)) urgent.add(a);
             allowed.removeIf(a->!urgent.contains(a));
