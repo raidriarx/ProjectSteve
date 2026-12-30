@@ -455,14 +455,14 @@ final class MotivationState {
         return switch(activeAspiration.metricId) {
             case "armor_score" -> action.startsWith("craft:iron_") || action.equals("smelt:raw_iron") ||
                 action.equals("smelt:collect") || action.equals("gather:iron_ore") || action.equals("mine:vein") ||
-                action.equals("mine:descend") || action.equals("mine:branch");
+                action.equals("mine:descend") || action.equals("mine:branch") || action.equals("mine:cave");
             case "pick_tier" -> action.equals("craft:iron_pickaxe") || action.equals("craft:diamond_pickaxe") ||
                 action.equals("smelt:raw_iron") || action.equals("smelt:collect") || action.equals("gather:iron_ore") ||
-                action.equals("gather:diamond_ore") || action.equals("mine:vein") || action.equals("mine:descend") || action.equals("mine:branch");
+                action.equals("gather:diamond_ore") || action.equals("mine:vein") || action.equals("mine:descend") || action.equals("mine:branch") || action.equals("mine:cave");
             case "pen_cows" -> action.equals("herd:cow") || action.equals("farm:harvest");
             case "herd_calves" -> action.equals("breed:cow") || action.equals("herd:cow") || action.equals("farm:harvest");
             case "bread_crafted" -> action.equals("craft:bread") || action.equals("farm:harvest") || action.equals("move:farm");
-            case "deep_mine_y" -> action.equals("mine:descend") || action.equals("mine:branch") || action.equals("mine:vein");
+            case "deep_mine_y" -> action.equals("mine:descend") || action.equals("mine:branch") || action.equals("mine:cave") || action.equals("mine:vein");
             case "build_complete" -> action.equals("build:work");
             default -> false;
         };

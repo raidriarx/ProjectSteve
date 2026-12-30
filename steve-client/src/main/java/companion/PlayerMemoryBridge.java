@@ -542,7 +542,7 @@ final class PlayerMemoryBridge {
             boolean producerFailed=book.progress.activeObjective!=null &&
                 ("upgrade:"+goal.output()).equals(book.progress.activeObjective.id) &&
                 (book.progress.activeObjective.failedApproaches.contains("hunt") || book.progress.activeObjective.approachFailures>=1);
-            boolean miningReady=allowed.stream().anyMatch(a->a.equals("mine:stone") || a.equals("gather:stone") || a.equals("mine:descend") || a.equals("mine:branch") ||
+            boolean miningReady=allowed.stream().anyMatch(a->a.equals("mine:cave") || a.equals("mine:stone") || a.equals("gather:stone") || a.equals("mine:descend") || a.equals("mine:branch") ||
                 a.equals("mine:vein") || a.startsWith("gather:") && a.endsWith("_ore") || a.equals("craft:torch") ||
                 a.equals("gather:coal_ore") || a.startsWith("smelt:"));
             if((matchingProducers.isEmpty() || producerFailed) && miningReady) {
@@ -868,6 +868,7 @@ final class PlayerMemoryBridge {
                 }
                 if(prereqs.isEmpty()) {
                     if(allowed.contains("mine:vein")) prereqs.add("mine:vein");
+                    else if(allowed.contains("mine:cave")) prereqs.add("mine:cave");
                     else if(allowed.contains("mine:descend") && c.player.getBlockY()>40) prereqs.add("mine:descend");
                     else if(allowed.contains("mine:branch")) prereqs.add("mine:branch");
                     else if(allowed.contains("mine:descend")) prereqs.add("mine:descend");

@@ -185,7 +185,7 @@ final class ProjectProgress {
         if(action.equals("move:explore") || action.equals("move:north") || action.equals("move:south") ||
            action.equals("move:east") || action.equals("move:west")) return "explore";
         if(action.startsWith("gather:") && action.endsWith("_ore")) return "mine_ore";
-        if(action.equals("mine:descend") || action.equals("mine:branch") || action.equals("mine:vein")) return "mine_descend";
+        if(action.equals("mine:cave") || action.equals("mine:descend") || action.equals("mine:branch") || action.equals("mine:vein")) return "mine_descend";
         if(action.startsWith("craft:")) return "craft";
         if(action.startsWith("place:")) return "place";
         if(action.startsWith("build:")) return "build";
@@ -503,9 +503,9 @@ final class ProjectProgress {
         // Sustained safe underground descent toward ore layers (at least 4 blocks deeper than previous best without fluid failure)
         // counts as real expedition progress — never penalize safe depth progress as no_verified_progress, and never falsely complete!
         if(succeeded && activeObjective.id.startsWith("upgrade:") && currentY<Integer.MAX_VALUE &&
-           ("mine:descend".equals(action) || ("mine:branch".equals(action) && currentY<=40))) {
+           ("mine:descend".equals(action) || "mine:cave".equals(action))) {
             int prevBest=activeObjective.bestDepthY==0?Integer.MAX_VALUE:activeObjective.bestDepthY;
-            if("mine:descend".equals(action) && (prevBest==Integer.MAX_VALUE || currentY<=prevBest-4)) {
+            if((prevBest==Integer.MAX_VALUE && !"mine:cave".equals(action)) || (prevBest!=Integer.MAX_VALUE && currentY<=prevBest-4)) {
                 activeObjective.bestDepthY=currentY;
                 activeObjective.lastLiveMetric=newMetric;
                 activeObjective.lastRawSupply=rawSupply;
@@ -518,7 +518,7 @@ final class ProjectProgress {
         }
         // Completing a prerequisite step in the dependency chain (e.g. table -> furnace -> smelt -> collect) is real intermediate progress!
         if(succeeded && (action.equals(activeObjective.nextAction) || activeObjective.prerequisiteActions.contains(action)) &&
-           !action.equals(activeObjective.targetAction) && !"mine:descend".equals(action)) {
+           !action.equals(activeObjective.targetAction) && !"mine:descend".equals(action) && !"mine:cave".equals(action)) {
             activeObjective.lastLiveMetric=newMetric;
             activeObjective.lastRawSupply=rawSupply;
             activeObjective.lastFoodLevel=foodLevel;

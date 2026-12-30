@@ -213,6 +213,9 @@ final class SkillRunner {
             int pickTier=ctx.bestPickaxeTier();
             if(pickTier>0) {
                 if(trulyUnderground && WorldSkills.MineSkill.findNearbyOre(ctx,12)!=null) choices.add("mine:vein");
+                if(!inOpenWater && (trulyUnderground || !nightOrSunset) && pickTier>=2 &&
+                   ctx.count(Items.TORCH)>=8 && !isCoolingDown("mine:cave") && CaveSkill.available(ctx))
+                    choices.add("mine:cave");
                 if(!inOpenWater && p!=null && p.getBlockY()>-54 && (pickTier>=2 || ctx.count(Items.COBBLESTONE)<3)) choices.add("mine:descend");
                 if(trulyUnderground && pickTier>=2) choices.add("mine:branch");
             }
@@ -309,7 +312,7 @@ final class SkillRunner {
                 for(String act:playerMemory.priorityObjectiveActions())
                     if(list.contains(act) && !mustKeep.contains(act)) mustKeep.add(act);
             }
-            for(String essential:List.of(compostStep,"interact:bed","gather:stone","mine:stone","move:bed","shelter","move:furnace","farm:harvest","farm:plant","farm:till","farm:grow","craft:bread","move:farm","breed:cow","herd:cow","mine:surface","mine:vein","smelt:collect","move:explore")) {
+            for(String essential:List.of(compostStep,"interact:bed","gather:stone","mine:stone","move:bed","shelter","move:furnace","farm:harvest","farm:plant","farm:till","farm:grow","craft:bread","move:farm","breed:cow","herd:cow","mine:surface","mine:vein","mine:cave","smelt:collect","move:explore")) {
                 if(list.contains(essential) && !mustKeep.contains(essential)) mustKeep.add(essential);
             }
             var trimmed=new ArrayList<>(list.subList(0,18));
@@ -343,7 +346,7 @@ final class SkillRunner {
             case "ponder" -> new Skills.PonderSkill();
             case "build" -> new ArchitectSkill(target);
             case "gather" -> new Skills.GatherSkill(target);
-            case "mine" -> new WorldSkills.MineSkill(target);
+            case "mine" -> "cave".equals(target)?new CaveSkill():new WorldSkills.MineSkill(target);
             case "craft" -> new Skills.CraftSkill(target);
             case "place" -> new Skills.PlaceSkill(target);
             case "smelt" -> new Skills.SmeltSkill(target);
@@ -483,7 +486,7 @@ final class SkillRunner {
             return;
         }
         // Universal dark-area torch lighting reflex (underground caves/mines & dark home rooms at night, 3s cadence!).
-        if(ctx.allowWorldModify && ctx.ticks%60==15 && !isPondering() && WorldSkills.MineSkill.tryPlaceTorch(ctx)) {
+        if(ctx.allowWorldModify && ctx.ticks%60==15 && !isPondering() && !(active instanceof CaveSkill) && WorldSkills.MineSkill.tryPlaceTorch(ctx)) {
             return;
         }
         if(ctx.ticks<ctx.waitUntil) {

@@ -45,9 +45,13 @@ final class CaveRules {
         return "";
     }
 
-    /** True for genuine natural cave openings/galleries (wider or taller than a narrow 1x2 strip-mine tunnel). */
-    static boolean hasNaturalCaveGeometry(int openHorizSides,int headroomBlocks) {
-        return openHorizSides>=2 || headroomBlocks>=3;
+    /**
+     * True for genuine natural cave openings/galleries: requires lateral width (a perpendicular open pair,
+     * rejecting straight 1x2 North-South or East-West strip-mine tunnels!) OR taller cavern headroom (>=3 clear blocks).
+     */
+    static boolean hasNaturalCaveGeometry(boolean openNorth,boolean openSouth,boolean openEast,boolean openWest,int headroomBlocks) {
+        boolean lateralWidth=(openNorth || openSouth) && (openEast || openWest);
+        return lateralWidth || headroomBlocks>=3;
     }
 
     /** Coarse 16x16x16 section key for cooling down depleted cave galleries. */

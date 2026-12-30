@@ -1185,6 +1185,16 @@ final class BrainTestExperience {
             var t3SurfRep=t3SurfAdv.plan("rxdr",false);
             assert t3SurfAvail.getFirst().equals("mine:descend") && String.valueOf(t3SurfRep.get("mining")).contains("iron armor")
                 : "Tier 3 pick on surface when provisioned must recommend mine:descend for iron armor & diamonds: "+t3SurfAvail;
+            for(int stock:List.of(7,8,16)) {
+                var routes=new ArrayList<>(List.of("mine:descend","mine:cave","craft:torch","move:explore"));
+                if(stock==16) routes.add("mine:vein");
+                var caveAdvisor=new ProjectAdvisor(t3Book,new ProjectAdvisor.Situation(new ExperienceBook.Point("minecraft:overworld",0,63,0),
+                    77,20,18,3,3,1,true,false,10,0,false,false),routes);
+                caveAdvisor.mining(t3Idx,Map.of("torch",stock,"stick",4),250,false);
+                caveAdvisor.plan("rxdr",false);
+                assert routes.contains("mine:cave")==(stock>=8);
+                assert routes.getFirst().equals(stock<8?"craft:torch":stock==8?"mine:cave":"mine:vein") : routes;
+            }
             // Deep diamond layer Y=-52 with exposed diamond_ore -> gather:diamond_ore ranks #1, mine:branch active!
             var t3DeepAvail=new ArrayList<>(List.of("mine:descend","mine:branch","gather:diamond_ore","mine:surface"));
             var t3DeepAdv=new ProjectAdvisor(t3Book,new ProjectAdvisor.Situation(new ExperienceBook.Point("minecraft:overworld",0,-52,0),
@@ -1199,14 +1209,14 @@ final class BrainTestExperience {
             var mixBook=new ExperienceBook();
             mixBook.progress.syncObjective("food_recovery","Secure safe food reserve","edibleNutrition>=12 without intervening death",
                 5,12,0,18,0,82,List.of("explore"),"",List.of());
-            var mixAvail=new ArrayList<>(List.of("mine:descend","gather:stone","build:work","move:explore"));
+            var mixAvail=new ArrayList<>(List.of("mine:cave","mine:descend","gather:stone","build:work","move:explore"));
             var mixAdv=new ProjectAdvisor(mixBook,new ProjectAdvisor.Situation(new ExperienceBook.Point("minecraft:overworld",-167,64,-54),
                 82,20,18,1,3,1,true,false,10,0,false,false),mixAvail);
             mixAdv.farmStatus(4,0,5,"-154, 62, -89",37,true);
             mixAdv.applyObjective();
             mixAdv.syncCommitment("day","Fenced Wheat Garden Base");
             mixAdv.plan("rxdr",false);
-            assert !mixAvail.contains("mine:descend") && !mixAvail.contains("build:work")
+            assert !mixAvail.contains("mine:cave") && !mixAvail.contains("mine:descend") && !mixAvail.contains("build:work")
                 && "move:explore".equals(mixBook.progress.commitment.nextAction)
                 : "During food_recovery (5/12), mine:descend/build:work must be deferred and commitment must pick move:explore: "+mixBook.progress.commitment.nextAction+" avail="+mixAvail;
             // (b) Even if ONLY unrelated actions remain in allowed, commitment.nextAction MUST NOT advertise mine:descend or gather:stone for food_recovery!

@@ -115,6 +115,9 @@ final class CaveSkill implements Skill {
     public void onStop(SkillContext ctx) {
         ctx.c.options.attackKey.setPressed(false);
         ctx.c.options.jumpKey.setPressed(false);
+        if(ctx.c.world!=null && ctx.c.player!=null && !ctx.isTrulyUnderground()) {
+            ctx.deliberateUnderground=false;
+        }
     }
 
     private Status finishCave(SkillContext ctx,Status status,String reason) {
@@ -289,7 +292,8 @@ final class CaveSkill implements Skill {
         boolean madeProgress=stepsDone>0 || oreBroken>0 || torchesPlaced>0;
         if(++retreatTicks>320) {
             ctx.nav.clear();
-            return finishCave(ctx,madeProgress?Status.SUCCEEDED:Status.FAILED,failReason.isEmpty()?"retreat_timeout":failReason);
+            String reason=failReason.isEmpty()?"retreat_timeout":(failReason+":retreat_timeout");
+            return finishCave(ctx,Status.FAILED,reason);
         }
         // Use reserved return torches if retreating through an unlit dark stretch!
         if(!w.isSkyVisible(pos) && w.getLightLevel(LightType.BLOCK,pos)<=3 && ctx.count(Items.TORCH)>0) {
@@ -313,12 +317,14 @@ final class CaveSkill implements Skill {
         }
         if(breadcrumbs.isEmpty()) {
             if(entryPos==null || pos.getSquaredDistance(entryPos)<=16) {
+                if(!ctx.isTrulyUnderground()) ctx.deliberateUnderground=false;
                 if(madeProgress) ctx.b.reward(25);
                 return finishCave(ctx,madeProgress?Status.SUCCEEDED:Status.FAILED,failReason.isEmpty()?"explored":failReason);
             }
             boolean toEntry=ctx.nav.planWithGrid(caveGrid(w),w,pos,q->q.getSquaredDistance(entryPos)<=9,entryPos,2400,36);
             if(!toEntry) {
-                return finishCave(ctx,madeProgress?Status.SUCCEEDED:Status.FAILED,failReason.isEmpty()?"retreat_done":failReason);
+                String reason=failReason.isEmpty()?"retreat_unreachable":(failReason+":retreat_unreachable");
+                return finishCave(ctx,Status.FAILED,reason);
             }
             return Status.RUNNING;
         }
@@ -503,16 +509,16 @@ final class CaveSkill implements Skill {
             break;
         }
         if(!foundNaturalRoof) return false;
-        int openHoriz=0;
-        for(var d:Direction.Type.HORIZONTAL) {
-            if(Walk.clear(w,q.offset(d)) && Walk.clear(w,q.offset(d).up())) openHoriz++;
-        }
+        boolean openN=Walk.clear(w,q.north()) && Walk.clear(w,q.north().up());
+        boolean openS=Walk.clear(w,q.south()) && Walk.clear(w,q.south().up());
+        boolean openE=Walk.clear(w,q.east()) && Walk.clear(w,q.east().up());
+        boolean openW=Walk.clear(w,q.west()) && Walk.clear(w,q.west().up());
         int headroom=0;
         for(int dy=0;dy<4;dy++) {
             if(Walk.clear(w,q.up(dy))) headroom++;
             else break;
         }
-        return CaveRules.hasNaturalCaveGeometry(openHoriz,headroom);
+        return CaveRules.hasNaturalCaveGeometry(openN,openS,openE,openW,headroom);
     }
 
     private static boolean hasCliffDropHazard(ClientWorld w,BlockPos q) {

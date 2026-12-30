@@ -116,6 +116,7 @@ final class ActionHistory {
     static Map<String,String> meanings(List<String> choices) {
         var out=new LinkedHashMap<String,String>();
         if(choices.contains("mine:descend")) out.put("mine:descend","dig stairs deeper underground");
+        if(choices.contains("mine:cave")) out.put("mine:cave","follow visible dry cave, light the way, mine exposed ore and retreat on low supplies");
         if(choices.contains("mine:branch")) out.put("mine:branch","tunnel horizontally underground");
         if(choices.contains("mine:surface")) out.put("mine:surface","climb back to open ground");
         if(choices.contains("build:scout")) out.put("build:scout","choose a suitable building site");

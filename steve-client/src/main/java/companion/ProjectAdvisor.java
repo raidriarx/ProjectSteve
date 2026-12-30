@@ -127,13 +127,13 @@ final class ProjectAdvisor {
             options.keySet().removeIf(a->a.startsWith("build:"));
         }
         // During food_recovery (<12 nutrition), also defer deep mine:descend until provisioned (>=2 meals / >=12 nutrition)!
-        if(foodInterrupt && allowed.stream().anyMatch(a->!a.equals("mine:descend") && !a.startsWith("build:"))) {
-            allowed.remove("mine:descend");
-            options.remove("mine:descend");
+        if(foodInterrupt && allowed.stream().anyMatch(a->!expedition(a) && !a.startsWith("build:"))) {
+            allowed.removeIf(ProjectAdvisor::expedition);
+            options.keySet().removeIf(ProjectAdvisor::expedition);
         }
         java.util.function.Predicate<String> eligibleForCommitment=a->{
             if(willPause && a.startsWith("build:")) return false;
-            if(foodInterrupt && (a.equals("mine:descend") || a.equals("mine:branch"))) return false;
+            if(foodInterrupt && expedition(a)) return false;
             if(obj==null) return true;
             if(!readyGearUpgrade.isEmpty() && a.equals(readyGearUpgrade) && s.hp>10 && s.food>8) return true;
             if("food_recovery".equals(obj.id)) {
@@ -367,8 +367,8 @@ final class ProjectAdvisor {
         // even when carrying 1 small snack (meals==1)! And at 0 meals, defer all unrelated gathering/crafting too,
         // while preserving night-safety (move:bed, interact:bed, shelter), dependencies, farming, social & failover!
         if("food_recovery".equals(obj.id)) {
-            if(allowed.stream().anyMatch(a->!a.startsWith("build:") && !a.equals("mine:descend") && !Set.of("rest","ponder","continue").contains(a))) {
-                allowed.removeIf(a->a.startsWith("build:") || a.equals("mine:descend"));
+            if(allowed.stream().anyMatch(a->!a.startsWith("build:") && !expedition(a) && !Set.of("rest","ponder","continue").contains(a))) {
+                allowed.removeIf(a->a.startsWith("build:") || expedition(a));
             }
             if(s.meals==0) {
                 var keep=new HashSet<String>(List.of("move:land","escape","mine:surface","interact:bed","move:bed","shelter","move:camp","move:furnace",
@@ -553,7 +553,7 @@ final class ProjectAdvisor {
             }
         }
         foodDetour=canSource && s.food<=12;
-        if(foodDetour) allowed.removeIf(a->a.equals("build:work") || a.equals("build:scout") || a.equals("mine:descend"));
+        if(foodDetour) allowed.removeIf(a->a.equals("build:work") || a.equals("build:scout") || expedition(a));
         if(foodDetour && s.food<=6) {
             // A starving player (food <= 6) cannot sprint or stop to till soil.
             // Keep ready-meal craft/workbench prerequisites & harvest open!
@@ -619,7 +619,23 @@ final class ProjectAdvisor {
             offer("craft:shield",78,"basic defense");
     }
     // Use live pick/armor recipes as the trigger across ALL harvest tiers (tier 2 -> iron; tier >= 3 -> iron armor & diamonds/modded tiers!).
+    private static boolean expedition(String action) {
+        return action.equals("mine:cave") || action.equals("mine:descend") || action.equals("mine:branch");
+    }
+
+    private void preferGallery(Map<String,Integer> bag,int priority) {
+        if(allowed.contains("mine:cave")) {
+            offer("mine:cave",priority,"follow the visible dry opening, light the route and inspect exposed ore");
+            report.put("route","Prefer the open cave to tunneling. Mark the way out and turn back with three torches left.");
+        } else if(bag.getOrDefault("torch",0)<8) {
+            offer("craft:torch",priority,"pack eight torches so an open cave is an option");
+        }
+    }
+
     void mining(RecipePriorities index,Map<String,Integer> bag,int durability,boolean underground) {
+        if(s.tier<2 || s.hp<15 || s.food<14 || s.meals<2 || durability<48 ||
+           bag.getOrDefault("torch",0)<8 || (s.night && !underground))
+            allowed.remove("mine:cave");
         if(s.addressed || s.tier<2 || !s.here.dimension().equals("minecraft:overworld")) return;
         if(s.tier>=3) {
             boolean needArmor=s.armor<12;
@@ -651,10 +667,11 @@ final class ProjectAdvisor {
             if(s.night && !underground) return;
             String targetDesc=needArmor && nextPick!=null?"iron armor & "+nextPick.output():(needArmor?"iron armor":nextPick.output());
             report.put("mining","Tier "+s.tier+" pick ready (Y="+s.here.y()+", armor="+s.armor+"). Mine for "+targetDesc+
-                ": descend toward Y 16..-54 for iron & diamonds, mining exposed veins inline.");
+                ": take exposed veins first, then open galleries before tunneling.");
             offer("gather:diamond_ore",110,"diamonds for upgrade");
             offer("gather:iron_ore",needArmor?108:102,"iron for armor & gear");
             offer("mine:vein",106,"work exposed ore vein before tunneling");
+            preferGallery(bag,101);
             int targetLayer=needArmor && s.armor<6?16:-50;
             if(s.here.y()>targetLayer) offer("mine:descend",100,"descend toward Y="+targetLayer+" for "+targetDesc);
             else if(s.here.y()>=-58) offer("mine:branch",100,"branch mine at Y="+s.here.y()+" for "+targetDesc);
@@ -695,9 +712,10 @@ final class ProjectAdvisor {
         }
         if(s.night && !underground) return;
         report.put("mining","Iron pick short "+need+" ingots, "+raw+" ore inputs held. Y="+s.here.y()+
-            ". Check exposed ore first. Try a dry staircase toward Y 16-40 if none visible. Pack generation may differ.");
+            ". Check exposed ore first. Check lit cave routes before digging stairs toward Y 16-40. Pack generation may differ.");
         offer("gather:iron_ore",108,"iron for pick");
         offer("mine:vein",104,"work exposed ore before tunneling");
+        preferGallery(bag,100);
         if(s.here.y()>40) offer("mine:descend",98,"search lower for iron");
         else if(s.here.y()>=10) offer("mine:branch",98,"search this layer for iron");
         else offer("mine:surface",94,"return toward iron search layers");
