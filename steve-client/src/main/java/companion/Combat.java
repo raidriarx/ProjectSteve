@@ -386,10 +386,13 @@ final class Combat {
         return total;
     }
 
-    /** Executes one Hard-mode combat tick: dodge-roll, spells, shield timing, strafing, and strike. */
+    /** Executes one Hard-mode combat tick: parry, dodge-roll, spells, bow-draw shield timing, diagonal strafing, and strike. */
     static void engage(MinecraftClient c,ThreatAssessment t,Walk.Navigator nav,int ticks) {
         var p=c.player;
         if(t.projectileIncoming) {
+            if(t.threat!=null) Walk.face(c,t.threat.getEyePos());
+            // Pantheon Parry reflects skeleton arrows right back; otherwise raise shield or dodge-roll!
+            if(ClassBrain.ModBridge.tryParry(c)) return;
             if(t.hasShield) { raiseShield(c,t.threat); return; }
             if(ClassBrain.ModBridge.tryDodgeRoll(c)) return;
         }
@@ -403,8 +406,11 @@ final class Combat {
         // Cast Spell Engine defensive/offensive spells when available on modded pack.
         if(ClassBrain.ModBridge.tryCastCombatSpell(c,p.getHealth(),dist)) return;
 
-        // Dodge roll away if suddenly surrounded in melee.
-        if(t.hostileCount>=2 && dist<3.0 && ClassBrain.ModBridge.tryDodgeRoll(c)) return;
+        // Dodge roll away (or parry) if suddenly surrounded in melee.
+        if(t.hostileCount>=2 && dist<3.0) {
+            if(ClassBrain.ModBridge.tryParry(c)) return;
+            if(ClassBrain.ModBridge.tryDodgeRoll(c)) return;
+        }
 
         // Aerial swooping attackers (e.g. Phantoms, Ghasts): hold shield during dive, strike immediately when swooping into reach!
         if(isAerial(target)) {
@@ -419,6 +425,7 @@ final class Combat {
                 }
                 return;
             }
+            if(dist<6.0 && ClassBrain.ModBridge.tryParry(c)) return;
             if(t.hasShield && dist<10.5) {
                 raiseShield(c,target);
                 return;
@@ -429,14 +436,22 @@ final class Combat {
             return;
         }
 
-        // Shield cadence against ranged attackers while closing distance.
-        if(t.ranged && dist>3.3 && t.hasShield && (ticks%26)<12) {
-            raiseShield(c,target);
-            c.options.forwardKey.setPressed(true);
-            return;
+        // Smart ranged/skeleton defense: react directly to bow/crossbow draw (target.isUsingItem()) + strafe while advancing!
+        if(t.ranged && dist>3.3) {
+            boolean aimingShot=target.isUsingItem() && dist<=16.0;
+            if(aimingShot || (t.hasShield && (ticks%28)<10)) {
+                if(t.hasShield) {
+                    raiseShield(c,target);
+                    c.options.forwardKey.setPressed(true);
+                    if((ticks/14)%2==0) c.options.leftKey.setPressed(true);
+                    else c.options.rightKey.setPressed(true);
+                    return;
+                }
+                if(dist<=11.0 && ClassBrain.ModBridge.tryDodgeRoll(c)) return;
+            }
         }
 
-        // Melee spacing, strafing, and attack cadence (compatible with BetterCombat & vanilla).
+        // Melee spacing, strafing, parry timing, and attack cadence (compatible with BetterCombat & vanilla).
         if(dist<3.2) {
             unreachableTicks=0;
             // Subtle strafe to dodge zombie/spider lunges.
@@ -444,11 +459,14 @@ final class Combat {
             else c.options.rightKey.setPressed(true);
             if(dist<1.8) c.options.backKey.setPressed(true);
 
-            // Shield briefly right after swinging if low-mid health.
+            // Parry or raise shield right after swinging while attack cooldown recovers!
             float cd=p.getAttackCooldownProgress(0);
-            if(t.hasShield && cd<0.45f && p.getHealth()<16.0f && !t.ranged) {
-                raiseShield(c,target);
-                return;
+            if(cd<0.50f && !t.ranged) {
+                if(dist<2.9 && ClassBrain.ModBridge.tryParry(c)) return;
+                if(t.hasShield && p.getHealth()<16.0f) {
+                    raiseShield(c,target);
+                    return;
+                }
             }
             if(cd>=0.95f && (c.targetedEntity==target || dist<2.6)) {
                 if(ClassBrain.ModBridge.hasBetterCombat()) {
@@ -461,13 +479,17 @@ final class Combat {
             return;
         }
 
-        // Close distance via A* navigator; disengage if mob is unreachable behind a cave wall/ledge!
+        // Close distance via A* navigator (with diagonal strafe vs ranged mobs so arrows miss while closing!).
         if(trackedTargetId!=target.getId()) { trackedTargetId=target.getId(); unreachableTicks=0; }
         boolean planned=true;
         if(!nav.active() || ticks%10==0) {
             planned=nav.plan(c.world,p.getBlockPos(),pos->pos.getSquaredDistance(target.getBlockPos())<=4,target.getBlockPos(),280,18);
         }
         var stepRes=nav.follow(c,true);
+        if(t.ranged && dist>3.8 && dist<16.0) {
+            if((ticks/12)%2==0) c.options.leftKey.setPressed(true);
+            else c.options.rightKey.setPressed(true);
+        }
         if(!planned || stepRes==Walk.Navigator.StepResult.STUCK || ++unreachableTicks>160) {
             if(!planned) unreachableTicks+=40;
             if(unreachableTicks>=120) {

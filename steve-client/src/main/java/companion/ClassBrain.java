@@ -118,8 +118,8 @@ final class ClassBrain {
 
     static final class ModBridge {
         private static boolean checked;
-        private static boolean hasPuffish, hasSpellEngine, hasCombatRoll, hasBetterCombat;
-        private static long lastRollMs, lastSpellMs, lastUnlockMs;
+        private static boolean hasPuffish, hasSpellEngine, hasCombatRoll, hasBetterCombat, hasParry;
+        private static long lastRollMs, lastParryMs, lastSpellMs, lastUnlockMs;
 
         static void init() {
             if(checked) return;
@@ -131,12 +131,17 @@ final class ClassBrain {
                 hasCombatRoll=loader.isModLoaded("combat_roll");
                 hasBetterCombat=loader.isModLoaded("bettercombat");
             } catch(Throwable ignored) {}
+            try {
+                Class.forName("dev.dungeonheroes.parry.client.ParryClient");
+                hasParry=true;
+            } catch(Throwable ignored) {}
         }
 
         static boolean hasPuffish() { init(); return hasPuffish; }
         static boolean hasSpellEngine() { init(); return hasSpellEngine; }
         static boolean hasCombatRoll() { init(); return hasCombatRoll; }
         static boolean hasBetterCombat() { init(); return hasBetterCombat; }
+        static boolean hasParry() { init(); return hasParry; }
 
         static List<String> activeModFeatures() {
             init();
@@ -145,6 +150,7 @@ final class ClassBrain {
             if(hasSpellEngine) list.add("spell_engine");
             if(hasCombatRoll) list.add("combat_roll");
             if(hasBetterCombat) list.add("bettercombat");
+            if(hasParry) list.add("pantheon_parry");
             return list;
         }
 
@@ -287,6 +293,30 @@ final class ClassBrain {
                 casterCls.getMethod("startSpellCast",net.minecraft.item.ItemStack.class,net.minecraft.registry.entry.RegistryEntry.class)
                     .invoke(c.player,stack,spellEntry);
                 lastSpellMs=now;
+                return true;
+            } catch(Throwable ignored) {
+                return false;
+            }
+        }
+
+        /** Triggers a Pantheon-Parry timed parry via its client KeyBinding when off cooldown (reflects arrows & staggers melee!). */
+        static boolean tryParry(net.minecraft.client.MinecraftClient c) {
+            init();
+            if(!hasParry || c.player==null) return false;
+            long nowMs=System.currentTimeMillis();
+            if(nowMs-lastParryMs<350) return false;
+            try {
+                Class<?> pcCls=Class.forName("dev.dungeonheroes.parry.client.ParryClient");
+                Field fReady=pcCls.getDeclaredField("readyAt");
+                fReady.setAccessible(true);
+                long readyAt=fReady.getLong(null);
+                if(System.nanoTime()<readyAt) return false;
+                Field fKey=pcCls.getDeclaredField("key");
+                fKey.setAccessible(true);
+                var parryKey=(net.minecraft.client.option.KeyBinding)fKey.get(null);
+                if(parryKey==null) return false;
+                net.minecraft.client.option.KeyBinding.onKeyPressed(parryKey.getDefaultKey());
+                lastParryMs=nowMs;
                 return true;
             } catch(Throwable ignored) {
                 return false;

@@ -336,6 +336,8 @@ public final class Steve implements ClientModInitializer {
         context.put("nearbyBlocks",skills!=null?skills.ctx.scanNearbyBlocks(44):List.of());
         if(!nearbyEntities.isEmpty()) context.put("nearbyEntities",List.copyOf(nearbyEntities));
         context.put("classBuild",archetype.id);
+        var modFeats=ClassBrain.ModBridge.activeModFeatures();
+        if(!modFeats.isEmpty()) context.put("combatMods",modFeats);
         if(tree.totalPointsLeft()>0) {
             context.put("skillPoints",tree.totalPointsLeft());
             context.put("affordableNodes",tree.affordable().stream().limit(3).map(ClassBrain.SkillNodeCandidate::summary).toList());
@@ -751,7 +753,11 @@ public final class Steve implements ClientModInitializer {
             }
             case EVADE -> {
                 if(combat!=null && (combat.creeperDanger() || combat.projectileIncoming())) {
-                    if(combat.hasShield() && combat.projectileIncoming()) { Combat.raiseShield(c,combat.threat()); return; }
+                    if(combat.projectileIncoming()) {
+                        if(combat.threat()!=null) Walk.face(c,combat.threat().getEyePos());
+                        if(ClassBrain.ModBridge.tryParry(c)) return;
+                        if(combat.hasShield()) { Combat.raiseShield(c,combat.threat()); return; }
+                    }
                     ClassBrain.ModBridge.tryDodgeRoll(c);
                 }
                 // Underground combat retreat biases toward the lit mine entrance instead of cave walls!
