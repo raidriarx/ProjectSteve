@@ -364,31 +364,50 @@ final class Skills {
             }
 
             // Case B: Needs 3x3 crafting table — walk to nearest local crafting table and open it!
-            if(!ctx.hasLocalWorkbench() || ctx.table==null) return Status.FAILED;
+            if(!ctx.hasLocalWorkbench() || ctx.table==null) {
+                failReason="no_table";
+                System.out.println("CRAFT fail target="+query+" reason="+failReason);
+                return Status.FAILED;
+            }
             if(ctx.nav.active()) {
                 ctx.label("Walking to workbench  |  "+ctx.nav.remaining()+" steps");
                 if(ctx.nav.follow(ctx.c,true)==Walk.Navigator.StepResult.STUCK && ++replans>3) {
                     ctx.markStationUnreachable(ctx.table,1800);
+                    failReason="nav_stuck";
+                    System.out.println("CRAFT fail target="+query+" reason="+failReason+" table="+ctx.table.toShortString());
                     return Status.FAILED;
                 }
                 return Status.RUNNING;
             }
-            if(p.getEyePos().distanceTo(ctx.table.toCenterPos())>4.0) {
-                if(++replans>3 || !ctx.nav.plan(ctx.c.world,p.getBlockPos(),q->q.getSquaredDistance(ctx.table)<=6,ctx.table,3000,64)) {
+            Vec3d tableCenter=ctx.table.toCenterPos();
+            boolean sameLedge=Math.abs(p.getBlockY()-ctx.table.getY())<=1;
+            if(!sameLedge || p.getEyePos().distanceTo(tableCenter)>3.6) {
+                if(++replans>4 || !ctx.nav.plan(ctx.c.world,p.getBlockPos(),
+                    q->Math.abs(q.getY()-ctx.table.getY())<=1 && Vec3d.ofBottomCenter(q).add(0,1.62,0).distanceTo(tableCenter)<=3.4,
+                    ctx.table,3500,68)) {
                     ctx.markStationUnreachable(ctx.table,1800);
+                    failReason="unreachable_table";
+                    System.out.println("CRAFT fail target="+query+" reason="+failReason+" table="+ctx.table.toShortString());
                     return Status.FAILED;
                 }
                 return Status.RUNNING;
             }
             ctx.label("Using workbench for "+stepPlan.output().getName().getString().toLowerCase(Locale.ROOT));
             ctx.pendingRecipe=stepPlan;
-            Walk.face(ctx.c,ctx.table.toCenterPos());
+            Walk.face(ctx.c,tableCenter);
             if(ctx.c.crosshairTarget instanceof BlockHitResult hit && hit.getBlockPos().equals(ctx.table)) {
                 ctx.benchTicks=0; retries=0;
                 ctx.c.interactionManager.interactBlock(p,Hand.MAIN_HAND,hit);
                 ctx.waitUntil=ctx.ticks+12;
-            } else if(++retries>35) {
+            } else if(++retries==16 && p.getEyePos().distanceTo(tableCenter)<=3.8) {
+                // Direct top-face interact fallback when hillside grass/corner occludes crosshair raycast!
+                ctx.benchTicks=0;
+                ctx.c.interactionManager.interactBlock(p,Hand.MAIN_HAND,new BlockHitResult(tableCenter.add(0,0.45,0),Direction.UP,ctx.table,false));
+                ctx.waitUntil=ctx.ticks+12;
+            } else if(retries>36) {
                 ctx.markStationUnreachable(ctx.table,1800);
+                failReason="table_occluded";
+                System.out.println("CRAFT fail target="+query+" reason="+failReason+" table="+ctx.table.toShortString());
                 return Status.FAILED;
             }
             return Status.RUNNING;

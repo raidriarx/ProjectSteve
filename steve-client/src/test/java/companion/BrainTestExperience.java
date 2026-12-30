@@ -1049,6 +1049,43 @@ final class BrainTestExperience {
             var matureBest=consolBook.bestFarm(nearStray,campRef);
             assert matureBest!=null && matureBest.at().equals(patch2)
                 : "Patch with mature wheat must outrank immature patches immediately: "+matureBest;
+
+            // 24. Codex 13:43 ready-recipe preservation & ripening-likelihood return:
+            // Carrying 3 iron_ingot + 2 stick right by a workbench during food_recovery (meals=0, healthy hp=20 food=17):
+            // craft:iron_pickaxe MUST survive food_recovery filtering and rank #1 (never dropped as unrelated craft!),
+            // whereas starving critical emergency (food=5, hp=8) still prioritizes food!
+            var readyIdx=new RecipePriorities();
+            readyIdx.add(new RecipePriorities.Recipe("iron_pickaxe",List.of(
+                List.of("iron_ingot"),List.of("iron_ingot"),List.of("iron_ingot"),List.of("stick"),List.of("stick")),3,0,true));
+            var readyBag=Map.of("iron_ingot",3,"stick",9);
+            var readyGoal=readyIdx.nearestUpgrade(2,readyBag,Set.of(),List.of("craft:iron_pickaxe"));
+            assert readyGoal!=null && readyGoal.missing()==0 && "iron_pickaxe".equals(readyGoal.output());
+            var readyBook=new ExperienceBook();
+            readyBook.progress.syncObjective("food_recovery","Secure safe food reserve","edibleNutrition>=12 without intervening death",
+                0,12,0,17,0,69,List.of("explore"),"",List.of());
+            var readyAvail=new ArrayList<>(List.of("gather:logs","craft:iron_pickaxe","move:explore"));
+            var readyAdv=new ProjectAdvisor(readyBook,new ProjectAdvisor.Situation(sitePt,69,20,17,0,2,1,true,false,10,0,false,false),readyAvail);
+            readyAdv.upgrade(readyGoal,"craft:iron_pickaxe");
+            readyAdv.applyObjective();
+            readyAdv.plan("rxdr",false);
+            assert readyAvail.getFirst().equals("craft:iron_pickaxe") && !readyAvail.contains("gather:logs")
+                : "Ready craft:iron_pickaxe must survive food_recovery when healthy & rank #1: "+readyAvail;
+            // Starving/critical (hp=8, food=5): food stays #1 and ready craft does not override emergency survival!
+            var starveAvail=new ArrayList<>(List.of("craft:iron_pickaxe","hunt:sheep","move:explore"));
+            var starveAdv=new ProjectAdvisor(readyBook,new ProjectAdvisor.Situation(sitePt,69,8,5,0,2,1,true,false,10,0,false,false),starveAvail);
+            starveAdv.upgrade(readyGoal,"craft:iron_pickaxe");
+            starveAdv.applyObjective();
+            starveAdv.plan("rxdr",false);
+            assert !starveAvail.contains("craft:iron_pickaxe") : "Starving critical emergency must defer non-food crafts: "+starveAvail;
+            // Ripening-likelihood bonus: an older growing patch left ticking for 3 days outranks a fresh patch on day 69!
+            var ripeBook=new ExperienceBook();
+            var oldGrowing=new ExperienceBook.Point("minecraft:overworld",-192,60,-78);
+            var freshGrowing=new ExperienceBook.Point("minecraft:overworld",-156,62,-91);
+            ripeBook.see("farm",oldGrowing,65,Map.of("crops",2,"mature",0,"maxAge",5,"irrigated",8));
+            ripeBook.see("farm",freshGrowing,69,Map.of("crops",2,"mature",0,"maxAge",5,"irrigated",8));
+            var ripePick=ripeBook.bestFarm(freshGrowing,campRef,69);
+            assert ripePick!=null && ripePick.at().equals(oldGrowing)
+                : "Growing field left ticking across elapsed days should rank higher as ripening-likely: "+ripePick;
             System.out.println("Closed-loop objective, respawn guard, and strategy-switch tests passed");
         } finally {
             Files.deleteIfExists(file);

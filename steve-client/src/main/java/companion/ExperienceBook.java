@@ -115,8 +115,12 @@ final class ExperienceBook {
         while(episodeSummaries.size()>12) episodeSummaries.removeLast();
     }
 
-    /** Ranks known farm landmarks by maturity, crop clustering, observed age, irrigation capacity, and camp/player proximity. */
+    /** Ranks known farm landmarks by maturity, crop clustering, observed age, ripening likelihood over elapsed days, irrigation, and proximity. */
     Landmark bestFarm(Point here,Point camp) {
+        return bestFarm(here,camp,-1);
+    }
+
+    Landmark bestFarm(Point here,Point camp,long currentDay) {
         if(here==null) return null;
         Landmark best=null;
         double bestScore=Double.NEGATIVE_INFINITY;
@@ -127,9 +131,12 @@ final class ExperienceBook {
             int mature=stats.getOrDefault("mature",0);
             int maxAge=stats.getOrDefault("maxAge",0);
             int irrigated=stats.getOrDefault("irrigated",0);
+            long elapsed=(currentDay>=0 && currentDay>l.day)?(currentDay-l.day):0;
+            // Growing crops left ticking across >=1 day are likely ripening/mature -> boost return priority!
+            double ripeningBonus=(crops>0 && mature==0 && elapsed>0)?Math.min(elapsed,4)*(maxAge>=3?22.0:12.0):0.0;
             double distHere=Math.sqrt(here.distance(l.at));
             double distCamp=(camp!=null && here.dimension.equals(camp.dimension))?Math.sqrt(camp.distance(l.at)):distHere;
-            double score=mature*120.0 + crops*25.0 + maxAge*10.0 + Math.min(irrigated,12)*3.0 - distCamp*0.05 - distHere*0.03;
+            double score=mature*120.0 + crops*25.0 + maxAge*10.0 + ripeningBonus + Math.min(irrigated,12)*3.0 - distCamp*0.05 - distHere*0.03;
             if(score>bestScore) { bestScore=score; best=l; }
         }
         return best;

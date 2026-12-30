@@ -54,6 +54,8 @@ final class ProjectAdvisor {
     }
     private boolean nightInterruptActive;
     private String nightSafetyAction="";
+    private String readyGearUpgrade="";
+    private String readyGearPrereq="";
 
     /** Safe dusk/night interruption: returns to distant remembered bed (even >85m), or prioritizes nearby refuge, and suppresses unrelated build/stone detours. */
     void duskSafety(boolean hasRememberedBed,String bedCoords,int bedDist) {
@@ -239,6 +241,15 @@ final class ProjectAdvisor {
                     "move:explore","move:north","move:east","move:south","move:west"));
                 if(!obj.nextAction.isEmpty()) keep.add(obj.nextAction);
                 keep.addAll(obj.prerequisiteActions);
+                // NEVER drop a ready zero-missing gear/tier upgrade (e.g. craft:iron_pickaxe with 3 iron + 2 sticks in bag!)
+                // when the player is healthy & not starving!
+                if(!readyGearUpgrade.isEmpty() && allowed.contains(readyGearUpgrade) && s.hp>10 && s.food>8) {
+                    keep.add(readyGearUpgrade);
+                    offer(readyGearUpgrade,116,"craft ready upgrade "+readyGearUpgrade.substring(6)+" (all ingredients in bag)");
+                } else if(!readyGearPrereq.isEmpty() && allowed.contains(readyGearPrereq) && s.hp>12 && s.food>10) {
+                    keep.add(readyGearPrereq);
+                    offer(readyGearPrereq,111,"set up workbench to craft ready upgrade");
+                }
                 for(String a:allowed) {
                     if(a.startsWith("hunt:") || (a.startsWith("smelt:") && !a.endsWith("_log") && !a.equals("smelt:sand") && !a.equals("smelt:cobblestone")))
                         keep.add(a);
@@ -514,14 +525,21 @@ final class ProjectAdvisor {
         else {
             plan.put("ingredientsInBag",goal.reserved());
             plan.put("method",goal.table()?"craft at table; no smelting required":"craft in inventory; no smelting required");
+            String readyCraft="craft:"+goal.output();
+            if(allowed.contains(readyCraft)) {
+                readyGearUpgrade=readyCraft;
+            } else if(goal.table()) {
+                if(allowed.contains("place:crafting_table")) readyGearPrereq="place:crafting_table";
+                else if(allowed.contains("craft:crafting_table")) readyGearPrereq="craft:crafting_table";
+            }
         }
         report.put("gear",plan);
         goal.reserved().entrySet().stream().max(Map.Entry.comparingByValue()).ifPresent(e->
             reserve(e.getKey(),e.getValue(),e.getValue()+goal.deficits().getOrDefault(e.getKey(),0),goal.output()));
-        if(next!=null) offer(next,goal.tier()>s.tier?89:76,"toward "+goal.output());
+        if(next!=null) offer(next,goal.missing()==0 && goal.tier()>s.tier?112:(goal.tier()>s.tier?89:76),"toward "+goal.output());
         else if(goal.table() && goal.missing()==0) {
-            offer("place:crafting_table",87,"workbench for "+goal.output());
-            offer("craft:crafting_table",85,"workbench for "+goal.output());
+            offer("place:crafting_table",goal.tier()>s.tier?105:87,"workbench for "+goal.output());
+            offer("craft:crafting_table",goal.tier()>s.tier?103:85,"workbench for "+goal.output());
         }
     }
     void reserve(String resource,int held,int cost,String goal) {

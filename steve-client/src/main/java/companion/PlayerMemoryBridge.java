@@ -92,13 +92,15 @@ final class PlayerMemoryBridge {
     void interrupt() {
         if(book!=null) book.history.interrupt();
     }
-    /** Returns active objective's exact target & next actions so they always survive the 18-action cap and craftable limit. */
+    private String lastReadyGearAction="";
+    /** Returns active objective's exact target & next actions (plus any ready zero-missing tier upgrade!) so they survive caps. */
     List<String> priorityObjectiveActions() {
-        if(book==null || book.progress.activeObjective==null) return List.of();
+        var out=new ArrayList<String>();
+        if(lastReadyGearAction!=null && !lastReadyGearAction.isEmpty()) out.add(lastReadyGearAction);
+        if(book==null || book.progress.activeObjective==null) return out;
         var obj=book.progress.activeObjective;
         obj.ensureLists();
-        var out=new ArrayList<String>();
-        if(!obj.nextAction.isEmpty()) out.add(obj.nextAction);
+        if(!obj.nextAction.isEmpty() && !out.contains(obj.nextAction)) out.add(obj.nextAction);
         if(!obj.targetAction.isEmpty() && !out.contains(obj.targetAction)) out.add(obj.targetAction);
         return out;
     }
@@ -278,12 +280,12 @@ final class PlayerMemoryBridge {
             .map(l->new BlockPos(l.at().x(),l.at().y(),l.at().z()))
             .orElse(null);
     }
-    /** Returns the highest-ranked consolidated farm landmark in the current dimension (by maturity, crop count, age & irrigation). */
+    /** Returns the highest-ranked consolidated farm landmark in the current dimension (by maturity, crop count, age, ripening & irrigation). */
     BlockPos rememberedFarm(MinecraftClient c) {
         if(!ready(c)) return null;
         var here=point(c,c.player.getBlockPos());
         var camp=book.camps.get(here.dimension());
-        var best=book.bestFarm(here,camp);
+        var best=book.bestFarm(here,camp,day(c));
         return best!=null?new BlockPos(best.at().x(),best.at().y(),best.at().z()):null;
     }
     /** Returns the nearest remembered station/landmark of the given type in the current dimension. */
@@ -312,19 +314,21 @@ final class PlayerMemoryBridge {
             if(l.type().equals("home")) {
                 if(here.distance(p)<=12*12 && !ArchitectSkill.verifyShelterIntegrity(c.world,pos)) book.places.remove(l);
             } else if(l.type().equals("farm")) {
-                // Only inspect/overwrite farm telemetry when well inside close visibility (<=48m) so chunk-edge fog never zeroes real crops!
-                if(here.distance(p)>48*48) continue;
-                boolean plotAlive=false;
-                for(int dx=-3;dx<=3 && !plotAlive;dx++) for(int dz=-3;dz<=3 && !plotAlive;dz++) for(int dy=-2;dy<=2 && !plotAlive;dy++) {
+                // Retain known farm patches across unloads & revisits! Only refresh stats within close surface proximity (<=32m, |dy|<=8)
+                // and ONLY positively invalidate an empty secondary patch when directly on site (<=16m, |dy|<=6) with full 14-block 3D check!
+                if(here.distance(p)>32*32 || Math.abs(here.y()-p.y())>8) continue;
+                int[] ps=WorldSkills.FarmSkill.patchStats(ctx,pos,14);
+                boolean hasFarmland=false;
+                for(int dx=-10;dx<=10 && !hasFarmland;dx++) for(int dz=-10;dz<=10 && !hasFarmland;dz++) for(int dy=-3;dy<=3 && !hasFarmland;dy++) {
                     var q=pos.add(dx,dy,dz);
-                    if(c.world.isChunkLoaded(q) && matches("farm",c.world.getBlockState(q))) plotAlive=true;
+                    if(c.world.isChunkLoaded(q) && matches("farm",c.world.getBlockState(q))) hasFarmland=true;
                 }
-                int[] ps=WorldSkills.FarmSkill.patchStats(ctx,pos,12);
-                if(ps[0]>0 || plotAlive) {
+                if(ps[0]>0 || hasFarmland) {
                     book.see("farm",p,day(c),Map.of("crops",ps[0],"mature",ps[1],"maxAge",ps[2],"irrigated",ps[3]));
+                } else if(here.distance(p)<=16*16 && Math.abs(here.y()-p.y())<=6) {
+                    long dimFarms=book.places.stream().filter(x->"farm".equals(x.type()) && here.dimension().equals(x.at().dimension())).count();
+                    if(dimFarms>1) { book.places.remove(l); book.unstable.remove(p); }
                 }
-                long dimFarms=book.places.stream().filter(x->"farm".equals(x.type()) && here.dimension().equals(x.at().dimension())).count();
-                if(!plotAlive && ps[0]==0 && here.distance(p)<=32*32 && dimFarms>1) { book.places.remove(l); book.unstable.remove(p); }
             } else if(!matches(l.type(),c.world.getBlockState(pos))) {
                 book.places.remove(l);
                 book.unstable.remove(p);
@@ -473,6 +477,7 @@ final class PlayerMemoryBridge {
         } else if(goal==null && tierGoal!=null && index.requiresMining(tierGoal.deficits())) {
             goal=tierGoal;
         }
+        lastReadyGearAction=(goal!=null && goal.missing()==0)?"craft:"+goal.output():"";
         if(goal!=null) advisor.upgrade(goal,index.next(goal.output(),bag,allowed));
 
         // Sync reusable closed-loop objective with unified prerequisite dependency chains:
