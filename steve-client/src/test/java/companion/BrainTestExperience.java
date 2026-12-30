@@ -1163,6 +1163,40 @@ final class BrainTestExperience {
             t3DeepAdv.plan("rxdr",false);
             assert t3DeepAvail.getFirst().equals("gather:diamond_ore") && t3DeepAvail.indexOf("mine:branch")<t3DeepAvail.indexOf("mine:descend")
                 : "At Y=-52 with tier 3 pick, gather:diamond_ore must rank #1 and mine:branch beat mine:descend: "+t3DeepAvail;
+
+            // 27. Codex 16:14 mixed priorities & commitment fallback eligibility + unsuccessful protected_station loop guard:
+            // (a) Active food_recovery at 5/12 (meals=1, hunger=18): commitment.nextAction MUST NEVER fall back to unrelated mine:descend or gather:stone!
+            var mixBook=new ExperienceBook();
+            mixBook.progress.syncObjective("food_recovery","Secure safe food reserve","edibleNutrition>=12 without intervening death",
+                5,12,0,18,0,82,List.of("explore"),"",List.of());
+            var mixAvail=new ArrayList<>(List.of("mine:descend","gather:stone","build:work","move:explore"));
+            var mixAdv=new ProjectAdvisor(mixBook,new ProjectAdvisor.Situation(new ExperienceBook.Point("minecraft:overworld",-167,64,-54),
+                82,20,18,1,3,1,true,false,10,0,false,false),mixAvail);
+            mixAdv.farmStatus(4,0,5,"-154, 62, -89",37,true);
+            mixAdv.applyObjective();
+            mixAdv.syncCommitment("day","Fenced Wheat Garden Base");
+            mixAdv.plan("rxdr",false);
+            assert !mixAvail.contains("mine:descend") && !mixAvail.contains("build:work")
+                && "move:explore".equals(mixBook.progress.commitment.nextAction)
+                : "During food_recovery (5/12), mine:descend/build:work must be deferred and commitment must pick move:explore: "+mixBook.progress.commitment.nextAction+" avail="+mixAvail;
+            // (b) Even if ONLY unrelated actions remain in allowed, commitment.nextAction MUST NOT advertise mine:descend or gather:stone for food_recovery!
+            var noFoodAvail=new ArrayList<>(List.of("gather:stone","ponder"));
+            var noFoodAdv=new ProjectAdvisor(mixBook,new ProjectAdvisor.Situation(new ExperienceBook.Point("minecraft:overworld",-167,64,-54),
+                82,20,18,1,3,1,true,false,10,0,false,false),noFoodAvail);
+            noFoodAdv.applyObjective();
+            noFoodAdv.syncCommitment("day","Fenced Wheat Garden Base");
+            noFoodAdv.plan("rxdr",false);
+            assert !"gather:stone".equals(mixBook.progress.commitment.nextAction) && !"mine:descend".equals(mixBook.progress.commitment.nextAction)
+                : "Commitment fallback must never pick unrelated gather:stone/mine:descend during food_recovery: "+mixBook.progress.commitment.nextAction;
+            // (c) Repeated protected_station mine:descend failures trigger clean strategy switch instead of infinite 0-step loop!
+            var protBook=new ExperienceBook();
+            protBook.progress.syncObjective("upgrade:diamond_pickaxe","Upgrade to diamond_pickaxe","diamond_pickaxe crafted",
+                2,5,0,20,0,82,List.of("mine_descend","explore"),"mine:descend",List.of("mine:descend"),"craft:diamond_pickaxe",false);
+            protBook.progress.recordObjectiveAttempt("mine:descend",false,2,0,20,"protected_station",0,82,List.of("mine_descend","explore"),false,64,0);
+            protBook.progress.recordObjectiveAttempt("mine:descend",false,2,0,20,"protected_station",0,82,List.of("mine_descend","explore"),false,64,0);
+            assert protBook.progress.activeObjective.failedApproaches.contains("mine_descend")
+                && "explore".equals(protBook.progress.activeObjective.approach)
+                : "Two protected_station mine:descend failures must switch strategy cleanly instead of looping";
             System.out.println("Closed-loop objective, respawn guard, and strategy-switch tests passed");
         } finally {
             Files.deleteIfExists(file);

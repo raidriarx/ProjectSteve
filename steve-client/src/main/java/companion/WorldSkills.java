@@ -29,7 +29,7 @@ final class WorldSkills {
         private final String mode;
         private Direction heading=Direction.NORTH;
         private int stepsDone, maxSteps, aimTicks, settleTicks, replans, bestY, staleTicks, startY, startTick;
-        private boolean surfaceDigFallback, walledOpenPit, inlineVein;
+        private boolean surfaceDigFallback, walledOpenPit, inlineVein, relocatedFromProtected;
         private BlockPos activeBreak, lastStepPos, dryStartTarget;
         private final Deque<BlockPos> veinQueue=new ArrayDeque<>();
         private final Set<BlockPos> veinSeen=new HashSet<>();
@@ -58,19 +58,21 @@ final class WorldSkills {
         }
 
         /** Checks whether a surface shaft start is safely inland (no water/lava within 7m, no protected station within 2m). */
-        /** True when pos has no nearby fluid/lava, is outside protected home/build/station bounds, and has at least one diggable direction. */
+        /** True when pos has no nearby fluid/lava, is outside protected home/build/station bounds (>=5m from stations), and has a diggable staircase envelope. */
         static boolean isDryInlandStart(SkillContext ctx,BlockPos pos) {
             var w=ctx.c.world;
-            if(w==null || pos==null) return false;
+            if(w==null || pos==null || ctx.rejected.contains(pos)) return false;
             if(ctx.isProtected(pos) || ctx.isProtected(pos.down())) return false;
             boolean hasOpenDir=false;
             for(var d:Direction.Type.HORIZONTAL) {
-                var s1=pos.offset(d);
-                var s2=pos.offset(d,2);
-                if(!ctx.isProtected(s1) && !ctx.isProtected(s1.down()) && !ctx.isProtected(s1.up()) && !ctx.isProtected(s2.down())) {
-                    hasOpenDir=true;
-                    break;
+                boolean dirClear=true;
+                for(int step=1;step<=2 && dirClear;step++) {
+                    var base=pos.offset(d,step);
+                    for(int dy=-2;dy<=2;dy++) {
+                        if(ctx.isProtected(base.up(dy))) { dirClear=false; break; }
+                    }
                 }
+                if(dirClear) { hasOpenDir=true; break; }
             }
             if(!hasOpenDir) return false;
             for(int dx=-7;dx<=7;dx++) {
@@ -81,7 +83,7 @@ final class WorldSkills {
                         if(!w.isChunkLoaded(q)) continue;
                         var st=w.getBlockState(q);
                         if(!st.getFluidState().isEmpty() || st.isOf(Blocks.LAVA) || st.isOf(Blocks.MAGMA_BLOCK)) return false;
-                        if(Math.abs(dx)<=2 && Math.abs(dz)<=2 && Math.abs(dy)<=1 && SkillContext.isStationBlock(st)) return false;
+                        if(Math.abs(dx)<=5 && Math.abs(dz)<=5 && Math.abs(dy)<=2 && SkillContext.isStationBlock(st)) return false;
                     }
                 }
             }
@@ -161,7 +163,7 @@ final class WorldSkills {
 
         public void onStart(SkillContext ctx) {
             stepsDone=0; aimTicks=0; settleTicks=0; replans=0; pickupTicks=0; staleTicks=0;
-            surfaceDigFallback=false; walledOpenPit=false; inlineVein=false; failReason="";
+            surfaceDigFallback=false; walledOpenPit=false; inlineVein=false; relocatedFromProtected=false; failReason="";
             activeBreak=null; dryStartTarget=null; veinQueue.clear(); veinSeen.clear();
             ctx.nav.clear();
             var p=ctx.c.player;
@@ -173,12 +175,13 @@ final class WorldSkills {
             heading=pickDryHeading(ctx,pos,p.getHorizontalFacing());
             if("descend".equals(mode)) {
                 maxSteps=32;
-                // Clear stale wet shoreline mineEntrance so Alden never returns to a flooded pit!
+                // Clear stale wet or station-crowded mineEntrance so Alden never returns to a flooded/protected spot!
                 if(ctx.mineEntrance!=null && ctx.c.world.isChunkLoaded(ctx.mineEntrance) && !isDryInlandStart(ctx,ctx.mineEntrance)) {
                     ctx.mineEntrance=null;
                     ctx.b.memory.remove("mine");
                 }
-                if(ctx.c.world.isSkyVisible(pos)) {
+                // Check !isTrulyUnderground() (NOT merely isSkyVisible!) so standing under birch trees next to stations relocates outside the protected base!
+                if(!ctx.isTrulyUnderground()) {
                     if(isDryInlandStart(ctx,pos)) {
                         if(ctx.mineEntrance==null || pos.getSquaredDistance(ctx.mineEntrance)>96*96) {
                             ctx.mineEntrance=pos;
@@ -186,10 +189,10 @@ final class WorldSkills {
                             ctx.b.remember("Started a dry inland mine shaft at "+pos.toShortString()+".");
                         }
                     } else {
-                        // Never start digging straight into shoreline/river water: walk to a dry inland spot first!
+                        // Never start digging inside protected base footprint or near water: walk to a clean dry spot outside protected bounds first!
                         dryStartTarget=findDryMineSpot(ctx,pos);
                         if(dryStartTarget!=null) {
-                            boolean planned=ctx.nav.plan(ctx.c.world,pos,q->q.getSquaredDistance(dryStartTarget)<=4,dryStartTarget,3500,48);
+                            boolean planned=ctx.nav.plan(ctx.c.world,pos,q->q.getSquaredDistance(dryStartTarget)<=4,dryStartTarget,3500,56);
                             if(!planned) dryStartTarget=null;
                         }
                         if(dryStartTarget==null) failReason="near_water";
@@ -523,12 +526,12 @@ final class WorldSkills {
             return Status.RUNNING;
         }
 
-        /** Underground mining protects stations + their direct floor & active build boxes, without letting an underground workbench brick surrounding stone tunnels! */
+        /** Underground mining protects stations + their direct floor & active build boxes, while surface mining preserves full base protection! */
         private static boolean isMineProtected(SkillContext ctx,BlockPos playerPos,BlockPos q,boolean climbingUp) {
             var w=ctx.c.world;
             var st=w.getBlockState(q);
             if(climbingUp) return SkillContext.isStationBlock(st);
-            if(!w.isSkyVisible(playerPos)) {
+            if(ctx.isTrulyUnderground()) {
                 if(SkillContext.isStationBlock(st) || SkillContext.isStationBlock(w.getBlockState(q.up()))) return true;
                 if(ctx.mindset!=null && ctx.mindset.activeBuild!=null && ctx.mindset.activeBuild.hasAnchor) {
                     var bp=ctx.mindset.activeBuild;
@@ -631,6 +634,19 @@ final class WorldSkills {
                     heading=heading.rotateYClockwise();
                     if(++replans>12) {
                         String reason=fluid?"fluid_hazard":(protectedBlock?"protected_station":"unbreakable");
+                        if(protectedBlock && stepsDone==0) {
+                            // Reject this protected start spot and relocate to a clean dry approach outside base footprint before failing!
+                            ctx.reject(pos);
+                            if("descend".equals(mode) && !ctx.isTrulyUnderground() && !relocatedFromProtected) {
+                                relocatedFromProtected=true;
+                                dryStartTarget=findDryMineSpot(ctx,pos);
+                                if(dryStartTarget!=null && ctx.nav.plan(w,pos,cell->cell.getSquaredDistance(dryStartTarget)<=4,dryStartTarget,3500,56)) {
+                                    replans=0;
+                                    return Status.RUNNING;
+                                }
+                                dryStartTarget=null;
+                            }
+                        }
                         boolean realDepth="descend".equals(mode) && (startY-pos.getY())>=4;
                         return finishMine(ctx,(realDepth || (!"descend".equals(mode) && stepsDone>0))?Status.SUCCEEDED:Status.FAILED,reason);
                     }

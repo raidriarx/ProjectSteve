@@ -125,25 +125,41 @@ final class ProjectAdvisor {
             allowed.removeIf(a->a.startsWith("build:"));
             options.keySet().removeIf(a->a.startsWith("build:"));
         }
+        // During food_recovery (<12 nutrition), also defer deep mine:descend until provisioned (>=2 meals / >=12 nutrition)!
+        if(foodInterrupt && allowed.stream().anyMatch(a->!a.equals("mine:descend") && !a.startsWith("build:"))) {
+            allowed.remove("mine:descend");
+            options.remove("mine:descend");
+        }
+        java.util.function.Predicate<String> eligibleForCommitment=a->{
+            if(willPause && a.startsWith("build:")) return false;
+            if(foodInterrupt && (a.equals("mine:descend") || a.equals("mine:branch"))) return false;
+            if(obj==null) return true;
+            if(!readyGearUpgrade.isEmpty() && a.equals(readyGearUpgrade) && s.hp>10 && s.food>8) return true;
+            if("food_recovery".equals(obj.id)) {
+                return ProjectProgress.isRelevantAction(obj,a,List.of()) ||
+                    Set.of("mine:surface","move:land","move:camp","interact:bed","move:bed","shelter","store:withdraw").contains(a);
+            }
+            return ProjectProgress.isRelevantAction(obj,a,List.of());
+        };
         String exactNext="";
         if(!nightSafetyAction.isEmpty() && allowed.contains(nightSafetyAction) && !(willPause && nightSafetyAction.startsWith("build:"))) {
             exactNext=nightSafetyAction;
-        } else if(obj!=null && !obj.nextAction.isEmpty() && allowed.contains(obj.nextAction) && !(willPause && obj.nextAction.startsWith("build:"))) {
+        } else if(obj!=null && !obj.nextAction.isEmpty() && allowed.contains(obj.nextAction) && eligibleForCommitment.test(obj.nextAction)) {
             exactNext=obj.nextAction;
         } else {
-            // Pick highest-scoring real feasible option (skipping build:* when paused, and skipping idle continue/ponder/rest if real work exists).
+            // Pick highest-scoring ELIGIBLE option (never fall back to unrelated mine:descend/gather:stone/build:work for food_recovery!).
             var bestOpt=options.values().stream()
                 .filter(st->allowed.contains(st.action) && st.score>0 &&
-                    !(willPause && st.action.startsWith("build:")) &&
+                    eligibleForCommitment.test(st.action) &&
                     !Set.of("continue","ponder","rest").contains(st.action))
                 .max(Comparator.comparingInt(st->st.score)).orElse(null);
             if(bestOpt!=null) {
                 exactNext=bestOpt.action;
             } else {
                 exactNext=allowed.stream()
-                    .filter(a->!(willPause && a.startsWith("build:")) && !Set.of("continue","ponder","rest").contains(a))
+                    .filter(a->eligibleForCommitment.test(a) && !Set.of("continue","ponder","rest").contains(a))
                     .findFirst()
-                    .orElse(allowed.stream().filter(a->!(willPause && a.startsWith("build:"))).findFirst().orElse(""));
+                    .orElse("");
             }
         }
         book.progress.syncCommitment(phase,s.day,currentProject,liveObj,exactNext,nightInterruptActive,nightSafetyAction,foodInterrupt,slept);
@@ -231,8 +247,8 @@ final class ProjectAdvisor {
         // even when carrying 1 small snack (meals==1)! And at 0 meals, defer all unrelated gathering/crafting too,
         // while preserving night-safety (move:bed, interact:bed, shelter), dependencies, farming, social & failover!
         if("food_recovery".equals(obj.id)) {
-            if(allowed.stream().anyMatch(a->!a.startsWith("build:") && !Set.of("rest","ponder","continue").contains(a))) {
-                allowed.removeIf(a->a.startsWith("build:"));
+            if(allowed.stream().anyMatch(a->!a.startsWith("build:") && !a.equals("mine:descend") && !Set.of("rest","ponder","continue").contains(a))) {
+                allowed.removeIf(a->a.startsWith("build:") || a.equals("mine:descend"));
             }
             if(s.meals==0) {
                 var keep=new HashSet<String>(List.of("move:land","escape","mine:surface","interact:bed","move:bed","shelter","move:camp","move:furnace",
