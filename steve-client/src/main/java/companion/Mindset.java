@@ -493,9 +493,12 @@ final class Mindset {
                 boolean validLocation=bp.hasAnchor || hasScoutedSite || !bp.isHome || fallbackY>=62;
                 if(bp.valid() && validLocation) {
                     if(!bp.hasAnchor) {
-                        bp.anchorX=hasScoutedSite?siteX-(bp.widthX()/2):fallbackX-(bp.widthX()/2);
-                        bp.anchorY=hasScoutedSite?siteY:fallbackY;
-                        bp.anchorZ=hasScoutedSite?siteZ-(bp.depthZ()/2):fallbackZ-(bp.depthZ()/2);
+                        // Non-home builds (cow pens/pastures, outposts, bridges) anchor right where Alden is (near farm/cows!),
+                        // NOT 200 blocks back at an old base site!
+                        boolean useScoutedSite=hasScoutedSite && bp.isHome && !PastureRules.isRanchProjectText(bp.name);
+                        bp.anchorX=(useScoutedSite?siteX:fallbackX)-(bp.widthX()/2);
+                        bp.anchorY=useScoutedSite?siteY:fallbackY;
+                        bp.anchorZ=(useScoutedSite?siteZ:fallbackZ)-(bp.depthZ()/2);
                         bp.hasAnchor=true;
                     }
                     activeBuild=bp;

@@ -1417,6 +1417,20 @@ final class BrainTestExperience {
             assert lossAvail.getFirst().equals("herd:cow") && lossAvail.indexOf("herd:cow")<lossAvail.indexOf("hunt:cow")
                 && String.valueOf(lossRep.get("herdStatus")).contains("need 1 more adult cow")
                 : "Losing a breeder must protect remaining cow and prioritize herd:cow: "+lossAvail;
+            // (e) Non-home cow pen blueprint anchors locally near cows/farm, NOT 200 blocks away at an old scouted base!
+            var penMs=new Mindset();
+            penMs.hasScoutedSite=true; penMs.siteX=33; penMs.siteY=73; penMs.siteZ=-30;
+            var penBp=new Mindset.BuildBlueprint();
+            penBp.name="Riverside Cow Pen"; penBp.isHome=false;
+            var op1=new Mindset.BuildOp(); op1.op="walls"; op1.block="oak_fence"; op1.from=List.of(0,0,0); op1.to=List.of(4,0,4);
+            var op2=new Mindset.BuildOp(); op2.op="place"; op2.block="oak_fence_gate"; op2.at=List.of(2,0,0);
+            penBp.ops=List.of(op1,op2);
+            penMs.applyPonder(new Mind.PonderResult("Building a pen right where the cows graze.",
+                "Practical farmer",List.of("Raise cows"),List.of(),"","Cow Pen",List.of("Build pen"),0,
+                List.of(),Map.of(),penBp,false,"build:work"),400,-154,62,-89);
+            assert penMs.activeBuild!=null && Math.abs(penMs.activeBuild.anchorX-(-156))<=2 && penMs.activeBuild.anchorY==62
+                : "Non-home cow pen must anchor locally near farm/cows, not 200m away at old site: "+
+                  (penMs.activeBuild!=null?penMs.activeBuild.anchorX+","+penMs.activeBuild.anchorY+","+penMs.activeBuild.anchorZ:"null");
             System.out.println("Closed-loop objective, respawn guard, and strategy-switch tests passed");
         } finally {
             Files.deleteIfExists(file);

@@ -322,6 +322,24 @@ final class ArchitectSkill implements Skill {
         else if(st.isOf(Blocks.FURNACE)) { ctx.furnace=q; ctx.b.memory.setProperty("furnace",q.toShortString()); }
         else if(SkillContext.isStorageBlock(st)) { ctx.chest=q; ctx.b.memory.setProperty("chest",q.toShortString()); }
         else if(st.isIn(BlockTags.BEDS)) { ctx.bed=q; ctx.b.memory.setProperty("bed",q.toShortString()); }
+        else if((st.getBlock() instanceof FenceGateBlock || st.getBlock() instanceof FenceBlock) &&
+                ctx.c.world!=null && ctx.playerMemory!=null) {
+            // Immediately verify & persist a newly completed cow pen wherever Alden built it (near cows/farm — doesn't have to be at old base!).
+            BlockPos gate=st.getBlock() instanceof FenceGateBlock?q:null;
+            if(gate==null) {
+                for(int dx=-8;dx<=8 && gate==null;dx++) for(int dz=-8;dz<=8 && gate==null;dz++) {
+                    var cand=q.add(dx,0,dz);
+                    if(ctx.c.world.isChunkLoaded(cand) && ctx.c.world.getBlockState(cand).getBlock() instanceof FenceGateBlock) gate=cand;
+                }
+            }
+            if(gate!=null) {
+                var pen=WorldSkills.HerdSkill.verifyPenFromGate(ctx.c.world,gate);
+                if(pen!=null) {
+                    int[] cnt=WorldSkills.HerdSkill.countInsidePen(ctx.c.world,pen,"cow");
+                    ctx.playerMemory.onPastureVerified(ctx.c,pen.center(),cnt[0],cnt[1],pen.interiorArea());
+                }
+            }
+        }
     }
 
     private record SupportFace(BlockPos anchor,Direction side) {}
