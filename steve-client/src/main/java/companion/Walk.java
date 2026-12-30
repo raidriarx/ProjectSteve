@@ -589,13 +589,49 @@ final class Walk {
         }
     }
 
+    private static boolean ssChecked;
+    private static java.lang.reflect.Method ssGetInstance, ssGetCamera, ssSetYRot, ssSetXRot, ssSetLastMovedYRot;
+
+    /**
+     * Keeps third-person camera mods (e.g. ShoulderSurfing) synced with bot steering.
+     * Without this, ShoulderSurfing.tick() / InputHandler.updateMovementInput() overwrites
+     * player.setYaw(camera.getYRot()) back to 0° (due south) on every single tick!
+     */
+    static void syncExternalCamera(float yaw,float pitch) {
+        if(!ssChecked) {
+            ssChecked=true;
+            try {
+                var cls=Class.forName("com.github.exopandora.shouldersurfing.client.ShoulderSurfing");
+                ssGetInstance=cls.getMethod("getInstance");
+                ssGetCamera=cls.getMethod("getCamera");
+                var camCls=Class.forName("com.github.exopandora.shouldersurfing.client.ShoulderSurfingCamera");
+                ssSetYRot=camCls.getMethod("setYRot",float.class);
+                ssSetXRot=camCls.getMethod("setXRot",float.class);
+                ssSetLastMovedYRot=camCls.getMethod("setLastMovedYRot",float.class);
+            } catch(Throwable ignored) {}
+        }
+        if(ssGetInstance==null) return;
+        try {
+            Object inst=ssGetInstance.invoke(null);
+            if(inst==null) return;
+            Object cam=ssGetCamera.invoke(inst);
+            if(cam==null) return;
+            ssSetYRot.invoke(cam,yaw);
+            ssSetXRot.invoke(cam,pitch);
+            ssSetLastMovedYRot.invoke(cam,yaw);
+        } catch(Throwable ignored) {}
+    }
+
     static void face(MinecraftClient c,Vec3d point) {
         var p=c.player;
         var delta=point.subtract(p.getEyePos());
         float yaw=(float)Math.toDegrees(Math.atan2(-delta.x,delta.z));
         float pitch=(float)-Math.toDegrees(Math.atan2(delta.y,delta.horizontalLength()));
-        p.setYaw(MathHelper.stepUnwrappedAngleTowards(p.getYaw(),yaw,42));
-        p.setPitch(MathHelper.stepTowards(p.getPitch(),pitch,26));
+        float nextYaw=MathHelper.stepUnwrappedAngleTowards(p.getYaw(),yaw,42);
+        float nextPitch=MathHelper.stepTowards(p.getPitch(),pitch,26);
+        p.setYaw(nextYaw);
+        p.setPitch(nextPitch);
+        syncExternalCamera(nextYaw,nextPitch);
     }
 
     static void release(MinecraftClient c) {
