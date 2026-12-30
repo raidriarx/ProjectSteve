@@ -105,6 +105,13 @@ final class PastureRules {
     static final int FARM_CHECKPOINT_CROPS=8;
     static final int FARM_SOFT_TARGET_CROPS=18;
 
+    // A bank extension must touch planted soil and leave multiple still water
+    // neighbors. Never drain an isolated irrigation hole or block a stream.
+    static boolean canExtendBank(int plantedSides,int sourceSides,boolean clear,boolean protectedCell) {
+        return plantedSides>=1 && sourceSides>=2 && plantedSides+sourceSides<=4 &&
+            clear && !protectedCell;
+    }
+
     enum PlotState { OTHER, EMPTY_FARMLAND, DRY_CROP, HYDRATED_CROP, MATURE_HYDRATED_CROP, EXPANDABLE }
 
     record FieldReport(int connectedPlanted,int connectedMature,int isolatedPlanted,

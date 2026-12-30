@@ -250,6 +250,13 @@ final class SkillContext {
 
     PlayerMemoryBridge playerMemory;
 
+    // A recent harvest may update farm to a satellite patch. Navigate to the same
+    // persistent main field used by the planner and the tilling scan.
+    BlockPos mainFarmTarget() {
+        var main=playerMemory==null?null:playerMemory.rememberedFarm(c);
+        return main!=null?main:farm;
+    }
+
     /**
      * Distinguishes a genuine underground cave/mine shaft from standing under a forest tree canopy (birch/oak/dark oak)
      * or inside a small surface structure! Prevents false mine:surface calls at Y=63..76 under trees.

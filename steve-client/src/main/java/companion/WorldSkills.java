@@ -772,6 +772,58 @@ final class WorldSkills {
             return ctx.findNearestBlock(st->st.isOf(Blocks.SHORT_GRASS) || st.isOf(Blocks.TALL_GRASS) || st.isOf(Blocks.FERN),24);
         }
 
+        private static boolean bankSupplies(SkillContext ctx) {
+            var player=ctx.c.player;
+            long time=ctx.c.world.getTimeOfDay()%24000;
+            return ctx.allowWorldModify && player.getHealth()>9 && player.getHungerManager().getFoodLevel()>6
+                && time<12000 && ctx.count(Items.DIRT)>0 && ctx.hasHoe() && ctx.hasPlantableSeeds();
+        }
+
+        private static Direction bankSupport(SkillContext ctx,BlockPos q) {
+            var w=ctx.c.world;
+            if(!w.isChunkLoaded(q) || !w.getBlockState(q).isOf(Blocks.WATER) ||
+                !w.getFluidState(q).isStill() || !w.isAir(q.up()) || !w.isAir(q.up(2)) ||
+                w.getLightLevel(LightType.SKY,q.up())<9 || ctx.isRejected(q)) return null;
+            int sources=0,planted=0;
+            Direction support=null;
+            for(var dir:Direction.Type.HORIZONTAL) {
+                var nb=q.offset(dir);
+                if(!w.isChunkLoaded(nb)) return null;
+                var st=w.getBlockState(nb);
+                if(st.isOf(Blocks.WATER) && w.getFluidState(nb).isStill()) sources++;
+                if(st.isOf(Blocks.FARMLAND) && w.getBlockState(nb.up()).getBlock() instanceof CropBlock) {
+                    support=dir;
+                    planted++;
+                }
+            }
+            return PastureRules.canExtendBank(planted,sources,w.isSkyVisible(q.up()),ctx.isProtected(q))
+                ?support:null;
+        }
+
+        private static BlockPos bankEdge(SkillContext ctx,BlockPos center) {
+            if(!bankSupplies(ctx)) return null;
+            BlockPos best=null;
+            double bestScore=Double.MAX_VALUE;
+            int planted=0;
+            var w=ctx.c.world;
+            for(int dx=-10;dx<=10;dx++) for(int dz=-10;dz<=10;dz++) {
+                var q=center.add(dx,0,dz);
+                if(!w.isChunkLoaded(q) || !w.getBlockState(q).isOf(Blocks.FARMLAND) ||
+                   !(w.getBlockState(q.up()).getBlock() instanceof CropBlock)) continue;
+                if(++planted>=PastureRules.FARM_SOFT_TARGET_CROPS) return null;
+                for(var dir:Direction.Type.HORIZONTAL) {
+                    var edge=q.offset(dir);
+                    if(bankSupport(ctx,edge)==null) continue;
+                    double score=edge.getSquaredDistance(center);
+                    // Prefer joining fragments across a corner over a long thin line.
+                    for(var side:Direction.Type.HORIZONTAL)
+                        if(w.getBlockState(edge.offset(side)).isOf(Blocks.FARMLAND)) score-=200;
+                    if(score<bestScore) {best=edge;bestScore=score;}
+                }
+            }
+            return best;
+        }
+
         static BlockPos findTillablePlot(SkillContext ctx) {
             var w=ctx.c.world;
             var origin=ctx.c.player.getBlockPos();
@@ -780,6 +832,12 @@ final class WorldSkills {
             if(bestFarm==null) bestFarm=ctx.farm;
             if(bestFarm!=null && origin.getSquaredDistance(bestFarm)<=96*96 && w.isChunkLoaded(bestFarm)) {
                 BlockPos adjFarm=scanTillableAround(ctx,bestFarm,10,true);
+                if(adjFarm!=null) {
+                    for(var dir:Direction.Type.HORIZONTAL)
+                        if(w.getBlockState(adjFarm.offset(dir)).isOf(Blocks.FARMLAND)) return adjFarm;
+                }
+                var edge=bankEdge(ctx,bestFarm);
+                if(edge!=null) return edge;
                 if(adjFarm!=null) return adjFarm;
             }
             // 2. Prefer irrigated ground near home/camp (<=80m) so crops stay loaded & ticking inside simulation-distance=6!
@@ -1098,7 +1156,11 @@ final class WorldSkills {
                     }
                 }
             }
-            return PastureRules.analyzeField(grid);
+            var result=PastureRules.analyzeField(grid);
+            if(result.terrainLimited() && bankEdge(ctx,center)!=null)
+                return new PastureRules.FieldReport(result.connectedPlanted(),result.connectedMature(),
+                    result.isolatedPlanted(),result.emptyFarmland(),result.dryCrops(),1,false);
+            return result;
         }
 
         private static void registerPlantedFarm(SkillContext ctx,BlockPos farmlandPos,String verb) {
@@ -1215,6 +1277,33 @@ final class WorldSkills {
             }
 
             if("till".equals(mode)) {
+                if(w.getBlockState(targetPlot).isOf(Blocks.WATER)) {
+                    var dir=bankSupport(ctx,targetPlot);
+                    if(dir==null || !bankSupplies(ctx) || aimTicks>=3 || p.isTouchingWater() ||
+                       !w.getOtherEntities(null,new Box(targetPlot)).isEmpty()) {
+                        ctx.reject(targetPlot);
+                        targetPlot=null;
+                        aimTicks=0;
+                        if(++replans>8) { failReason="blocked_bank"; return done>0?Status.SUCCEEDED:Status.FAILED; }
+                        return Status.RUNNING;
+                    }
+                    if(!p.getMainHandStack().isOf(Items.DIRT)) {
+                        if(!ctx.selectMatching(st->st.isOf(Items.DIRT))) return Status.FAILED;
+                        ctx.waitUntil=ctx.ticks+2;
+                        return Status.RUNNING;
+                    }
+                    var support=targetPlot.offset(dir);
+                    var face=dir.getOpposite();
+                    Vec3d hit=support.toCenterPos().offset(face,0.5);
+                    Walk.face(ctx.c,hit);
+                    ctx.c.interactionManager.interactBlock(p,Hand.MAIN_HAND,new BlockHitResult(hit,face,support,false));
+                    p.swingHand(Hand.MAIN_HAND);
+                    aimTicks++;
+                    ctx.waitUntil=ctx.ticks+6;
+                    ctx.label("Extending irrigated bank");
+                    System.out.println("FARM bank placement attempt at "+targetPlot.toShortString());
+                    return Status.RUNNING; // Require a block update before tilling or crediting any crop.
+                }
                 if(w.getBlockState(targetPlot).isOf(Blocks.FARMLAND)) {
                     if(ctx.farm==null || p.getBlockPos().getSquaredDistance(ctx.farm)>128*128) {
                         ctx.farm=targetPlot;
@@ -1236,8 +1325,15 @@ final class WorldSkills {
                         aimTicks++;
                         return Status.RUNNING;
                     }
-                    if(!w.isAir(targetPlot.up())) {
+                    if(w.getBlockState(targetPlot.up()).getBlock() instanceof CropBlock) {
                         registerPlantedFarm(ctx,targetPlot,"tilled+planted");
+                    } else if(ctx.hasPlantableSeeds()) {
+                        ctx.reject(targetPlot);
+                        targetPlot=null;
+                        aimTicks=0;
+                        failReason="plant_unconfirmed";
+                        if(++replans>8) return done>0?Status.SUCCEEDED:Status.FAILED;
+                        return Status.RUNNING;
                     }
                     done++;
                     targetPlot=null;
@@ -1248,7 +1344,10 @@ final class WorldSkills {
                 // Clear tall grass above target plot first if present.
                 if(!w.isAir(targetPlot.up()) && w.getBlockState(targetPlot.up()).isReplaceable()) {
                     Walk.face(ctx.c,targetPlot.up().toCenterPos());
-                    ctx.c.options.attackKey.setPressed(true);
+                    ctx.c.interactionManager.attackBlock(targetPlot.up(),Direction.UP);
+                    p.swingHand(Hand.MAIN_HAND);
+                    ctx.waitUntil=ctx.ticks+3;
+                    if(++aimTicks>8) { ctx.reject(targetPlot); targetPlot=null; aimTicks=0; }
                     return Status.RUNNING;
                 }
                 ctx.label("Tilling farmland ("+done+"/"+maxBatch+")");
@@ -1263,7 +1362,7 @@ final class WorldSkills {
             }
 
             if("plant".equals(mode)) {
-                if(!w.isAir(targetPlot.up())) {
+                if(w.getBlockState(targetPlot.up()).getBlock() instanceof CropBlock) {
                     registerPlantedFarm(ctx,targetPlot,"planted");
                     done++; targetPlot=null; aimTicks=0;
                     return done>=maxBatch?Status.SUCCEEDED:Status.RUNNING;

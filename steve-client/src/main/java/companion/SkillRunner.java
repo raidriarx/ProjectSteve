@@ -166,8 +166,7 @@ final class SkillRunner {
             // 3. Universal Farming affordances FIRST on surface (including under forest canopy!) so they are never clipped by the 18-action cap!
             // Consolidate farms: only till new plots adjacent to the best existing farm (<=32m) unless no farm exists within 260m!
             if(nearSurfaceSky) {
-                var bestFarm=playerMemory!=null?playerMemory.rememberedFarm(ctx.c):ctx.farm;
-                if(bestFarm==null) bestFarm=ctx.farm;
+                var bestFarm=ctx.mainFarmTarget();
                 boolean canExpandHere=bestFarm==null || p==null ||
                     p.getBlockPos().getSquaredDistance(bestFarm)<=48*48 ||
                     p.getBlockPos().getSquaredDistance(bestFarm)>260*260;
@@ -250,7 +249,7 @@ final class SkillRunner {
             ctx.hasFurnaceWithin(18) || ctx.hasChestWithin(18) || ctx.hasWorkbenchWithin(18)
         );
         if(ctx.campDistance()>16 && campVerticallyReachable && (!atActiveHomestead || (p!=null && p.getHealth()<=9f))) choices.add("move:camp");
-        var knownFarm=ctx.farm!=null?ctx.farm:(playerMemory!=null?playerMemory.rememberedFarm(ctx.c):null);
+        var knownFarm=ctx.mainFarmTarget();
         if(nearSurfaceSky && knownFarm!=null && p!=null && p.getBlockPos().getSquaredDistance(knownFarm)>28*28 &&
            p.getBlockPos().getSquaredDistance(knownFarm)<=420*420) choices.add("move:farm");
         var knownFurnace=ctx.furnace!=null?ctx.furnace:(playerMemory!=null?playerMemory.rememberedStation(ctx.c,"furnace"):null);

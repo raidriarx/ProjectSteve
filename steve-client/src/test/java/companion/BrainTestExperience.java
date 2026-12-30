@@ -1339,6 +1339,15 @@ final class BrainTestExperience {
             assert mot.fulfillment<fulfAfter-5 : "Fulfillment must hedonically adapt back toward baseline over active time";
             assert mot.bondInt()<60 : "Bond must decay gently back toward baseline (never permanent following): "+mot.bondInt();
 
+            for(String destination:List.of("farm","bed","camp","furnace","land","death_loot")) {
+                assert !ActionHistory.openEndedTravel(destination);
+            }
+            assert ActionHistory.openEndedTravel("explore");
+            assert PastureRules.canExtendBank(2,2,true,false);
+            assert !PastureRules.canExtendBank(0,4,true,false);
+            assert !PastureRules.canExtendBank(1,1,true,false);
+            assert !PastureRules.canExtendBank(1,2,false,false);
+            assert !PastureRules.canExtendBank(1,2,true,true);
             // 31. Codex 17:56 Work Order — Sustainable Farm & Livestock Regressions:
             // (a) Edge-connected hydrated crop counter separates connected vs isolated vs empty soil vs dry crops!
             var fieldGrid=new PastureRules.PlotState[7][7];

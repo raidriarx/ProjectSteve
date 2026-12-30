@@ -71,6 +71,14 @@ final class ActionHistory {
         return "";
     }
 
+    // Only a scouting trip can finish without arriving at a specific destination.
+    static boolean openEndedTravel(String target) {
+        return switch(target) {
+            case "explore","north","south","east","west" -> true;
+            default -> false;
+        };
+    }
+
     // Previous builds called partial paths successful. A stationary replay cannot be a useful trip.
     boolean stalledTravel(String key,String dimension,long day) {
         int stalls=0;

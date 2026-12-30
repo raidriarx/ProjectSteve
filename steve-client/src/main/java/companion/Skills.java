@@ -927,7 +927,7 @@ final class Skills {
             } else if("death_loot".equals(target)) {
                 goalPos=ctx.deathPos;
             } else if("farm".equals(target)) {
-                goalPos=ctx.farm!=null?ctx.farm:(ctx.playerMemory!=null?ctx.playerMemory.rememberedFarm(ctx.c):null);
+                goalPos=ctx.mainFarmTarget();
             } else if("furnace".equals(target)) {
                 goalPos=ctx.furnace!=null?ctx.furnace:(ctx.playerMemory!=null?ctx.playerMemory.rememberedStation(ctx.c,"furnace"):null);
             } else if("bed".equals(target)) {
@@ -1025,11 +1025,14 @@ final class Skills {
         public Status tick(SkillContext ctx) {
             if(canopyHelper!=null) return canopyHelper.tick(ctx);
             if(isSatisfied(ctx)) return Status.SUCCEEDED;
-            boolean expedition="explore".equals(target) || "north".equals(target) || "south".equals(target) ||
-                "east".equals(target) || "west".equals(target);
+            boolean expedition=ActionHistory.openEndedTravel(target);
             boolean longTravel=expedition || "farm".equals(target) || "bed".equals(target) || "furnace".equals(target);
             int maxTicks=longTravel?700:300;
-            if(++moveTicks>maxTicks) return Status.SUCCEEDED;
+            if(++moveTicks>maxTicks) {
+                ctx.nav.clear();
+                // isSatisfied was checked above. Timed exploration may finish anywhere.
+                return expedition?Status.SUCCEEDED:Status.FAILED;
+            }
             // While scouting for food, yield once we've moved >=10m and a reachable live edible animal comes into view!
             if(foodScouting && moveTicks>=20 && moveTicks%10==0 && startPos!=null &&
                ctx.c.player.getBlockPos().getSquaredDistance(startPos)>=10*10 && seesLiveFoodAnimal(ctx)) {
@@ -1117,8 +1120,7 @@ final class Skills {
                     ctx.nav.clear();
                     return Status.RUNNING;
                 }
-                boolean strictGoal="camp".equals(target) || "shelter".equals(target) || "land".equals(target) || "death_loot".equals(target);
-                return (!strictGoal || isSatisfied(ctx))?Status.SUCCEEDED:Status.FAILED;
+                return (expedition || isSatisfied(ctx))?Status.SUCCEEDED:Status.FAILED;
             }
             return Status.RUNNING;
         }
