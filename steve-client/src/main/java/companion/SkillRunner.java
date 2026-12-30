@@ -159,11 +159,17 @@ final class SkillRunner {
             }
 
             // 3. Universal Farming affordances FIRST on surface (including under forest canopy!) so they are never clipped by the 18-action cap!
+            // Consolidate farms: only till new plots adjacent to the best existing farm (<=32m) unless no farm exists within 260m!
             if(nearSurfaceSky) {
+                var bestFarm=playerMemory!=null?playerMemory.rememberedFarm(ctx.c):ctx.farm;
+                if(bestFarm==null) bestFarm=ctx.farm;
+                boolean canExpandHere=bestFarm==null || p==null ||
+                    p.getBlockPos().getSquaredDistance(bestFarm)<=32*32 ||
+                    p.getBlockPos().getSquaredDistance(bestFarm)>260*260;
                 if(WorldSkills.FarmSkill.findMatureCrop(ctx)!=null) choices.add("farm:harvest");
                 if(ctx.count(Items.BONE_MEAL)>0 && WorldSkills.FarmSkill.findImmatureCrop(ctx)!=null) choices.add("farm:grow");
                 if(ctx.hasPlantableSeeds() && WorldSkills.FarmSkill.findEmptyFarmland(ctx)!=null) choices.add("farm:plant");
-                if(ctx.hasHoe() && WorldSkills.FarmSkill.findTillablePlot(ctx)!=null) choices.add("farm:till");
+                if(canExpandHere && ctx.hasHoe() && WorldSkills.FarmSkill.findTillablePlot(ctx)!=null) choices.add("farm:till");
                 if(ctx.countPlantableSeeds()<8 && WorldSkills.FarmSkill.findGrassTarget(ctx)!=null) choices.add("farm:seeds");
             }
 

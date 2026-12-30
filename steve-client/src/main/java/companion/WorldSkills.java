@@ -734,21 +734,23 @@ final class WorldSkills {
         static BlockPos findTillablePlot(SkillContext ctx) {
             var w=ctx.c.world;
             var origin=ctx.c.player.getBlockPos();
-            // 1. Expand around existing planted farm first (within simulation-distance <= 96m).
-            if(ctx.farm!=null && origin.getSquaredDistance(ctx.farm)<=96*96 && w.isChunkLoaded(ctx.farm)) {
-                BlockPos nearFarm=scanTillableAround(ctx,ctx.farm,10);
-                if(nearFarm!=null) return nearFarm;
+            // 1. Consolidate: ALWAYS expand strictly adjacent to the best existing farm cluster first!
+            BlockPos bestFarm=ctx.playerMemory!=null?ctx.playerMemory.rememberedFarm(ctx.c):ctx.farm;
+            if(bestFarm==null) bestFarm=ctx.farm;
+            if(bestFarm!=null && origin.getSquaredDistance(bestFarm)<=96*96 && w.isChunkLoaded(bestFarm)) {
+                BlockPos adjFarm=scanTillableAround(ctx,bestFarm,10,true);
+                if(adjFarm!=null) return adjFarm;
             }
             // 2. Prefer irrigated ground near home/camp (<=80m) so crops stay loaded & ticking inside simulation-distance=6!
             var camp=ctx.campAnchor();
             if(camp!=null && origin.getSquaredDistance(camp)<=80*80 && w.isChunkLoaded(camp)) {
-                BlockPos nearHome=scanTillableAround(ctx,camp,56);
+                BlockPos nearHome=scanTillableAround(ctx,camp,56,false);
                 if(nearHome!=null) return nearHome;
             }
-            return scanTillableAround(ctx,origin,60);
+            return scanTillableAround(ctx,origin,60,false);
         }
 
-        private static BlockPos scanTillableAround(SkillContext ctx,BlockPos center,int radius) {
+        private static BlockPos scanTillableAround(SkillContext ctx,BlockPos center,int radius,boolean preferAdjacentCluster) {
             var w=ctx.c.world;
             var origin=ctx.c.player.getBlockPos();
             BlockPos best=null;
@@ -774,7 +776,18 @@ final class WorldSkills {
                     boolean openSky=w.isSkyVisible(q.up());
                     if(!openSky && w.getLightLevel(LightType.SKY,q.up())<9) continue;
                     if(!isNearWater(ctx,q)) continue;
-                    double sq=origin.getSquaredDistance(q)+(openSky?0:16);
+                    double sq=(preferAdjacentCluster?center.getSquaredDistance(q):origin.getSquaredDistance(q))+(openSky?0:16);
+                    if(preferAdjacentCluster) {
+                        // Strongly reward expanding directly adjacent to existing farmland/crops to form a compact multi-tile plot!
+                        boolean touchesFarm=false;
+                        for(var d:Direction.Type.HORIZONTAL) {
+                            var nb=q.offset(d);
+                            if(w.getBlockState(nb).isOf(Blocks.FARMLAND) || w.getBlockState(nb.up()).getBlock() instanceof CropBlock) {
+                                touchesFarm=true; break;
+                            }
+                        }
+                        if(touchesFarm) sq-=64;
+                    }
                     if(sq<bestSq) { bestSq=sq; best=q; }
                 }
             }
@@ -913,12 +926,50 @@ final class WorldSkills {
             return best;
         }
 
+        /** Returns [crops, mature, maxAge, irrigatedTillable] for one specific farm patch around center. */
+        static int[] patchStats(SkillContext ctx,BlockPos center,int radius) {
+            var w=ctx.c.world;
+            if(w==null || center==null) return new int[]{0,0,0,0};
+            var seen=new HashSet<BlockPos>();
+            countCropsAround(w,center,radius,seen);
+            int mature=0, maxAge=0;
+            for(var q:seen) {
+                var st=w.getBlockState(q);
+                if(st.getBlock() instanceof CropBlock crop) {
+                    int age=crop.getAge(st);
+                    if(age>maxAge) maxAge=age;
+                    if(crop.isMature(st)) mature++;
+                } else if(st.isOf(Blocks.NETHER_WART)) {
+                    int age=st.get(NetherWartBlock.AGE);
+                    if(age>maxAge) maxAge=age;
+                    if(age>=3) mature++;
+                }
+            }
+            int irrigated=0;
+            for(int dx=-6;dx<=6;dx++) {
+                for(int dz=-6;dz<=6;dz++) {
+                    int x=center.getX()+dx, z=center.getZ()+dz;
+                    if(!w.isChunkLoaded(new BlockPos(x,center.getY(),z))) continue;
+                    int topY=w.getTopY(net.minecraft.world.Heightmap.Type.MOTION_BLOCKING_NO_LEAVES,x,z);
+                    if(Math.abs(topY-1-center.getY())>4) continue;
+                    var q=new BlockPos(x,topY-1,z);
+                    var st=w.getBlockState(q);
+                    if((st.isOf(Blocks.FARMLAND) || st.isOf(Blocks.GRASS_BLOCK) || st.isOf(Blocks.DIRT)) &&
+                       w.getFluidState(q.up()).isEmpty() && isNearWater(ctx,q)) irrigated++;
+                }
+            }
+            return new int[]{seen.size(),mature,maxAge,irrigated};
+        }
+
         private static void registerPlantedFarm(SkillContext ctx,BlockPos farmlandPos,String verb) {
-            ctx.farm=farmlandPos;
-            ctx.b.memory.setProperty("farm",farmlandPos.toShortString());
-            if(ctx.playerMemory!=null) ctx.playerMemory.onCropPlanted(ctx.c,farmlandPos);
+            int[] ps=patchStats(ctx,farmlandPos,12);
+            if(ctx.playerMemory!=null) ctx.playerMemory.onCropPlanted(ctx.c,farmlandPos,ps[0],ps[1],ps[2],ps[3]);
+            // Keep ctx.farm anchored to the best consolidated farm (never let a stray 1-tile plot overwrite a larger mature cluster!).
+            BlockPos best=ctx.playerMemory!=null?ctx.playerMemory.rememberedFarm(ctx.c):farmlandPos;
+            ctx.farm=best!=null?best:farmlandPos;
+            ctx.b.memory.setProperty("farm",ctx.farm.toShortString());
             int[] stats=cropStats(ctx,48);
-            System.out.println("FARM "+verb+" at "+farmlandPos.toShortString()+" (total="+stats[0]+", mature="+stats[1]+", maxAge="+stats[2]+")");
+            System.out.println("FARM "+verb+" at "+farmlandPos.toShortString()+" (patch="+ps[0]+", total="+stats[0]+", mature="+stats[1]+", maxAge="+stats[2]+")");
         }
 
         public Status tick(SkillContext ctx) {
@@ -967,9 +1018,10 @@ final class WorldSkills {
                 aimTicks=0;
                 Vec3d targetCenter=targetPlot.toCenterPos();
                 if(p.getEyePos().distanceTo(targetCenter)>3.8 || p.getBlockPos().equals(targetPlot.up())) {
-                    // Use exact eye-height reach (q.y + 1.62) and |dy|<=2 so riverbank ledges never pass A* then fail eye reach!
+                    // Use exact eye-height reach (q.y + 1.62), |dy|<=2, and stand on solid non-farmland ground so we NEVER trample crops!
                     boolean planned=ctx.nav.plan(w,p.getBlockPos(),
                         q->!q.equals(targetPlot.up()) && Math.abs(q.getY()-targetPlot.getY())<=2 &&
+                           !w.getBlockState(q.down()).isOf(Blocks.FARMLAND) && !(w.getBlockState(q).getBlock() instanceof CropBlock) &&
                            Vec3d.ofBottomCenter(q).add(0,1.62,0).distanceTo(targetCenter)<=3.6,targetPlot,4500,96);
                     BlockPos endCell=planned?ctx.nav.route.peekLast():null;
                     boolean reaches=endCell!=null && Math.abs(endCell.getY()-targetPlot.getY())<=2 &&
@@ -1120,6 +1172,13 @@ final class WorldSkills {
                     targetPlot=null;
                     pickupTicks=1;
                     return Status.RUNNING;
+                }
+                // Strict mature-only guard: NEVER break an immature crop!
+                boolean isMature=(st.getBlock() instanceof CropBlock crop && crop.isMature(st)) ||
+                    (st.isOf(Blocks.NETHER_WART) && st.get(NetherWartBlock.AGE)>=3);
+                if(!isMature) {
+                    targetPlot=null;
+                    return done>0?Status.SUCCEEDED:Status.RUNNING;
                 }
                 ctx.label("Harvesting crops ("+done+"/"+maxBatch+")");
                 Walk.face(ctx.c,targetPlot.toCenterPos());

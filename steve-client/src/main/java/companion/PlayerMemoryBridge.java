@@ -47,11 +47,11 @@ final class PlayerMemoryBridge {
         book.progress.confirm(name,at.dimension()+" "+at.coords(),done,total,home,habitable);
         book.save(file);
     }
-    /** Immediately registers & persists a real planted farm landmark at actual planting coordinates. */
-    void onCropPlanted(MinecraftClient c,BlockPos farmlandPos) {
+    /** Immediately registers & persists a real planted farm landmark with observed cluster stats. */
+    void onCropPlanted(MinecraftClient c,BlockPos farmlandPos,int crops,int mature,int maxAge,int irrigated) {
         if(!ready(c) || farmlandPos==null) return;
         var at=point(c,farmlandPos);
-        book.see("farm",at,day(c),null);
+        book.see("farm",at,day(c),Map.of("crops",crops,"mature",mature,"maxAge",maxAge,"irrigated",irrigated));
         book.save(file);
     }
     void onDeath(MinecraftClient c) {
@@ -278,9 +278,13 @@ final class PlayerMemoryBridge {
             .map(l->new BlockPos(l.at().x(),l.at().y(),l.at().z()))
             .orElse(null);
     }
-    /** Returns the nearest remembered farm landmark in the current dimension. */
+    /** Returns the highest-ranked consolidated farm landmark in the current dimension (by maturity, crop count, age & irrigation). */
     BlockPos rememberedFarm(MinecraftClient c) {
-        return rememberedStation(c,"farm");
+        if(!ready(c)) return null;
+        var here=point(c,c.player.getBlockPos());
+        var camp=book.camps.get(here.dimension());
+        var best=book.bestFarm(here,camp);
+        return best!=null?new BlockPos(best.at().x(),best.at().y(),best.at().z()):null;
     }
     /** Returns the nearest remembered station/landmark of the given type in the current dimension. */
     BlockPos rememberedStation(MinecraftClient c,String type) {
@@ -308,12 +312,18 @@ final class PlayerMemoryBridge {
             if(l.type().equals("home")) {
                 if(here.distance(p)<=12*12 && !ArchitectSkill.verifyShelterIntegrity(c.world,pos)) book.places.remove(l);
             } else if(l.type().equals("farm")) {
-                // Distinguish unloaded (unknown) from verified empty, and preserve the last productive farm plot
-                // in this dimension even if empty as a return-to-replant reference!
+                // Distinguish unloaded (unknown) from verified empty, refresh live observed cluster stats,
+                // and preserve the last productive farm plot in this dimension even if empty as a return-to-replant reference!
                 boolean plotAlive=false;
-                for(int dx=-2;dx<=2 && !plotAlive;dx++) for(int dz=-2;dz<=2 && !plotAlive;dz++) for(int dy=-1;dy<=1 && !plotAlive;dy++) {
+                for(int dx=-3;dx<=3 && !plotAlive;dx++) for(int dz=-3;dz<=3 && !plotAlive;dz++) for(int dy=-1;dy<=1 && !plotAlive;dy++) {
                     var q=pos.add(dx,dy,dz);
                     if(c.world.isChunkLoaded(q) && matches("farm",c.world.getBlockState(q))) plotAlive=true;
+                }
+                if(here.distance(p)<=96*96) {
+                    int[] ps=WorldSkills.FarmSkill.patchStats(ctx,pos,12);
+                    if(ps[0]>0 || plotAlive) {
+                        book.see("farm",p,day(c),Map.of("crops",ps[0],"mature",ps[1],"maxAge",ps[2],"irrigated",ps[3]));
+                    }
                 }
                 long dimFarms=book.places.stream().filter(x->"farm".equals(x.type()) && here.dimension().equals(x.at().dimension())).count();
                 if(!plotAlive && dimFarms>1) { book.places.remove(l); book.unstable.remove(p); }
@@ -326,13 +336,20 @@ final class PlayerMemoryBridge {
         see(ctx,"furnace",ctx.furnace);
         see(ctx,"chest",ctx.chest);
         see(ctx,"bed",ctx.bed);
-        see(ctx,"farm",ctx.farm);
-        // If ctx.bed or ctx.farm is remembered from properties in an unloaded chunk and absent from places, seed it!
+        if(ctx.farm!=null && c.world.isChunkLoaded(ctx.farm) && matches("farm",c.world.getBlockState(ctx.farm))) {
+            int[] ps=WorldSkills.FarmSkill.patchStats(ctx,ctx.farm,12);
+            book.see("farm",point(c,ctx.farm),day(c),Map.of("crops",ps[0],"mature",ps[1],"maxAge",ps[2],"irrigated",ps[3]));
+        }
+        // Keep ctx.farm synced to the highest-ranked consolidated farm cluster so stray 1-tile patches never shadow mature plots!
+        BlockPos bestFarm=rememberedFarm(c);
+        if(bestFarm!=null) {
+            ctx.farm=bestFarm;
+        } else if(ctx.farm!=null && book.places.stream().noneMatch(l->"farm".equals(l.type()) && here.dimension().equals(l.at().dimension()))) {
+            book.see("farm",point(c,ctx.farm),day(c),null);
+        }
+        // If ctx.bed is remembered from properties in an unloaded chunk and absent from places, seed it!
         if(ctx.bed!=null && book.places.stream().noneMatch(l->"bed".equals(l.type()) && here.dimension().equals(l.at().dimension()))) {
             book.see("bed",point(c,ctx.bed),day(c),null);
-        }
-        if(ctx.farm!=null && book.places.stream().noneMatch(l->"farm".equals(l.type()) && here.dimension().equals(l.at().dimension()))) {
-            book.see("farm",point(c,ctx.farm),day(c),null);
         }
         if(ctx.home!=null && c.world.isChunkLoaded(ctx.home) && ArchitectSkill.verifyShelterIntegrity(c.world,ctx.home))
             book.see("home",point(c,ctx.home),day(c),null);
@@ -472,12 +489,11 @@ final class PlayerMemoryBridge {
             book.places.stream().anyMatch(l->"bed".equals(l.type()) && dim.equals(l.at().dimension()));
         boolean ownsBed=knownBed || index.beds.stream().anyMatch(bag::containsKey);
         var bedRoute=ownsBed?null:index.bed(bag);
-        // Always surface high-value direct farming affordances & crop growth status (keep crops ticking inside simulation-distance=6!).
+        // Always surface high-value direct farming affordances & crop growth status (prioritizing best consolidated farm!).
+        BlockPos knownFarmPos=rememberedFarm(c);
+        if(knownFarmPos==null && skills!=null) knownFarmPos=skills.ctx.farm;
         int[] cStats=skills!=null?WorldSkills.FarmSkill.cropStats(skills.ctx,64):new int[]{0,0,0};
         int liveCrops=cStats[0], matureCrops=cStats[1], maxCropAge=cStats[2];
-        BlockPos knownFarmPos=skills!=null && skills.ctx.farm!=null?skills.ctx.farm:
-            book.places.stream().filter(l->"farm".equals(l.type()) && dim.equals(l.at().dimension()))
-                .map(l->new BlockPos(l.at().x(),l.at().y(),l.at().z())).findFirst().orElse(null);
         int farmDist=knownFarmPos!=null?(int)Math.round(Math.sqrt(c.player.getBlockPos().getSquaredDistance(knownFarmPos))):-1;
         // Only mark "verified empty" when within cropStats observation range (<=96m) AND loaded!
         boolean farmLoaded=knownFarmPos!=null && c.world.isChunkLoaded(knownFarmPos) && farmDist<=96;

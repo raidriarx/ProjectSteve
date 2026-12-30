@@ -115,6 +115,26 @@ final class ExperienceBook {
         while(episodeSummaries.size()>12) episodeSummaries.removeLast();
     }
 
+    /** Ranks known farm landmarks by maturity, crop clustering, observed age, irrigation capacity, and camp/player proximity. */
+    Landmark bestFarm(Point here,Point camp) {
+        if(here==null) return null;
+        Landmark best=null;
+        double bestScore=Double.NEGATIVE_INFINITY;
+        for(var l:places) {
+            if(!"farm".equals(l.type) || !here.dimension.equals(l.at.dimension)) continue;
+            var stats=l.contents!=null?l.contents:Map.<String,Integer>of();
+            int crops=stats.getOrDefault("crops",0);
+            int mature=stats.getOrDefault("mature",0);
+            int maxAge=stats.getOrDefault("maxAge",0);
+            int irrigated=stats.getOrDefault("irrigated",0);
+            double distHere=Math.sqrt(here.distance(l.at));
+            double distCamp=(camp!=null && here.dimension.equals(camp.dimension))?Math.sqrt(camp.distance(l.at)):distHere;
+            double score=mature*120.0 + crops*25.0 + maxAge*10.0 + Math.min(irrigated,12)*3.0 - distCamp*0.05 - distHere*0.03;
+            if(score>bestScore) { bestScore=score; best=l; }
+        }
+        return best;
+    }
+
     /** Recalls top relevant past observed episode summaries for Fast (<=2) or Ponder (<=4). Never overrides live facts. */
     List<String> recallEpisodes(String dimension,String phase,String project,String activeObjective,
                                 String pausedProject,List<String> allowed,boolean ponder) {
@@ -214,8 +234,15 @@ final class ExperienceBook {
     }
 
     void see(String type,Point at,long day,Map<String,Integer> contents) {
-        var previous=places.stream().filter(l->l.at.equals(at)&&l.type.equals(type)).findFirst();
-        places.removeIf(l->l.at.equals(at) && l.type.equals(type));
+        // Consolidate nearby farm tiles (within 16 blocks) into a single patch landmark instead of scattering duplicate points!
+        var previous="farm".equals(type)
+            ? places.stream().filter(l->"farm".equals(l.type) && l.at.dimension.equals(at.dimension) && l.at.distance(at)<=16*16).findFirst()
+            : places.stream().filter(l->l.at.equals(at)&&l.type.equals(type)).findFirst();
+        if("farm".equals(type)) {
+            places.removeIf(l->"farm".equals(l.type) && l.at.dimension.equals(at.dimension) && l.at.distance(at)<=16*16);
+        } else {
+            places.removeIf(l->l.at.equals(at) && l.type.equals(type));
+        }
         // An unopened container is unknown. Never manufacture a new inventory snapshot.
         var stock=contents!=null ? Map.copyOf(contents) : previous.map(Landmark::contents).orElse(Map.of());
         places.addFirst(new Landmark(type,at,day,stock));

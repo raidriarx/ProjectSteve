@@ -1022,6 +1022,33 @@ final class BrainTestExperience {
             seedsAdv.plan("rxdr",false);
             assert seedsAvail.getFirst().equals("move:farm")
                 : "During food_recovery (approach=farm), move:farm must outrank farm:seeds: "+seedsAvail;
+
+            // 23. Codex 12:53 farm consolidation ranking: larger/older patch (-192,60,-78: 3 crops age 5) MUST beat
+            // closer stray 1-tile patch (-139,62,-201: 1 crop age 0), nearby tiles within 16m merge cleanly, and mature wins #1!
+            var consolBook=new ExperienceBook();
+            var stray1=new ExperienceBook.Point("minecraft:overworld",-139,62,-201);
+            var patch3=new ExperienceBook.Point("minecraft:overworld",-192,60,-78);
+            var patch2=new ExperienceBook.Point("minecraft:overworld",-155,62,-90);
+            var campRef=new ExperienceBook.Point("minecraft:overworld",-162,63,-85);
+            consolBook.see("farm",patch3,64,Map.of("crops",3,"mature",0,"maxAge",5,"irrigated",10));
+            consolBook.see("farm",patch2,64,Map.of("crops",2,"mature",0,"maxAge",5,"irrigated",8));
+            consolBook.see("farm",stray1,64,Map.of("crops",1,"mature",0,"maxAge",0,"irrigated",4));
+            // Even when standing right beside stray1 (-136,62,-189), bestFarm MUST pick consolidated patch3 (-192,60,-78)!
+            var nearStray=new ExperienceBook.Point("minecraft:overworld",-136,62,-189);
+            var rankedBest=consolBook.bestFarm(nearStray,campRef);
+            assert rankedBest!=null && rankedBest.at().equals(patch3)
+                : "Consolidated 3-crop age-5 farm must outrank closer 1-tile age-0 patch: "+rankedBest;
+            // Planting an adjacent tile 4m away from patch3 merges into one landmark instead of multiplying farm entries!
+            long farmCountBefore=consolBook.places.stream().filter(l->"farm".equals(l.type())).count();
+            consolBook.see("farm",new ExperienceBook.Point("minecraft:overworld",-190,60,-76),64,
+                Map.of("crops",4,"mature",0,"maxAge",5,"irrigated",10));
+            long farmCountAfter=consolBook.places.stream().filter(l->"farm".equals(l.type())).count();
+            assert farmCountAfter==farmCountBefore : "Adjacent farm tiles within 16m must consolidate into one patch landmark";
+            // As soon as patch2 has a MATURE crop, it immediately outranks immature patches for harvest!
+            consolBook.see("farm",patch2,64,Map.of("crops",2,"mature",1,"maxAge",7,"irrigated",8));
+            var matureBest=consolBook.bestFarm(nearStray,campRef);
+            assert matureBest!=null && matureBest.at().equals(patch2)
+                : "Patch with mature wheat must outrank immature patches immediately: "+matureBest;
             System.out.println("Closed-loop objective, respawn guard, and strategy-switch tests passed");
         } finally {
             Files.deleteIfExists(file);

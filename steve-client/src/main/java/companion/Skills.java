@@ -548,7 +548,7 @@ final class Skills {
         }
         public Status tick(SkillContext ctx) {
             if(isSatisfied(ctx)) { ctx.b.reward(30); return Status.SUCCEEDED; }
-            if(!ctx.hasLocalFurnace() || ctx.furnace==null || ++totalTicks>360) {
+            if(!ctx.hasLocalFurnace() || ctx.furnace==null || ++totalTicks>640) {
                 if("collect".equals(query)) ctx.furnaceReadyTick=ctx.ticks+600;
                 return Status.FAILED;
             }
@@ -556,13 +556,17 @@ final class Skills {
             if(ctx.nav.active()) {
                 ctx.label("Walking to furnace  |  "+ctx.nav.remaining()+" steps");
                 if(ctx.nav.follow(ctx.c,true)==Walk.Navigator.StepResult.STUCK && ++replans>3) {
+                    ctx.markStationUnreachable(ctx.furnace,1800);
                     if("collect".equals(query)) ctx.furnaceReadyTick=ctx.ticks+600;
                     return Status.FAILED;
                 }
                 return Status.RUNNING;
             }
-            if(p.getEyePos().distanceTo(ctx.furnace.toCenterPos())>3.8) {
-                if(++replans>4 || !ctx.nav.plan(ctx.c.world,p.getBlockPos(),q->q.getSquaredDistance(ctx.furnace)<=4,ctx.furnace,3000,64)) {
+            Vec3d fCenter=ctx.furnace.toCenterPos();
+            if(p.getEyePos().distanceTo(fCenter)>3.8) {
+                if(++replans>4 || !ctx.nav.plan(ctx.c.world,p.getBlockPos(),
+                    q->Vec3d.ofBottomCenter(q).add(0,1.62,0).distanceTo(fCenter)<=3.6,ctx.furnace,3500,68)) {
+                    ctx.markStationUnreachable(ctx.furnace,1800);
                     if("collect".equals(query)) ctx.furnaceReadyTick=ctx.ticks+600;
                     return Status.FAILED;
                 }
@@ -851,7 +855,7 @@ final class Skills {
             var p=ctx.c.player;
             if("land".equals(target)) return !p.isTouchingWater() && EscapeSkill.onOpenSurface(ctx.c.world,p.getBlockPos());
             if("bed".equals(target)) return goalPos!=null && p.getBlockPos().getSquaredDistance(goalPos)<=24*24 && ctx.hasLocalBed();
-            if("furnace".equals(target)) return ctx.hasLocalFurnace();
+            if("furnace".equals(target)) return goalPos!=null && p.getBlockPos().getSquaredDistance(goalPos)<=12*12 && ctx.hasLocalFurnace();
             if("camp".equals(target) || "shelter".equals(target)) return ctx.campDistance()>=0 && ctx.campDistance()<=4;
             if("death_loot".equals(target)) {
                 if(goalPos!=null && p.getBlockPos().getSquaredDistance(goalPos)<=12) { ctx.clearDeathLoot(); return true; }
