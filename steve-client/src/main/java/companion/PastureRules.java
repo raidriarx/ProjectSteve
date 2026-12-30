@@ -175,15 +175,25 @@ final class PastureRules {
         int isolated=Math.max(0,totalHydrated-connected);
         var expSeen=new HashSet<Integer>();
         if(!bestComp.isEmpty()) {
-            // Count expandable tiles touching the main connected cluster (within 2 Manhattan steps along bank).
+            // Flood-fill all contiguous EXPANDABLE riverbank tiles reachable from the main crop cluster (plus 2-step bridge across a 1-block rock/ditch)!
+            var q=new ArrayDeque<int[]>();
             for(int[] cell:bestComp) {
                 for(int dx=-2;dx<=2;dx++) {
                     for(int dz=-2;dz<=2;dz++) {
                         if(Math.abs(dx)+Math.abs(dz)>2) continue;
                         int nx=cell[0]+dx, nz=cell[1]+dz;
                         if(nx>=0 && nz>=0 && nx<sx && nz<sz && grid[nx][nz]==PlotState.EXPANDABLE) {
-                            expSeen.add(nx*1024+nz);
+                            if(expSeen.add(nx*1024+nz)) q.add(new int[]{nx,nz});
                         }
+                    }
+                }
+            }
+            while(!q.isEmpty() && expSeen.size()<64) {
+                int[] cur=q.poll();
+                for(int[] d:DIRS) {
+                    int nx=cur[0]+d[0], nz=cur[1]+d[1];
+                    if(nx>=0 && nz>=0 && nx<sx && nz<sz && grid[nx][nz]==PlotState.EXPANDABLE) {
+                        if(expSeen.add(nx*1024+nz)) q.add(new int[]{nx,nz});
                     }
                 }
             }

@@ -586,7 +586,7 @@ final class PlayerMemoryBridge {
             ?mainFarmLandmark.contents().getOrDefault("connected",mainFarmLandmark.contents().getOrDefault("crops",0)):0;
         boolean wantsFieldGrowth=seedsHeld>0 && hasHoe && rememberedConnected<PastureRules.FARM_SOFT_TARGET_CROPS && safeExpand;
         boolean hasFarmWork=matureCrops>0 || bag.getOrDefault("bone_meal",0)>0 || wantsFieldGrowth;
-        boolean farmWorthReturning=knownFarmPos!=null && farmDist>36 && farmDist<=380 && (!checkedTodayImmature || hasFarmWork);
+        boolean farmWorthReturning=knownFarmPos!=null && farmDist>28 && farmDist<=380 && (!checkedTodayImmature || hasFarmWork);
         if(liveCrops>0 || knownFarmPos!=null) {
             advisor.farmStatus(liveCrops,matureCrops,maxCropAge,knownFarmPos!=null?knownFarmPos.toShortString():"",farmDist,farmLoaded);
             advisor.sustainableFarming(farmLoaded,fieldReport,seedsHeld,hasHoe,safeExpand,
@@ -646,8 +646,8 @@ final class PlayerMemoryBridge {
             if(mealOpt!=null && !prereqs.contains(mealOpt.action())) prereqs.add(mealOpt.action());
             if(allowed.contains("craft:bread") && !prereqs.contains("craft:bread")) prereqs.add("craft:bread");
             if(allowed.contains("farm:harvest")) prereqs.add("farm:harvest");
-            // Safe bounded expansion batch during ordinary food recovery (HP>9, food>6, daylight, seeds+hoe at main field)!
-            if(safeExpand && seedsHeld>0 && farmDist>=0 && farmDist<=36) {
+            // Safe bounded expansion batch during ordinary food recovery (HP>9, food>6, daylight, seeds+hoe near main field)!
+            if(safeExpand && seedsHeld>0 && farmDist>=0 && farmDist<=48) {
                 if(allowed.contains("farm:plant")) prereqs.add("farm:plant");
                 if(hasHoe && allowed.contains("farm:till") && (!farmLoaded || fieldReport==null ||
                    (fieldReport.connectedPlanted()<PastureRules.FARM_SOFT_TARGET_CROPS && fieldReport.expandableAdjacent()>0))) {

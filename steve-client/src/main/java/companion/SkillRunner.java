@@ -169,7 +169,7 @@ final class SkillRunner {
                 var bestFarm=playerMemory!=null?playerMemory.rememberedFarm(ctx.c):ctx.farm;
                 if(bestFarm==null) bestFarm=ctx.farm;
                 boolean canExpandHere=bestFarm==null || p==null ||
-                    p.getBlockPos().getSquaredDistance(bestFarm)<=32*32 ||
+                    p.getBlockPos().getSquaredDistance(bestFarm)<=48*48 ||
                     p.getBlockPos().getSquaredDistance(bestFarm)>260*260;
                 if(WorldSkills.FarmSkill.findMatureCrop(ctx)!=null) choices.add("farm:harvest");
                 if(ctx.count(Items.BONE_MEAL)>0 && WorldSkills.FarmSkill.findImmatureCrop(ctx)!=null) choices.add("farm:grow");
@@ -251,7 +251,7 @@ final class SkillRunner {
         );
         if(ctx.campDistance()>16 && campVerticallyReachable && (!atActiveHomestead || (p!=null && p.getHealth()<=9f))) choices.add("move:camp");
         var knownFarm=ctx.farm!=null?ctx.farm:(playerMemory!=null?playerMemory.rememberedFarm(ctx.c):null);
-        if(nearSurfaceSky && knownFarm!=null && p!=null && p.getBlockPos().getSquaredDistance(knownFarm)>36*36 &&
+        if(nearSurfaceSky && knownFarm!=null && p!=null && p.getBlockPos().getSquaredDistance(knownFarm)>28*28 &&
            p.getBlockPos().getSquaredDistance(knownFarm)<=420*420) choices.add("move:farm");
         var knownFurnace=ctx.furnace!=null?ctx.furnace:(playerMemory!=null?playerMemory.rememberedStation(ctx.c,"furnace"):null);
         if(p!=null && !ctx.hasLocalFurnace() && knownFurnace!=null && !ctx.isStationUnreachable(knownFurnace) &&

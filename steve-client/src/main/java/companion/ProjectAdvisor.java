@@ -231,7 +231,7 @@ final class ProjectAdvisor {
             ", isolated="+field.isolatedPlanted()+", dry="+field.dryCrops()+
             ", expandable="+field.expandableAdjacent()+")"+limitNote);
 
-        boolean atField=dist>=0 && dist<=36;
+        boolean atField=dist>=0 && dist<=48;
         boolean needsPlant=seeds>0 && field.emptyFarmland()>0 && allowed.contains("farm:plant");
         boolean needsExpand=seeds>0 && hasHoe && field.connectedPlanted()<PastureRules.FARM_SOFT_TARGET_CROPS &&
             field.expandableAdjacent()>0 && allowed.contains("farm:till");
