@@ -159,10 +159,12 @@ final class SkillRunner {
             // 2b. Freeform Architect building & inland homestead site scouting!
             Map<String,Integer> buildMissing=Map.of();
             if(ctx.mindset!=null && ctx.mindset.activeBuild!=null) {
-                var rep=ArchitectSkill.analyzeBuild(ctx,ctx.mindset.activeBuild);
+                var bp=ctx.mindset.activeBuild;
+                boolean buildReachableHere=p!=null && !ctx.isTrulyUnderground() && Math.abs(p.getBlockY()-bp.anchorY)<=14;
+                var rep=ArchitectSkill.analyzeBuild(ctx,bp);
                 buildMissing=rep.missingMaterials();
-                if(rep.canActNow() || rep.remaining()==0) choices.add("build:work");
-                else if(nearSurfaceSky && ArchitectSkill.needsNewSite(ctx,ctx.mindset.activeBuild)) choices.add("build:scout");
+                if(buildReachableHere && (rep.canActNow() || rep.remaining()==0)) choices.add("build:work");
+                else if(nearSurfaceSky && ArchitectSkill.needsNewSite(ctx,bp)) choices.add("build:scout");
             } else if(sky && !ctx.hasLocalShelter() && (ctx.mindset==null || !ctx.mindset.hasScoutedSite)) {
                 choices.add("build:scout");
             }
@@ -214,7 +216,7 @@ final class SkillRunner {
                 if(!inOpenWater && p!=null && p.getBlockY()>-54 && (pickTier>=2 || ctx.count(Items.COBBLESTONE)<3)) choices.add("mine:descend");
                 if(trulyUnderground && pickTier>=2) choices.add("mine:branch");
             }
-            if(trulyUnderground && !(p!=null && w!=null && p.isTouchingWater() && w.isSkyVisible(p.getBlockPos())) && !isCoolingDown("mine"))
+            if(trulyUnderground && !(p!=null && w!=null && p.isTouchingWater() && w.isSkyVisible(p.getBlockPos())) && !isCoolingDown("mine:surface"))
                 choices.add("mine:surface");
 
             // 7. Universal RecipeManager craftables (pruned for dominance & station dedup, boosted for active build & active objective target!)

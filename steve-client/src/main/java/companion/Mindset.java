@@ -489,7 +489,9 @@ final class Mindset {
         if(completedBuilds.size()>12) completedBuilds=new ArrayList<>(completedBuilds.subList(completedBuilds.size()-12,completedBuilds.size()));
         if(activeBuild!=null) {
             activeBuild.sanitize();
-            if(!activeBuild.valid()) activeBuild=null;
+            boolean undergroundOutdoor=activeBuild.hasAnchor && activeBuild.anchorY<58 &&
+                (activeBuild.isHome || PastureRules.isRanchProjectText(activeBuild.name));
+            if(!activeBuild.valid() || undergroundOutdoor) activeBuild=null;
         }
     }
 
@@ -567,8 +569,11 @@ final class Mindset {
             } else {
                 var bp=res.blueprint();
                 bp.sanitize();
-                // Never anchor a surface home underground in a mine! Wait for a scouted site or surface Y>=62.
-                boolean validLocation=bp.hasAnchor || hasScoutedSite || !bp.isHome || fallbackY>=62;
+                // Never anchor a surface home or outdoor pasture/ranch pen underground in a cave! Wait for a scouted site or surface Y>=58.
+                boolean outdoorOrHome=bp.isHome || PastureRules.isRanchProjectText(bp.name);
+                boolean validLocation=bp.hasAnchor
+                    ? (!outdoorOrHome || bp.anchorY>=58)
+                    : (!outdoorOrHome || (hasScoutedSite && bp.isHome && siteY>=58) || fallbackY>=58);
                 if(bp.valid() && validLocation) {
                     if(!bp.hasAnchor) {
                         // Non-home builds (cow pens/pastures, outposts, bridges) anchor right where Alden is (near farm/cows!),

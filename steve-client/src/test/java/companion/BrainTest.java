@@ -389,6 +389,16 @@ public class BrainTest {
         cleanPen.sanitize();
         assert cleanPen.valid() : "Clean 1-layer fenced pen with perimeter gate should be valid";
 
+        // Outdoor ranch/pasture blueprints must NEVER anchor underground (Y<58) or survive load underground!
+        var caveMind=new Mindset();
+        caveMind.applyPonder(new Mind.PonderResult("Underground pen","Ranch",List.of("Build"),0,List.of(),Map.of(),cleanPen,true,"build:work"),100,10,39,10);
+        assert caveMind.activeBuild==null : "Ranch pasture blueprint must be rejected when anchoring underground at Y=39";
+        var savedCavePen=new Mindset();
+        cleanPen.hasAnchor=true; cleanPen.anchorX=10; cleanPen.anchorY=41; cleanPen.anchorZ=10;
+        savedCavePen.activeBuild=cleanPen;
+        savedCavePen.sanitize();
+        assert savedCavePen.activeBuild==null : "Saved underground ranch pasture (anchorY=41) must be cleared on sanitize";
+
         Path dir=Files.createTempDirectory("alden-mindset");
         Path file=dir.resolve("mindset.json");
         Mindset m=Mindset.load(file);
