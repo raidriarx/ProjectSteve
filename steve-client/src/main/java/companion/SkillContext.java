@@ -461,14 +461,17 @@ final class SkillContext {
         return free;
     }
 
+    private int lastBulkDropTick=-200;
+
     /**
-     * Universal backpack hygiene: when bags are nearly full (e.g. 14 stacks of cobblestone while mining!),
-     * drops ONE surplus bulk earth/stone stack (only when already carrying >=128 of that same block, or rotten flesh at 0 free slots)
-     * so Steve can always pick up ores, food, and crafted tools. Never drops tools, ores, ingots, food, wood, or stations.
+     * Universal backpack hygiene: keeps free slots open so Steve can always pick up ores, food, and crafted tools.
+     * Priority ladder: (1) surplus bulk terrain >=128, (2) junk clutter + dominated obsolete wooden tools,
+     * (3) emergency bulk terrain >=64 or duplicate hoes at 0 free slots. Never drops best tools, ores, ingots, food, or stations.
      */
     boolean dropExcessBulkIfFull(int minFreeSlots) {
         if(c.player==null || c.currentScreen!=null || c.player.currentScreenHandler!=c.player.playerScreenHandler) return false;
         if(freeInventorySlots()>=minFreeSlots) return false;
+        if(ticks-lastBulkDropTick<40) return false;
         var h=c.player.playerScreenHandler;
         var inv=c.player.getInventory();
         int dropSlot=-1;
@@ -482,18 +485,48 @@ final class SkillContext {
                 item==Items.ANDESITE || item==Items.TUFF || item==Items.NETHERRACK || item==Items.SANDSTONE;
             if(bulkTerrain && inv.count(item)>=128) { dropSlot=i; break; }
         }
-        // 2. If completely full (0 free slots), also allow dropping harmful rotten flesh or single junk stone variants.
+        // 2. When <=1 free slot, drop junk clutter or obsolete lower-tier tools (e.g. wooden_hoe when carrying stone_hoe)!
+        if(dropSlot<0 && freeInventorySlots()<=1) {
+            boolean hasBetterPick=bestPickaxeTier()>=2;
+            boolean hasBetterSword=false, hasBetterAxe=false, hasBetterHoe=false;
+            int hoeCount=0;
+            for(var s:inv.main) {
+                var it=s.getItem();
+                if(it instanceof SwordItem && it!=Items.WOODEN_SWORD) hasBetterSword=true;
+                if(it instanceof AxeItem && it!=Items.WOODEN_AXE) hasBetterAxe=true;
+                if(it instanceof HoeItem) { hoeCount++; if(it!=Items.WOODEN_HOE) hasBetterHoe=true; }
+            }
+            for(int i=9;i<=44;i++) {
+                var s=h.getSlot(i).getStack();
+                if(s.isEmpty()) continue;
+                var item=s.getItem();
+                boolean junk=item==Items.ROTTEN_FLESH || item==Items.POISONOUS_POTATO || item==Items.SPIDER_EYE ||
+                    item==Items.DIORITE || item==Items.GRANITE || item==Items.ANDESITE || item==Items.TUFF ||
+                    item==Items.GRAVEL || item==Items.CLAY_BALL || item==Items.INK_SAC || item==Items.GLOW_INK_SAC ||
+                    item==Items.LEATHER_HORSE_ARMOR || s.isIn(ItemTags.SAPLINGS) || s.isIn(ItemTags.SMALL_FLOWERS);
+                boolean obsoleteTool=(item==Items.WOODEN_PICKAXE && hasBetterPick) ||
+                    (item==Items.WOODEN_SWORD && hasBetterSword) ||
+                    (item==Items.WOODEN_AXE && hasBetterAxe) ||
+                    (item==Items.WOODEN_HOE && hasBetterHoe) ||
+                    (item==Items.STONE_HOE && hoeCount>=2);
+                if(junk || obsoleteTool) { dropSlot=i; break; }
+            }
+        }
+        // 3. Emergency 0 free slots: drop one stack of excess dirt/sand/cobblestone (only when keeping >=32 remaining).
         if(dropSlot<0 && freeInventorySlots()==0) {
             for(int i=9;i<=44;i++) {
                 var s=h.getSlot(i).getStack();
                 if(s.isEmpty()) continue;
                 var item=s.getItem();
-                if(item==Items.ROTTEN_FLESH || item==Items.DIORITE || item==Items.GRANITE || item==Items.ANDESITE || item==Items.GRAVEL) {
+                if((item==Items.DIRT || item==Items.SAND || item==Items.COBBLESTONE) && inv.count(item)-s.getCount()>=32) {
                     dropSlot=i; break;
                 }
             }
         }
         if(dropSlot>=9) {
+            lastBulkDropTick=ticks;
+            // Pitch slightly up so thrown junk clears Alden's feet instead of getting picked right back up!
+            c.player.setPitch(-25f);
             click(dropSlot,1,SlotActionType.THROW);
             return true;
         }

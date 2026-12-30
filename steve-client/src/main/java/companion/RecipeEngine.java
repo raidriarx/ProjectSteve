@@ -549,7 +549,15 @@ final class RecipeEngine {
         if(!bench && !(h instanceof PlayerScreenHandler)) return false;
         int gridWidth=bench?3:2;
         int invStart=bench?10:9;
-        if(!h.getCursorStack().isEmpty()) return false;
+        // Recover cleanly from any stray cursor item (return to empty slot or toss) so crafting never wedges permanently!
+        if(!h.getCursorStack().isEmpty()) {
+            boolean placed=false;
+            for(int i=invStart;i<h.slots.size();i++) {
+                if(!h.getSlot(i).hasStack()) { ctx.click(i,0,SlotActionType.PICKUP); placed=true; break; }
+            }
+            if(!placed) ctx.click(-999,0,SlotActionType.PICKUP);
+            if(!h.getCursorStack().isEmpty()) return false;
+        }
         for(int i=1;i<=(bench?9:4);i++) if(h.getSlot(i).hasStack()) ctx.click(i,0,SlotActionType.QUICK_MOVE);
 
         if(plan.shaped()) {

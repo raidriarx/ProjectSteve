@@ -66,7 +66,7 @@ final class ProjectAdvisor {
         }
     }
     void boardSupply(RecipePriorities index,Map<String,Integer> bag,Map<?,?> missing) {
-        if(s.addressed || s.meals==0 && s.food<=14) return;
+        if(s.addressed || s.meals==0) return;
         boolean needsLogs=missing.keySet().stream().anyMatch(index.logs::contains);
         for(var e:missing.entrySet()) {
             if(!(e.getValue() instanceof Number n)) continue;
@@ -74,6 +74,7 @@ final class ProjectAdvisor {
             if(plan==null) continue;
             var recipe=plan.recipe();
             String action="craft:"+recipe.output();
+            if(book.experience(s.here,action,s.day)<=-2) continue;
             report.put("convertInBag",Map.of("input",recipe.input(),"held",plan.held(),
                 "perInput",recipe.yield(),"output",recipe.output(),"shortBy",plan.deficit(),
                 "batches",plan.batches(),"produces",plan.produced()));

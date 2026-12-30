@@ -273,7 +273,8 @@ final class Skills {
         private final String query;
         private Item targetItem;
         private RecipeEngine.RecipePlan stepPlan;
-        private int startCount, invRecipeTick, retries, replans, totalTicks;
+        private int startCount, invRecipeTick, invAttempts, retries, replans, totalTicks;
+        private boolean freedSpace;
         private String failReason="";
 
         CraftSkill(String target) { this.query=Objects.toString(target,"").strip(); }
@@ -296,7 +297,7 @@ final class Skills {
         }
 
         public void onStart(SkillContext ctx) {
-            invRecipeTick=0; retries=0; replans=0; totalTicks=0; failReason="";
+            invRecipeTick=0; invAttempts=0; retries=0; replans=0; totalTicks=0; freedSpace=false; failReason="";
             targetItem=RecipeEngine.resolveItem(ctx.c,query);
             startCount=targetItem==null?0:ctx.count(targetItem);
             ctx.nav.clear();
@@ -310,10 +311,13 @@ final class Skills {
                 if(ctx.table!=null && ctx.nav.active()) ctx.markStationUnreachable(ctx.table,1800);
                 return Status.FAILED;
             }
-            // Free an inventory slot before crafting underground so a full cobblestone bag never blocks pickaxe recovery!
-            if(ctx.freeInventorySlots()==0 && ctx.dropExcessBulkIfFull(2)) {
-                ctx.waitUntil=ctx.ticks+6;
-                return Status.RUNNING;
+            // Free at most one inventory slot per craft attempt so a full bag never wedges output or drop-pickup loops!
+            if(!freedSpace && ctx.freeInventorySlots()==0) {
+                freedSpace=true;
+                if(ctx.dropExcessBulkIfFull(2)) {
+                    ctx.waitUntil=ctx.ticks+8;
+                    return Status.RUNNING;
+                }
             }
             var p=ctx.c.player;
             var h=p.playerScreenHandler;
@@ -328,15 +332,22 @@ final class Skills {
                     ctx.click(0,0,SlotActionType.QUICK_MOVE);
                     Journal.say("Crafted","Crafted "+name+".");
                     invRecipeTick=0;
+                    invAttempts++;
                     ctx.waitUntil=ctx.ticks+8;
                     return Status.RUNNING;
                 }
                 if(ctx.ticks-invRecipeTick>45) {
                     for(int i=1;i<=4;i++) if(h.getSlot(i).hasStack()) ctx.click(i,0,SlotActionType.QUICK_MOVE);
                     invRecipeTick=0;
+                    failReason="recipe_stalled";
                     return Status.FAILED;
                 }
                 return Status.RUNNING;
+            }
+            if(invAttempts>=3 && !isSatisfied(ctx)) {
+                for(int i=1;i<=4;i++) if(h.getSlot(i).hasStack()) ctx.click(i,0,SlotActionType.QUICK_MOVE);
+                failReason=ctx.freeInventorySlots()==0?"inventory_full":"no_output_gain";
+                return Status.FAILED;
             }
 
             // Recompute the next craftable step (automatically progresses logs -> planks -> sticks -> final item!).
