@@ -163,7 +163,7 @@ def main() -> int:
                 (cdir / "stop.live").write_text("stop", encoding="utf-8")
             if proc is not None and proc.poll() is None:
                 try:
-                    proc.wait(timeout=15)
+                    proc.wait(timeout=45)
                 except subprocess.TimeoutExpired:
                     proc.terminate()
             proc = None
@@ -173,7 +173,7 @@ def main() -> int:
                     restarts += 1
                     lived_sec = time.time() - proc_started_ts
                     print(f"[watchdog] live.py exited ({proc.returncode}) after {int(lived_sec)}s; restarting (#{restarts})...", flush=True)
-                    if active_modpack and lived_sec < 120:
+                    if active_modpack and not args.force_modpack and lived_sec < 120:
                         modpack_quick_fails += 1
                         if modpack_quick_fails >= 2:
                             print("[watchdog] Modpack failed twice quickly — automatically falling back to vanilla!", flush=True)
