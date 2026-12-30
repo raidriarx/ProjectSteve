@@ -93,6 +93,16 @@ final class ExperienceBook {
     final Map<String,Craft> crafts=new LinkedHashMap<>();
     final Set<Point> unstable=new LinkedHashSet<>();
     final Map<String,Point> camps=new LinkedHashMap<>();
+    // Landmarks guide travel. Only a witnessed interaction grants permission to tend a tile.
+    Map<String,String> tendedTiles=new LinkedHashMap<>();
+    static String tileKey(String server,Point soil) {
+        return server+"|"+soil.dimension()+"|"+soil.x()+","+soil.y()+","+soil.z();
+    }
+    boolean tends(String server,Point soil,String crop) {
+        if(server==null || server.isBlank() || tendedTiles==null) return false;
+        String recorded=tendedTiles.get(tileKey(server,soil));
+        return recorded!=null && (crop==null || recorded.equals(crop));
+    }
     Map<String,Point> mainFarms=new LinkedHashMap<>();
     record Encounter(String friend,String activity,long day,Point at,String biome) {}
     final List<Encounter> encounters=new ArrayList<>();
@@ -236,6 +246,7 @@ final class ExperienceBook {
                 book.risks!=null && book.interests!=null && book.crafts!=null) {
                 if(book.mobDrops==null) book.mobDrops=new LinkedHashMap<>();
                 if(book.episodeSummaries==null) book.episodeSummaries=new ArrayList<>();
+                if(book.tendedTiles==null) book.tendedTiles=new LinkedHashMap<>();
                 if(book.mainFarms==null) book.mainFarms=new LinkedHashMap<>();
                 // Migrate positive executor outcomes from pre-history worlds. Never import LLM text.
                 for(var lesson:book.lessons.reversed()) {

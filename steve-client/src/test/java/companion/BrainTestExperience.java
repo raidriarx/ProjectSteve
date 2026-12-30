@@ -1463,9 +1463,14 @@ final class BrainTestExperience {
 
             // 33. Codex 20:02 Modpack / Shared-World Ownership Safeguards:
             // (a) Foreign/village farms must NOT count as owned when ownedFarms is empty or far away; own farm accepted!
-            assert !PastureRules.isOwnedFarmPos(-580,2460,List.of(),14) : "Village farm must not be owned with empty ownedFarms";
-            assert !PastureRules.isOwnedFarmPos(-580,2460,List.of(new int[]{-155,-90}),14) : "Distant village farm must not be owned";
-            assert PastureRules.isOwnedFarmPos(-150,-88,List.of(new int[]{-155,-90}),14) : "Own planted farm within 14m must be owned";
+            var tileBook=new ExperienceBook();
+            assert !tileBook.tends("local",mainPt,null);
+            tileBook.tendedTiles.put(ExperienceBook.tileKey("local",mainPt),"minecraft:wheat");
+            assert tileBook.tends("local",mainPt,"minecraft:wheat");
+            assert !tileBook.tends("local",new ExperienceBook.Point(mainPt.dimension(),mainPt.x()+1,mainPt.y(),mainPt.z()),null);
+            assert !tileBook.tends("local",new ExperienceBook.Point(mainPt.dimension(),mainPt.x(),mainPt.y()+1,mainPt.z()),null);
+            assert !tileBook.tends("other",mainPt,null);
+            assert !tileBook.tends("local",mainPt,"minecraft:carrots");
             // (b) Named, tamed/pet, and penned livestock must ALWAYS be protected from hunting; wild unpenned allowed!
             assert PastureRules.isProtectedPrey(true,false,false) : "Named livestock must be protected";
             assert PastureRules.isProtectedPrey(false,true,false) : "Tamed/pet livestock must be protected";

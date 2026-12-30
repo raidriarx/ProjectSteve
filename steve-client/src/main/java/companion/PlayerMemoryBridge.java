@@ -44,6 +44,17 @@ final class PlayerMemoryBridge {
     private static ExperienceBook.Point point(MinecraftClient c,BlockPos pos) {
         return new ExperienceBook.Point(c.world.getRegistryKey().getValue().toString(),pos.getX(),pos.getY(),pos.getZ());
     }
+    private String farmServer(MinecraftClient c) {
+        var server=c.getCurrentServerEntry();
+        return server==null?"":server.address;
+    }
+    boolean tends(MinecraftClient c,BlockPos soil,String crop) {
+        return ready(c) && book.tends(farmServer(c),point(c,soil),crop);
+    }
+    void recordTile(MinecraftClient c,BlockPos soil,String crop) {
+        if(!ready(c) || farmServer(c).isBlank()) return;
+        book.tendedTiles.put(ExperienceBook.tileKey(farmServer(c),point(c,soil)),crop);
+    }
     private static long day(MinecraftClient c) {return c.world.getTimeOfDay()/24000L;}
     private boolean ready(MinecraftClient c){return book!=null && c!=null && c.player!=null && c.world!=null;}
     void onBuild(MinecraftClient c,String name,BlockPos pos,int done,int total,boolean home,boolean habitable) {

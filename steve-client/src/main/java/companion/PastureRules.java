@@ -128,17 +128,6 @@ final class PastureRules {
     // Protects village/player structures, station floors, foreign farms,
     // unknown containers, and penned/named/tamed livestock!
     // -------------------------------------------------------------------------
-    static boolean isOwnedFarmPos(int x,int z,Collection<int[]> ownedFarms,int radius) {
-        if(ownedFarms==null || ownedFarms.isEmpty()) return false;
-        long r2=(long)radius*radius;
-        for(int[] f:ownedFarms) {
-            if(f==null || f.length<2) continue;
-            long dx=x-f[0], dz=z-f[1];
-            if(dx*dx+dz*dz<=r2) return true;
-        }
-        return false;
-    }
-
     static boolean isProtectedPrey(boolean hasCustomName,boolean isTameableOrPet,boolean inEnclosedPen) {
         return hasCustomName || isTameableOrPet || inEnclosedPen;
     }
