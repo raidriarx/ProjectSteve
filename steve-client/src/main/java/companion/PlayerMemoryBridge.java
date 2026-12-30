@@ -85,6 +85,16 @@ final class PlayerMemoryBridge {
     void interrupt() {
         if(book!=null) book.history.interrupt();
     }
+    /** Returns active objective's exact target & next actions so they always survive the 18-action cap and craftable limit. */
+    List<String> priorityObjectiveActions() {
+        if(book==null || book.progress.activeObjective==null) return List.of();
+        var obj=book.progress.activeObjective;
+        obj.ensureLists();
+        var out=new ArrayList<String>();
+        if(!obj.nextAction.isEmpty()) out.add(obj.nextAction);
+        if(!obj.targetAction.isEmpty() && !out.contains(obj.targetAction)) out.add(obj.targetAction);
+        return out;
+    }
     private static boolean ownsEquipmentOrItem(MinecraftClient c,String target) {
         if(c==null || c.player==null || target==null || target.isBlank()) return false;
         for(var st:c.player.getInventory().main) if(!st.isEmpty() && id(st.getItem()).equals(target)) return true;

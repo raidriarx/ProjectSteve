@@ -115,9 +115,13 @@ final class ProjectAdvisor {
                 int curScore=cur!=null?cur.score:0;
                 options.put(a,new Step(a,Math.min(curScore,40),"carried inputs suffice; do "+obj.nextAction+" first"));
             } else if(!obj.approach.isEmpty() && app.equals(obj.approach)) {
-                // For upgrade hunts (e.g. leather_boots), ONLY boost species bound in prerequisiteActions (never hunt:pig for leather!).
-                if("hunt".equals(obj.approach) && obj.id.startsWith("upgrade:") &&
-                   !obj.prerequisiteActions.contains(a) && !a.equals(obj.nextAction)) continue;
+                // Generalize exact-prerequisite filtering across ALL targeted verbs (craft/place/smelt/hunt/gather):
+                // never boost unrelated recipes/stations/species (e.g. craft:wooden_pickaxe or craft:furnace for stone_pickaxe,
+                // or hunt:pig for leather_boots) just because they share the broad verb!
+                boolean hasSpecificTargets=!obj.prerequisiteActions.isEmpty() || !obj.nextAction.isEmpty() || !obj.targetAction.isEmpty();
+                boolean verbTargeted=Set.of("craft","place","smelt","hunt","gather").contains(obj.approach);
+                if(hasSpecificTargets && verbTargeted && (obj.id.startsWith("upgrade:") || "bed_setup".equals(obj.id)) &&
+                   !obj.prerequisiteActions.contains(a) && !a.equals(obj.nextAction) && !a.equals(obj.targetAction)) continue;
                 // For general "explore" strategy, boost move:explore cleanly without biasing forever toward move:north!
                 if(!"explore".equals(obj.approach) || "move:explore".equals(a)) {
                     offer(a,109,"active strategy ("+obj.approach+") for "+obj.label);

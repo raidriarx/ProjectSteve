@@ -102,9 +102,10 @@ final class SkillRunner {
         boolean nearChest=ctx.hasChestWithin(stationRadius);
 
         if(active!=null && loopWatch.activeAlert.isEmpty()) choices.add("continue");
-        // Voluntary Long Think ("ponder"): agent can pause to reflect, revise behavior/tuning, or design a custom build anytime!
+        // Voluntary Long Think ("ponder"): agent can pause to reflect anytime — EXCEPT while actively mining an exposed ore vein!
+        boolean miningOreVein=active instanceof WorldSkills.MineSkill m && m.isMiningOreVein();
         if(ctx.mindset!=null && seconds<ctx.mindset.lastPonderSec) ctx.mindset.lastPonderSec=-999;
-        if(!isPondering() && (ctx.mindset==null || seconds-ctx.mindset.lastPonderSec>=35)) choices.add("ponder");
+        if(!isPondering() && !miningOreVein && (ctx.mindset==null || seconds-ctx.mindset.lastPonderSec>=35)) choices.add("ponder");
         if(new Skills.LevelUpSkill(arch,caution).canRun(ctx)) choices.add("levelup");
 
         // 1. Live nearby animals -> breed:<animal> (when >=2 adults + breeding food) & hunt:<animal> (exclude non-food pets!)
@@ -191,8 +192,17 @@ final class SkillRunner {
             if(trulyUnderground && !(p!=null && w!=null && p.isTouchingWater() && w.isSkyVisible(p.getBlockPos())) && !isCoolingDown("mine"))
                 choices.add("mine:surface");
 
-            // 7. Universal RecipeManager craftables (pruned for dominance & station dedup, boosted for active custom build materials!)
-            var craftables=RecipeEngine.craftableNow(ctx.c,ctx.hasLocalWorkbench(),nearTable,nearFurnace,nearBed,nearChest,6,buildMissing);
+            // 7. Universal RecipeManager craftables (pruned for dominance & station dedup, boosted for active build & active objective target!)
+            Map<String,Integer> craftBoost=buildMissing;
+            var objPriority=playerMemory!=null?playerMemory.priorityObjectiveActions():List.<String>of();
+            if(!objPriority.isEmpty()) {
+                var boosted=new LinkedHashMap<String,Integer>(buildMissing);
+                for(String act:objPriority) {
+                    if(act.startsWith("craft:")) boosted.putIfAbsent(act.substring(6),1);
+                }
+                craftBoost=boosted;
+            }
+            var craftables=RecipeEngine.craftableNow(ctx.c,ctx.hasLocalWorkbench(),nearTable,nearFurnace,nearBed,nearChest,6,craftBoost);
             for(var item:craftables) choices.add("craft:"+item);
 
             // 8. Placeable utility blocks in bag
@@ -249,11 +259,24 @@ final class SkillRunner {
                 (loopWatch.isBanned(seconds,a) || loopWatch.isBanned(seconds,verb));
         });
         if(list.isEmpty()) list.add("rest");
-        // Hard cap <= 18 entries to keep qwen3-vl:4b grammar decoding fast (<850ms), while guaranteeing move:explore survives!
+        // Hard cap <= 18 entries to keep grammar decoding fast, while guaranteeing survival/objective essentials survive!
         if(list.size()>18) {
-            boolean keepExplore=list.contains("move:explore");
+            var mustKeep=new ArrayList<String>();
+            if(playerMemory!=null) {
+                for(String act:playerMemory.priorityObjectiveActions())
+                    if(list.contains(act) && !mustKeep.contains(act)) mustKeep.add(act);
+            }
+            for(String essential:List.of("mine:surface","mine:vein","smelt:collect","move:explore")) {
+                if(list.contains(essential) && !mustKeep.contains(essential)) mustKeep.add(essential);
+            }
             var trimmed=new ArrayList<>(list.subList(0,18));
-            if(keepExplore && !trimmed.contains("move:explore")) trimmed.set(17,"move:explore");
+            int slot=17;
+            for(String req:mustKeep) {
+                if(!trimmed.contains(req) && slot>=0) {
+                    while(slot>=0 && mustKeep.contains(trimmed.get(slot))) slot--;
+                    if(slot>=0) trimmed.set(slot--,req);
+                }
+            }
             return trimmed;
         }
         return list;
@@ -263,6 +286,8 @@ final class SkillRunner {
     boolean direct(String action,String target,ClassBrain.Archetype arch,int caution,
                    LoopWatch loopWatch,int seconds,boolean forceOverride) {
         if("continue".equals(action)) return true;
+        // Never interrupt an active exposed ore vein break just to philosophize!
+        if(!forceOverride && "ponder".equals(action) && active instanceof WorldSkills.MineSkill m && m.isMiningOreVein()) return true;
         boolean urgentFoodMove="move".equals(action) &&
             ("explore".equals(target) || "land".equals(target) || "north".equals(target) || "south".equals(target) || "east".equals(target) || "west".equals(target)) &&
             ctx.c.player!=null && Combat.countSafeFood(ctx.c.player)<2 && ctx.c.player.getHungerManager().getFoodLevel()<=14;

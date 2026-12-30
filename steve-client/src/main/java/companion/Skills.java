@@ -274,11 +274,13 @@ final class Skills {
         private Item targetItem;
         private RecipeEngine.RecipePlan stepPlan;
         private int startCount, invRecipeTick, retries, replans, totalTicks;
+        private String failReason="";
 
         CraftSkill(String target) { this.query=Objects.toString(target,"").strip(); }
         public String id() { return "craft"; }
         public String project() { return "Craft "+(targetItem!=null?targetItem.getName().getString().toLowerCase(Locale.ROOT):query); }
         public boolean worldModifying() { return true; }
+        public String failureReason() { return failReason; }
 
         public boolean canRun(SkillContext ctx) {
             if(!ctx.allowWorldModify) return false;
@@ -294,7 +296,7 @@ final class Skills {
         }
 
         public void onStart(SkillContext ctx) {
-            invRecipeTick=0; retries=0; replans=0; totalTicks=0;
+            invRecipeTick=0; retries=0; replans=0; totalTicks=0; failReason="";
             targetItem=RecipeEngine.resolveItem(ctx.c,query);
             startCount=targetItem==null?0:ctx.count(targetItem);
             ctx.nav.clear();
@@ -304,8 +306,14 @@ final class Skills {
         public Status tick(SkillContext ctx) {
             if(isSatisfied(ctx)) { ctx.b.reward(25); return Status.SUCCEEDED; }
             if(++totalTicks>400) {
+                failReason=ctx.nav.active()?"unreachable_table":"timeout";
                 if(ctx.table!=null && ctx.nav.active()) ctx.markStationUnreachable(ctx.table,1800);
                 return Status.FAILED;
+            }
+            // Free an inventory slot before crafting underground so a full cobblestone bag never blocks pickaxe recovery!
+            if(ctx.freeInventorySlots()==0 && ctx.dropExcessBulkIfFull(2)) {
+                ctx.waitUntil=ctx.ticks+6;
+                return Status.RUNNING;
             }
             var p=ctx.c.player;
             var h=p.playerScreenHandler;

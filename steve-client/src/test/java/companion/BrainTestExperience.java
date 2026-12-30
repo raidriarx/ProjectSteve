@@ -726,6 +726,24 @@ final class BrainTestExperience {
             pigCheckAdv.plan("rxdr",false);
             assert pigCheckAvail.getFirst().equals("mine:descend")
                 : "On 06:59 snapshot with only hunt:pig and Y=81 + 8 torches, mine:descend must outrank hunt:pig: "+pigCheckAvail;
+
+            // 15. Codex 07:50 Y=43 no-pickaxe regression: generalize exact-prerequisite filtering across ALL verbs!
+            // For Upgrade to stone_pickaxe (approach=craft, nextStep=craft:stone_pickaxe), craft:wooden_pickaxe & craft:furnace
+            // MUST NOT be boosted as active strategy (craft), while craft:stone_pickaxe ranks #1!
+            var y43Book=new ExperienceBook();
+            y43Book.progress.syncObjective("upgrade:stone_pickaxe","Upgrade to stone_pickaxe","stone_pickaxe crafted",
+                5,5,0,20,0,41,List.of("craft"),"craft:stone_pickaxe",List.of("craft:stone_pickaxe"),
+                "craft:stone_pickaxe",false);
+            var y43Avail=new ArrayList<>(List.of("craft:wooden_pickaxe","craft:furnace","craft:stone_pickaxe","mine:surface"));
+            var y43Adv=new ProjectAdvisor(y43Book,new ProjectAdvisor.Situation(new ExperienceBook.Point("minecraft:overworld",55,43,-254),
+                41,20,18,2,0,0,true,false,10,0,false,false),y43Avail);
+            y43Adv.applyObjective();
+            var y43Rep=y43Adv.plan("rxdr",false);
+            assert y43Avail.getFirst().equals("craft:stone_pickaxe")
+                : "Y=43 recovery must rank craft:stone_pickaxe #1 over wooden_pickaxe/furnace: "+y43Avail;
+            assert !String.valueOf(y43Rep.get("options")).contains("craft:wooden_pickaxe")
+                && !String.valueOf(y43Rep.get("options")).contains("craft:furnace")
+                : "Unrelated craft verbs must NOT be recommended for Upgrade to stone_pickaxe: "+y43Rep.get("options");
             System.out.println("Closed-loop objective, respawn guard, and strategy-switch tests passed");
         } finally {
             Files.deleteIfExists(file);

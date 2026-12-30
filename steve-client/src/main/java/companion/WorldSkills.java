@@ -45,6 +45,7 @@ final class WorldSkills {
         public String project() { return "Mine ("+mode+")"; }
         public boolean worldModifying() { return true; }
         public String failureReason() { return failReason; }
+        boolean isMiningOreVein() { return "vein".equals(mode) || inlineVein; }
 
         private Status finishMine(SkillContext ctx,Status status,String reason) {
             if(status==Status.FAILED) failReason=reason;
@@ -519,12 +520,14 @@ final class WorldSkills {
             else if(dyStep==0 && lastStepPos!=null && (pos.getX()!=lastStepPos.getX() || pos.getZ()!=lastStepPos.getZ())) {
                 madeProgress=true;
             }
+            // Bare-handed stone breaking during emergency cave exit takes ~7.5s/block (3 blocks = 450t); give generous budget!
+            int staleLimit=(dyStep>0 && !ctx.hasPickaxe())?720:300;
             if(madeProgress) {
                 stepsDone++;
                 lastStepPos=pos;
                 aimTicks=0;
                 staleTicks=0;
-            } else if(++staleTicks>300) {
+            } else if(++staleTicks>staleLimit) {
                 activeBreak=null;
                 heading=heading.rotateYClockwise();
                 aimTicks=0;
@@ -533,11 +536,14 @@ final class WorldSkills {
                 return Status.RUNNING;
             }
 
-            // Commit to finishing an in-progress block break (especially underwater where breaking takes ~3.5s) before recomputing toClear!
+            // Commit to finishing an in-progress block break (especially underwater/bare-handed) before recomputing toClear!
             if(activeBreak!=null) {
                 var ast=w.getBlockState(activeBreak);
                 boolean protectedBlock=dyStep>0?SkillContext.isStationBlock(ast):ctx.isProtected(activeBreak);
-                if(ast.isAir() || ast.isReplaceable() || ast.getHardness(w,activeBreak)<0 || protectedBlock ||
+                if(ast.isAir() || ast.isReplaceable()) {
+                    activeBreak=null;
+                    staleTicks=0; // breaking a block is real forward progress toward exiting!
+                } else if(ast.getHardness(w,activeBreak)<0 || protectedBlock ||
                    hasAdjacentFluidHazard(ctx,activeBreak,dyStep>0) || p.getEyePos().distanceTo(activeBreak.toCenterPos())>4.3) {
                     activeBreak=null;
                 } else {
