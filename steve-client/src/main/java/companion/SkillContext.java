@@ -259,6 +259,59 @@ final class SkillContext {
         return false;
     }
 
+    // Brain files are per player and server. Retain exact placement receipts by
+    // dimension; ordinary observed stations are not evidence of ownership.
+    private final Map<String,LinkedHashSet<BlockPos>> stationCache=new HashMap<>();
+    private String stationKey(String kind) {
+        return "placed."+c.world.getRegistryKey().getValue()+"."+kind;
+    }
+    private LinkedHashSet<BlockPos> placedStations(String key) {
+        return stationCache.computeIfAbsent(key,k->{
+            var positions=new LinkedHashSet<BlockPos>();
+            for(String entry:b.memory.getProperty(k,"").split(";")){
+                if(entry.isBlank()) continue;
+                var pos=parsePos(entry);
+                if(pos!=null) positions.add(pos);
+            }
+            return positions;
+        });
+    }
+    private void persistStations(String key,Set<BlockPos> positions) {
+        b.memory.setProperty(key,String.join(";",positions.stream().map(BlockPos::toShortString).toList()));
+    }
+    void placedStation(String kind,BlockPos pos) {
+        var key=stationKey(kind);
+        var positions=placedStations(key);
+        positions.remove(pos);
+        positions.add(pos.toImmutable());
+        if(positions.size()>64) positions.removeFirst();
+        persistStations(key,positions);
+        b.memory.setProperty(kind,pos.toShortString());
+        if("furnace".equals(kind)) {
+            if(!pos.equals(furnace)) furnaceReadyTick=0;
+            furnace=pos;
+        } else chest=pos;
+    }
+    private BlockPos priorStation(String kind,int radius) {
+        if(c.world==null || c.player==null) return null;
+        var key=stationKey(kind);
+        var positions=placedStations(key);
+        var here=c.player.getBlockPos();
+        BlockPos best=null;
+        boolean changed=false;
+        for(var it=positions.iterator();it.hasNext();) {
+            var pos=it.next();
+            if(!isLocallyAccessible(pos,radius) || !c.world.isChunkLoaded(pos)) continue;
+            var state=c.world.getBlockState(pos);
+            if(!("furnace".equals(kind)?state.isOf(Blocks.FURNACE):isStorageBlock(state))){
+                it.remove(); changed=true; continue;
+            }
+            if(best==null || here.getSquaredDistance(pos)<here.getSquaredDistance(best)) best=pos;
+        }
+        if(changed) persistStations(key,positions);
+        return best;
+    }
+
     boolean hasLocalFurnace() { return hasFurnaceWithin(64); }
     boolean hasFurnaceWithin(int radius) {
         loadLandmarks();
@@ -266,7 +319,12 @@ final class SkillContext {
         if(isLocallyAccessible(furnace,radius)) {
             if(!c.world.isChunkLoaded(furnace) || c.world.getBlockState(furnace).isOf(Blocks.FURNACE)) return true;
         }
-        return false;
+        // Never redirect an outstanding batch to a different furnace.
+        if(furnaceReadyTick>0) return false;
+        var alternative=priorStation("furnace",radius);
+        if(alternative==null) return false;
+        furnace=alternative;
+        return true;
     }
 
     // Temporary use only. Do not overwrite the personal bed, home or station memory.
@@ -306,7 +364,10 @@ final class SkillContext {
         if(isLocallyAccessible(chest,radius)) {
             if(!c.world.isChunkLoaded(chest) || isStorageBlock(c.world.getBlockState(chest))) return true;
         }
-        return false;
+        var alternative=priorStation("chest",radius);
+        if(alternative==null) return false;
+        chest=alternative;
+        return true;
     }
 
     static boolean isStorageBlock(BlockState st) {

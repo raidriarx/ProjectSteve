@@ -95,10 +95,10 @@ final class SkillRunner {
         boolean nearSurfaceSky=p!=null && w!=null && (surfaceSky ||
             w.isSkyVisible(p.getBlockPos().north(3)) || w.isSkyVisible(p.getBlockPos().south(3)) ||
             w.isSkyVisible(p.getBlockPos().east(3)) || w.isSkyVisible(p.getBlockPos().west(3)));
-        boolean deepOutpost=!surfaceSky && ctx.campDistance()>40;
         int discipline=ctx.mindset!=null && ctx.mindset.tuning!=null?ctx.mindset.tuning.stationDiscipline:80;
         boolean homeConsolidated=surfaceSky && discipline>=60 && (ctx.hasLocalShelter() || (ctx.mindset!=null && (ctx.mindset.hasScoutedSite || ctx.mindset.activeBuild!=null)));
-        int stationRadius=deepOutpost?16:(homeConsolidated?160:48);
+        // A station usable for a local action must suppress duplicate crafts too.
+        int stationRadius=homeConsolidated?160:64;
         boolean nearTable=ctx.hasWorkbenchWithin(stationRadius);
         boolean nearFurnace=ctx.hasFurnaceWithin(stationRadius);
         boolean nearBed=ctx.hasBedWithin(homeConsolidated?96:32);

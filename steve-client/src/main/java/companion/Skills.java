@@ -521,12 +521,10 @@ final class Skills {
                     ctx.b.memory.setProperty("camp",placedPos.toShortString());
                     ctx.b.remember("Placed a crafting table at "+placedPos.toShortString()+".");
                 } else if(st.isOf(Blocks.FURNACE)) {
-                    ctx.furnace=placedPos;
-                    ctx.b.memory.setProperty("furnace",placedPos.toShortString());
+                    ctx.placedStation("furnace",placedPos);
                     ctx.b.remember("Placed a furnace at "+placedPos.toShortString()+".");
                 } else if(SkillContext.isStorageBlock(st)) {
-                    ctx.chest=placedPos;
-                    ctx.b.memory.setProperty("chest",placedPos.toShortString());
+                    ctx.placedStation("chest",placedPos);
                     ctx.b.remember("Placed storage chest at "+placedPos.toShortString()+".");
                 } else if(st.isIn(BlockTags.BEDS)) {
                     ctx.bed=placedPos;

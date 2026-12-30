@@ -331,8 +331,8 @@ final class ArchitectSkill implements Skill {
 
     private static void registerPlacedLandmark(SkillContext ctx,BlockPos q,BlockState st) {
         if(st.isOf(Blocks.CRAFTING_TABLE)) { ctx.table=q; ctx.b.memory.setProperty("camp",q.toShortString()); }
-        else if(st.isOf(Blocks.FURNACE)) { ctx.furnace=q; ctx.b.memory.setProperty("furnace",q.toShortString()); }
-        else if(SkillContext.isStorageBlock(st)) { ctx.chest=q; ctx.b.memory.setProperty("chest",q.toShortString()); }
+        else if(st.isOf(Blocks.FURNACE)) { ctx.placedStation("furnace",q); }
+        else if(SkillContext.isStorageBlock(st)) { ctx.placedStation("chest",q); }
         else if(st.isIn(BlockTags.BEDS)) { ctx.bed=q; ctx.b.memory.setProperty("bed",q.toShortString()); }
         else if((st.getBlock() instanceof FenceGateBlock || st.getBlock() instanceof FenceBlock) &&
                 ctx.c.world!=null && ctx.playerMemory!=null) {
