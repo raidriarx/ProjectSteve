@@ -599,12 +599,13 @@ final class Skills {
         public boolean isSatisfied(SkillContext ctx) { return ctx.smeltDone; }
         public void onStart(SkillContext ctx) {
             retries=0; replans=0; totalTicks=0;
-            ctx.smeltDone=false;
+            ctx.smeltDone=false; ctx.smeltFailed=false;
             ctx.pendingSmeltTarget=query;
             ctx.nav.clear();
             ctx.intent(project(),"Heading to the furnace to smelt "+(query.isEmpty()?"supplies":query)+".");
         }
         public Status tick(SkillContext ctx) {
+            if(ctx.smeltFailed) return Status.FAILED;
             if(isSatisfied(ctx)) { ctx.b.reward(30); return Status.SUCCEEDED; }
             if(!ctx.hasLocalFurnace() || ctx.furnace==null || ++totalTicks>640) {
                 if("collect".equals(query)) ctx.furnaceReadyTick=ctx.ticks+600;
@@ -1216,6 +1217,16 @@ final class Skills {
                 boolean planned=ctx.nav.plan(ctx.c.world,p.getBlockPos(),q->q.getSquaredDistance(dest)<=16,dest,2400,48);
                 if(!planned && "farm".equals(target)) {
                     planned=ctx.nav.plan(ctx.c.world,p.getBlockPos(),q->q.getSquaredDistance(dest)<=10*10,dest,2600,56);
+                }
+                // Universal cove/island/river escape: if dry-only A* fails or yields a tiny <4m stub toward a distant goal,
+                // allow penalized water-surface traversal (+4.5/step) so Eine can swim around sea-cliff coves or cross rivers!
+                BlockPos dryEnd=planned?ctx.nav.route.peekLast():null;
+                boolean tinyStub=planned && dryEnd!=null && p.getBlockPos().getSquaredDistance(dest)>12*12 &&
+                    dryEnd.getSquaredDistance(p.getBlockPos())<16;
+                if((!planned || tinyStub) && !"land".equals(target)) {
+                    ctx.nav.clear();
+                    planned=ctx.nav.planWithGrid(Walk.worldGrid(ctx.c.world,true),ctx.c.world,p.getBlockPos(),
+                        q->q.getSquaredDistance(dest)<=16,dest,2600,56);
                 }
                 if(!planned) {
                     // During food/explore scouting, pivot to a fresh open direction instead of failing immediately on one blocked heading!

@@ -39,7 +39,21 @@ final class SkillContext {
 
     RecipeEngine.RecipePlan pendingRecipe;
     String pendingSmeltTarget="";
-    boolean smeltDone;
+    boolean smeltDone, smeltFailed;
+    private boolean matchedBatch;
+    private net.minecraft.item.Item expectedOutput;
+
+    private boolean takeOutput(FurnaceScreenHandler h) {
+        var out=h.getSlot(2).getStack();
+        if(out.isEmpty()) return false;
+        var item=out.getItem();
+        var name=out.getName().getString();
+        int before=count(item);
+        click(2,0,SlotActionType.QUICK_MOVE);
+        int gained=count(item)-before;
+        if(gained>0) Journal.say("Smelted","Collected "+gained+"x "+name+" from furnace.");
+        return gained>0;
+    }
     int furnaceReadyTick;
 
     String pendingChestMode="";
@@ -867,23 +881,21 @@ final class SkillContext {
     void handleFurnaceScreen() {
         if(!(c.player.currentScreenHandler instanceof FurnaceScreenHandler h)) return;
         furnaceTicks++;
-        // Step 1: Always collect any finished output in slot 2.
+        if(furnaceTicks==1) { matchedBatch=false; expectedOutput=null; }
         if(furnaceTicks==8 && !h.getSlot(2).getStack().isEmpty()) {
-            var out=h.getSlot(2).getStack().getName().getString();
-            int qty=h.getSlot(2).getStack().getCount();
-            click(2,0,SlotActionType.QUICK_MOVE);
-            Journal.say("Smelted","Collected "+qty+"x "+out+" from furnace.");
-            smeltDone=true;
-            if("collect".equals(pendingSmeltTarget)) {
-                furnaceReadyTick=0;
+            boolean gained=takeOutput(h);
+            if("collect".equals(pendingSmeltTarget) || !h.getSlot(2).getStack().isEmpty()) {
+                smeltDone="collect".equals(pendingSmeltTarget) && gained;
+                smeltFailed=!smeltDone;
+                furnaceReadyTick=h.getSlot(0).getStack().isEmpty() && h.getSlot(2).getStack().isEmpty()?0:ticks+180;
                 c.player.closeHandledScreen();
                 return;
             }
         }
         if("collect".equals(pendingSmeltTarget)) {
             if(furnaceTicks>=20) {
-                furnaceReadyTick=h.isBurning()?ticks+180:0;
-                smeltDone=true;
+                furnaceReadyTick=h.isBurning() && !h.getSlot(0).getStack().isEmpty()?ticks+180:0;
+                smeltFailed=true;
                 c.player.closeHandledScreen();
             }
             return;
@@ -892,6 +904,24 @@ final class SkillContext {
         if(furnaceTicks==14 && h.getSlot(0).getStack().isEmpty()) {
             int raw=findSmeltableSlot(h);
             if(raw>=0) click(raw,0,SlotActionType.QUICK_MOVE);
+        }
+        if(furnaceTicks==22) {
+            var input=h.getSlot(0).getStack();
+            matchedBatch=!input.isEmpty() && matchesPendingSmelt(input);
+            if(matchedBatch) {
+                for(var entry:c.world.getRecipeManager().listAllOfType(net.minecraft.recipe.RecipeType.SMELTING)) {
+                    if(entry.value().getIngredients().stream().anyMatch(ing->ing.test(input))) {
+                        expectedOutput=entry.value().getResult(c.world.getRegistryManager()).getItem();
+                        break;
+                    }
+                }
+            }
+            if(!matchedBatch || expectedOutput==null) {
+                furnaceReadyTick=h.isBurning() && !input.isEmpty()?ticks+180:0;
+                smeltFailed=true;
+                c.player.closeHandledScreen();
+                return;
+            }
         }
         // Step 3: Load proportional fuel via FuelRegistry into slot 1.
         if(furnaceTicks==22 && !h.getSlot(0).getStack().isEmpty() && h.getSlot(1).getStack().isEmpty()) {
@@ -906,38 +936,34 @@ final class SkillContext {
                 if(!h.getCursorStack().isEmpty()) click(fuel,0,SlotActionType.PICKUP);
             }
         }
-        // Step 4: If furnace is actively burning (busy cooking a batch or previous load), close & let it cook in background!
-        if(furnaceTicks==36 && h.isBurning() && (!h.getSlot(0).getStack().isEmpty())) {
-            int count=h.getSlot(0).getStack().getCount();
-            if(count>2 || !matchesPendingSmelt(h.getSlot(0).getStack())) {
-                furnaceReadyTick=ticks+Math.min(400,Math.max(180,count*180));
-                smeltDone=true;
-                Journal.say("Smelting","Furnace cooking "+count+"x "+h.getSlot(0).getStack().getName().getString().toLowerCase(Locale.ROOT)+".");
-                c.player.closeHandledScreen();
-                return;
-            }
-        }
-        // Step 5: For small batches (1-2 items), wait for first output and collect it right away!
-        if(furnaceTicks>=60 && !h.getSlot(2).getStack().isEmpty()) {
-            var out=h.getSlot(2).getStack().getName().getString();
-            int qty=h.getSlot(2).getStack().getCount();
-            click(2,0,SlotActionType.QUICK_MOVE);
-            Journal.say("Smelted","Collected "+qty+"x "+out+" from furnace.");
+        // A long batch is only queued. A separate collection must prove output in inventory.
+        var input=h.getSlot(0).getStack();
+        if(furnaceTicks==36 && h.isBurning() && input.getCount()>2 && matchedBatch && matchesPendingSmelt(input)) {
+            furnaceReadyTick=ticks+Math.min(400,input.getCount()*180);
             smeltDone=true;
-            furnaceReadyTick=h.getSlot(0).getStack().isEmpty()?0:ticks+200;
+            Journal.say("Smelting","Queued "+input.getCount()+"x "+input.getName().getString()+".");
+            c.player.closeHandledScreen();
+            return;
+        }
+        if(furnaceTicks>=60 && !h.getSlot(2).getStack().isEmpty()) {
+            boolean correct=matchedBatch && h.getSlot(2).getStack().isOf(expectedOutput);
+            smeltDone=correct && takeOutput(h);
+            smeltFailed=!smeltDone;
+            furnaceReadyTick=input.isEmpty() && h.getSlot(2).getStack().isEmpty()?0:ticks+200;
             c.player.closeHandledScreen();
             return;
         }
         if(furnaceTicks>=260) {
-            if(h.isBurning()) { furnaceReadyTick=ticks+180; smeltDone=true; }
+            furnaceReadyTick=h.isBurning() && !input.isEmpty()?ticks+180:0;
+            smeltFailed=true;
             c.player.closeHandledScreen();
         }
     }
 
     private boolean matchesPendingSmelt(ItemStack st) {
         if(pendingSmeltTarget.isEmpty() || "collect".equals(pendingSmeltTarget)) return true;
-        String path=Registries.ITEM.getId(st.getItem()).getPath();
-        return path.equals(pendingSmeltTarget) || path.contains(pendingSmeltTarget);
+        var id=Registries.ITEM.getId(st.getItem());
+        return RecipePriorities.matchesSmeltInput(pendingSmeltTarget,id.getNamespace(),id.getPath());
     }
 
     private int findSmeltableSlot(FurnaceScreenHandler h) {
@@ -945,9 +971,9 @@ final class SkillContext {
             for(int i=3;i<h.slots.size();i++) {
                 var st=h.getSlot(i).getStack();
                 if(st.isEmpty() || !RecipeEngine.isSmeltable(c,st)) continue;
-                String path=Registries.ITEM.getId(st.getItem()).getPath();
-                if(path.equals(pendingSmeltTarget) || path.contains(pendingSmeltTarget)) return i;
+                if(matchesPendingSmelt(st)) return i;
             }
+            return -1;
         }
         int coal=count(Items.COAL)+count(Items.CHARCOAL);
         int logs=countTag(ItemTags.LOGS);

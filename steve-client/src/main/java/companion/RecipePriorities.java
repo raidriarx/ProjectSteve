@@ -31,6 +31,10 @@ final class RecipePriorities {
         return missing;
     }
 
+    static boolean matchesSmeltInput(String target,String namespace,String path) {
+        return target.equals(namespace+":"+path) || target.equals(path);
+    }
+
     record Conversion(String input,String output,int yield) {}
     final List<Conversion> boards=new ArrayList<>();
     record Batch(Conversion recipe,int held,int batches,int deficit) {

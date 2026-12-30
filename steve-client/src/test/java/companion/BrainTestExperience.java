@@ -39,6 +39,10 @@ final class BrainTestExperience {
         assert graph.nearestUpgrade(1,Map.of("stick",3),Set.of(),List.of("move:camp"))==null;
         var ingot=List.of("iron_ingot");
         graph.add(new RecipePriorities.Recipe("iron_pickaxe",List.of(ingot,ingot,ingot,sticks,sticks),3,0,true));
+        assert RecipePriorities.matchesSmeltInput("raw_iron","minecraft","raw_iron");
+        assert !RecipePriorities.matchesSmeltInput("raw_iron","minecraft","raw_iron_block");
+        assert !RecipePriorities.matchesSmeltInput("raw_iron","minecraft","chicken");
+        assert !RecipePriorities.matchesSmeltInput("mod:ore","other","ore");
         var gateNeeds=new LinkedHashMap<String,Integer>();
         gateNeeds.put("oak_gate",2);
         gateNeeds.put("acacia_gate",1);
