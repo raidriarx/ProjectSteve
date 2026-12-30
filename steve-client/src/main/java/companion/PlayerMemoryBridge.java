@@ -133,6 +133,11 @@ final class PlayerMemoryBridge {
     void onOutcome(MinecraftClient c,String key,boolean success,String reason) {
         if(!ready(c)) return;
         book.history.finish(key,snapshot(c),success,day(c),reason);
+        // Learn actual observed mob drops from live gameplay (works for vanilla & modded species!).
+        if(success && key.startsWith("hunt:") && !book.history.lastGained.isEmpty()) {
+            String species=key.substring(5);
+            for(String gained:book.history.lastGained) book.recordMobDrop(species,gained);
+        }
         int before=book.crafts.size();
         book.result(point(c,c.player.getBlockPos()),key,success,day(c));
         if(book.progress.activeObjective!=null) {
@@ -373,6 +378,24 @@ final class PlayerMemoryBridge {
             advisor.smelting(smelting);
         }
         var goal=index.nearestUpgrade(tier,bag,dominated,allowed);
+        var tierGoal=index.nearestTierUpgrade(tier,bag,dominated,allowed);
+        // Prevent an unreachable non-mining side-grade (e.g. leather_boots with no cow nearby or failed cow hunt)
+        // from permanently displacing core harvest-tier progression (iron_pickaxe -> torches + dry mine:descend)!
+        if(goal!=null && !index.requiresMining(goal.deficits()) && goal.missing()>0 && tierGoal!=null &&
+           !goal.output().equals(tierGoal.output()) && index.requiresMining(tierGoal.deficits())) {
+            var matchingProducers=index.matchingHunts(goal.deficits().keySet(),allowed,book.mobDrops);
+            boolean producerFailed=book.progress.activeObjective!=null &&
+                ("upgrade:"+goal.output()).equals(book.progress.activeObjective.id) &&
+                (book.progress.activeObjective.failedApproaches.contains("hunt") || book.progress.activeObjective.approachFailures>=1);
+            boolean miningReady=allowed.stream().anyMatch(a->a.equals("mine:descend") || a.equals("mine:branch") ||
+                a.equals("mine:vein") || a.startsWith("gather:") && a.endsWith("_ore") || a.equals("craft:torch") ||
+                a.equals("gather:coal_ore") || a.startsWith("smelt:"));
+            if((matchingProducers.isEmpty() || producerFailed) && miningReady) {
+                goal=tierGoal;
+            }
+        } else if(goal==null && tierGoal!=null && index.requiresMining(tierGoal.deficits())) {
+            goal=tierGoal;
+        }
         if(goal!=null) advisor.upgrade(goal,index.next(goal.output(),bag,allowed));
 
         // Sync reusable closed-loop objective with unified prerequisite dependency chains:
@@ -521,6 +544,11 @@ final class PlayerMemoryBridge {
                     else if(allowed.contains("mine:branch")) prereqs.add("mine:branch");
                     else if(allowed.contains("mine:descend")) prereqs.add("mine:descend");
                 }
+            } else {
+                // Bind animal-drop acquisition strictly to species known/observed to drop the needed item (cow for leather, NEVER pig!).
+                for(String hunt:index.matchingHunts(goal.deficits().keySet(),allowed,book.mobDrops)) {
+                    if(!prereqs.contains(hunt)) prereqs.add(hunt);
+                }
             }
             String exactNext=prereqs.isEmpty()?"":prereqs.getFirst();
             var viable=new ArrayList<String>();
@@ -532,7 +560,7 @@ final class PlayerMemoryBridge {
                 if(allowed.stream().anyMatch(a->a.equals("mine:descend") || a.equals("mine:branch") || a.equals("mine:vein")))
                     viable.add("mine_descend");
             } else {
-                if(allowed.stream().anyMatch(a->a.startsWith("hunt:"))) viable.add("hunt");
+                if(!index.matchingHunts(goal.deficits().keySet(),allowed,book.mobDrops).isEmpty()) viable.add("hunt");
             }
             if(allowed.contains("move:explore")) viable.add("explore");
             lastViableApproaches=List.copyOf(viable);

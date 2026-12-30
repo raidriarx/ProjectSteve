@@ -14,6 +14,7 @@ final class ActionHistory {
     private transient String running;
     private transient Snapshot start;
     private transient boolean diedSinceBegin;
+    transient List<String> lastGained=List.of();
 
     void begin(String key,Snapshot snapshot) {
         running=key;
@@ -47,6 +48,9 @@ final class ActionHistory {
         var delta=new TreeMap<String,Integer>();
         delta.putAll(end.bag);
         before.bag.forEach((id,n)->delta.merge(id,-n,Integer::sum));
+        var gained=new ArrayList<String>();
+        delta.entrySet().stream().filter(e->e.getValue()>0).forEach(e->gained.add(e.getKey()));
+        lastGained=gained;
         delta.entrySet().stream().filter(e->e.getValue()!=0)
             .sorted(Comparator.<Map.Entry<String,Integer>>comparingInt(e->-e.getValue()))
             .limit(3).forEach(e->changes.add((e.getValue()>0?"+":"")+e.getValue()+" "+e.getKey()));

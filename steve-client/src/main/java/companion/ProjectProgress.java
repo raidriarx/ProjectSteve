@@ -230,10 +230,11 @@ final class ProjectProgress {
             if(action.equals("craft:"+target)) return true;
             boolean inViable=viableApproaches!=null && viableApproaches.contains(app);
             if("mine_ore".equals(app) || "mine_descend".equals(app)) return "mine_ore".equals(obj.approach) || "mine_descend".equals(obj.approach) || inViable;
-            if("hunt".equals(app)) return "hunt".equals(obj.approach) || inViable;
+            // For upgrade hunts (e.g. leather_boots -> hunt:cow), ONLY accept matching producer species bound in prerequisites!
+            if("hunt".equals(app)) return obj.prerequisiteActions.contains(action) || action.equals(obj.nextAction);
             if("explore".equals(app)) return "explore".equals(obj.approach);
             if("smelt".equals(app)) return ("smelt".equals(obj.approach) || inViable) && !action.endsWith("_log") && !action.equals("smelt:sand") && !action.equals("smelt:cobblestone");
-            return false; // Unrelated crafts/places (birch_planks, chest, horse_armor, etc.) are never credited or penalized!
+            return false; // Unrelated crafts/places/hunts (birch_planks, chest, hunt:pig for leather, etc.) are never credited or penalized!
         }
         return app.equals(obj.approach);
     }

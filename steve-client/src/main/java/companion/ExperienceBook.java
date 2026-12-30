@@ -110,8 +110,16 @@ final class ExperienceBook {
     }
     final Map<String,Bond> friends=new LinkedHashMap<>();
     final Map<String,Integer> interests=new LinkedHashMap<>();
+    Map<String,Set<String>> mobDrops=new LinkedHashMap<>();
     final ActionHistory history=new ActionHistory();
     final ProjectProgress progress=new ProjectProgress();
+
+    void recordMobDrop(String species,String item) {
+        if(species==null || species.isBlank() || item==null || item.isBlank()) return;
+        if(mobDrops==null) mobDrops=new LinkedHashMap<>();
+        var set=mobDrops.computeIfAbsent(species.toLowerCase(Locale.ROOT),k->new LinkedHashSet<>());
+        if(set.size()<16) set.add(item);
+    }
     int peakTier,peakArmor,totalDeaths;
     String project="",phase="";
     long sinceDay;
@@ -123,6 +131,7 @@ final class ExperienceBook {
             var book=JSON.fromJson(Files.readString(file),ExperienceBook.class);
             if(book!=null && book.places!=null && book.lessons!=null && book.friends!=null &&
                 book.risks!=null && book.interests!=null && book.crafts!=null) {
+                if(book.mobDrops==null) book.mobDrops=new LinkedHashMap<>();
                 // Migrate positive executor outcomes from pre-history worlds. Never import LLM text.
                 for(var lesson:book.lessons.reversed()) {
                     if(lesson.balance>0) book.recordCraft(lesson.action,lesson.cell,lesson.day);

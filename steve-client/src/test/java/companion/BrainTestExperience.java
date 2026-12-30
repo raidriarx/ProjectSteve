@@ -689,6 +689,43 @@ final class BrainTestExperience {
             var shieldRep=shieldAdv.plan("rxdr",false);
             assert shieldAvail.getFirst().equals("mine:descend") && shieldRep.toString().contains("iron_pickaxe")
                 : "With 2 iron ingots at stone tier, mine:descend must outrank craft:shield: "+shieldAvail;
+
+            // 14. Codex 06:59 snapshot: bind hunt producer strictly to desired drop (cow for leather, NEVER pig!),
+            // learn observed modded drops, and rescore to iron_pickaxe (mine:descend) when no leather producer is reachable!
+            pickIdx.add(new RecipePriorities.Recipe("leather_boots",List.of(List.of("leather"),List.of("leather"),
+                List.of("leather"),List.of("leather")),0,1,true));
+            var snapBag=Map.of("leather",2,"stick",2,"torch",8);
+            var snapAllowed=new ArrayList<>(List.of("hunt:pig","mine:descend","move:explore"));
+            assert pickIdx.matchingHunts(List.of("leather"),List.of("hunt:pig","hunt:chicken","hunt:cow"),Map.of())
+                .equals(List.of("hunt:cow")) : "Only cow drops leather, never pig or chicken";
+            assert pickIdx.matchingHunts(List.of("white_wool"),List.of("hunt:pig","hunt:sheep"),Map.of())
+                .equals(List.of("hunt:sheep")) : "Only sheep drops wool, never pig";
+            // Observed modded drop learning persists & binds automatically:
+            var modBook=new ExperienceBook();
+            modBook.recordMobDrop("mod:frost_elk","mod:frost_hide");
+            assert pickIdx.matchingHunts(List.of("mod:frost_hide"),List.of("hunt:pig","hunt:mod:frost_elk"),modBook.mobDrops)
+                .equals(List.of("hunt:mod:frost_elk"));
+            // On exact 06:59 snapshot (2 leather, only hunt:pig + mine:descend available -> no cow!), nearestTierUpgrade surfaces iron_pickaxe!
+            var leatherGoal=pickIdx.nearestUpgrade(2,snapBag,Set.of(),snapAllowed);
+            var tierFallback=pickIdx.nearestTierUpgrade(2,snapBag,Set.of(),snapAllowed);
+            assert leatherGoal!=null && "leather_boots".equals(leatherGoal.output());
+            assert tierFallback!=null && "iron_pickaxe".equals(tierFallback.output())
+                : "nearestTierUpgrade must surface iron_pickaxe even with 0 ingots held";
+            assert pickIdx.matchingHunts(leatherGoal.deficits().keySet(),snapAllowed,Map.of()).isEmpty()
+                : "hunt:pig must NOT satisfy leather deficit";
+            // And when leather_boots IS active with prereqs=["hunt:cow"], hunt:pig is neither relevant nor boosted!
+            modBook.progress.syncObjective("upgrade:leather_boots","Upgrade to leather_boots","leather_boots crafted",
+                2,4,0,20,0,38,List.of("hunt","explore"),"hunt:cow",List.of("hunt:cow"),"craft:leather_boots",false);
+            assert !ProjectProgress.isRelevantAction(modBook.progress.activeObjective,"hunt:pig",List.of("hunt","explore"))
+                : "hunt:pig must be rejected as irrelevant for upgrade:leather_boots";
+            var pigCheckAvail=new ArrayList<>(List.of("hunt:pig","mine:descend","move:explore"));
+            var pigCheckAdv=new ProjectAdvisor(modBook,new ProjectAdvisor.Situation(new ExperienceBook.Point("minecraft:overworld",0,81,0),
+                38,20,18,2,2,0,true,false,10,0,false,false),pigCheckAvail);
+            pigCheckAdv.mining(pickIdx,snapBag,100,false);
+            pigCheckAdv.applyObjective();
+            pigCheckAdv.plan("rxdr",false);
+            assert pigCheckAvail.getFirst().equals("mine:descend")
+                : "On 06:59 snapshot with only hunt:pig and Y=81 + 8 torches, mine:descend must outrank hunt:pig: "+pigCheckAvail;
             System.out.println("Closed-loop objective, respawn guard, and strategy-switch tests passed");
         } finally {
             Files.deleteIfExists(file);

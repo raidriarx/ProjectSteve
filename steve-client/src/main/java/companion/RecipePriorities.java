@@ -55,6 +55,61 @@ final class RecipePriorities {
         }
         return new Need(r.output,r.tier,r.armor,held,r.slots.size()-held,used,shortfall,r.table);
     }
+    private static final Map<String,Set<String>> BASE_PRODUCERS=Map.ofEntries(
+        Map.entry("leather",Set.of("cow","mooshroom","hoglin","horse","donkey","mule","llama","trader_llama")),
+        Map.entry("feather",Set.of("chicken","parrot")),
+        Map.entry("string",Set.of("spider","cave_spider","strider")),
+        Map.entry("bone",Set.of("skeleton","stray","wither_skeleton")),
+        Map.entry("slime_ball",Set.of("slime")),
+        Map.entry("ender_pearl",Set.of("enderman")),
+        Map.entry("blaze_rod",Set.of("blaze")),
+        Map.entry("gunpowder",Set.of("creeper","ghast","witch")),
+        Map.entry("phantom_membrane",Set.of("phantom")),
+        Map.entry("ink_sac",Set.of("squid")),
+        Map.entry("glow_ink_sac",Set.of("glow_squid")),
+        Map.entry("rabbit_hide",Set.of("rabbit"))
+    );
+
+    /** Returns true iff huntAction (e.g. "hunt:cow") is a known or observed drop producer for at least one needed item. */
+    boolean isProducerFor(String huntAction,Collection<String> neededItems,Map<String,Set<String>> observedDrops) {
+        if(huntAction==null || !huntAction.startsWith("hunt:") || neededItems==null || neededItems.isEmpty()) return false;
+        String species=huntAction.substring(5).toLowerCase(Locale.ROOT);
+        var observed=observedDrops==null?Set.<String>of():observedDrops.getOrDefault(species,Set.of());
+        for(String item:neededItems) {
+            if(observed.contains(item)) return true;
+            if(item.endsWith("_wool") && "sheep".equals(species)) return true;
+            if(BASE_PRODUCERS.getOrDefault(item,Set.of()).contains(species)) return true;
+        }
+        return false;
+    }
+
+    /** Filters available hunt:* actions down to species known/observed to drop at least one needed item. */
+    List<String> matchingHunts(Collection<String> neededItems,List<String> available,Map<String,Set<String>> observedDrops) {
+        var matched=new ArrayList<String>();
+        if(available==null || neededItems==null || neededItems.isEmpty()) return matched;
+        for(String a:available) {
+            if(isProducerFor(a,neededItems,observedDrops)) matched.add(a);
+        }
+        return matched;
+    }
+
+    /** Returns the cheapest next harvest-tier pickaxe upgrade (even before the first ingot is held!) so blocked side-grades never stall progression. */
+    Need nearestTierUpgrade(int tier,Map<String,Integer> bag,Set<String> dominated,List<String> available) {
+        Need best=null;
+        int bestTier=Integer.MAX_VALUE;
+        int bestMissing=Integer.MAX_VALUE;
+        for(var recipe:gear) {
+            if(recipe.tier<=tier || dominated.contains(recipe.output)) continue;
+            var n=estimate(recipe,bag);
+            if(recipe.tier<bestTier || (recipe.tier==bestTier && n.missing<bestMissing)) {
+                bestTier=recipe.tier;
+                bestMissing=n.missing;
+                best=n;
+            }
+        }
+        return best;
+    }
+
     Need nearestUpgrade(int tier,Map<String,Integer> bag,Set<String> dominated,List<String> available) {
         Need best=null;
         int score=Integer.MIN_VALUE;
