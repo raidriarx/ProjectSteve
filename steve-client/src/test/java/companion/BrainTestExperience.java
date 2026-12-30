@@ -1140,6 +1140,29 @@ final class BrainTestExperience {
             sameVisitAdv.plan("rxdr",false);
             assert sameVisitAvail.getFirst().equals("craft:iron_pickaxe")
                 : "After bread eaten at same table, craft:iron_pickaxe must rank #1: "+sameVisitAvail;
+
+            // 26. Gate 3 Tier-3 (iron_pickaxe) deep mining guidance for iron armor + diamonds (Y 16..-54):
+            var t3Idx=new RecipePriorities();
+            t3Idx.add(new RecipePriorities.Recipe("diamond_pickaxe",List.of(
+                List.of("diamond"),List.of("diamond"),List.of("diamond"),List.of("stick"),List.of("stick")),4,0,true));
+            var t3Bag=Map.of("torch",16,"stick",4);
+            var t3Book=new ExperienceBook();
+            // Surface Y=63 with iron_pickaxe (tier 3), armor=1, healthy & provisioned -> recommends mine:descend for iron armor & diamonds!
+            var t3SurfAvail=new ArrayList<>(List.of("move:explore","mine:descend","gather:logs"));
+            var t3SurfAdv=new ProjectAdvisor(t3Book,new ProjectAdvisor.Situation(new ExperienceBook.Point("minecraft:overworld",0,63,0),
+                77,20,18,3,3,1,true,false,10,0,false,false),t3SurfAvail);
+            t3SurfAdv.mining(t3Idx,t3Bag,250,false);
+            var t3SurfRep=t3SurfAdv.plan("rxdr",false);
+            assert t3SurfAvail.getFirst().equals("mine:descend") && String.valueOf(t3SurfRep.get("mining")).contains("iron armor")
+                : "Tier 3 pick on surface when provisioned must recommend mine:descend for iron armor & diamonds: "+t3SurfAvail;
+            // Deep diamond layer Y=-52 with exposed diamond_ore -> gather:diamond_ore ranks #1, mine:branch active!
+            var t3DeepAvail=new ArrayList<>(List.of("mine:descend","mine:branch","gather:diamond_ore","mine:surface"));
+            var t3DeepAdv=new ProjectAdvisor(t3Book,new ProjectAdvisor.Situation(new ExperienceBook.Point("minecraft:overworld",0,-52,0),
+                77,20,18,3,3,12,true,false,10,0,false,false),t3DeepAvail);
+            t3DeepAdv.mining(t3Idx,t3Bag,200,true);
+            t3DeepAdv.plan("rxdr",false);
+            assert t3DeepAvail.getFirst().equals("gather:diamond_ore") && t3DeepAvail.indexOf("mine:branch")<t3DeepAvail.indexOf("mine:descend")
+                : "At Y=-52 with tier 3 pick, gather:diamond_ore must rank #1 and mine:branch beat mine:descend: "+t3DeepAvail;
             System.out.println("Closed-loop objective, respawn guard, and strategy-switch tests passed");
         } finally {
             Files.deleteIfExists(file);

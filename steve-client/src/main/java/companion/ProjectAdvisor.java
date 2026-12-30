@@ -464,9 +464,49 @@ final class ProjectAdvisor {
         if(s.armor<8 && !s.shield && (s.tier>=3 || bag.getOrDefault("iron_ingot",0)>=4))
             offer("craft:shield",78,"basic defense");
     }
-    // Use the live pick recipe as the trigger. Depth is a search heuristic, not an ore sighting.
+    // Use live pick/armor recipes as the trigger across ALL harvest tiers (tier 2 -> iron; tier >= 3 -> iron armor & diamonds/modded tiers!).
     void mining(RecipePriorities index,Map<String,Integer> bag,int durability,boolean underground) {
-        if(s.addressed || s.tier!=2 || !s.here.dimension().equals("minecraft:overworld")) return;
+        if(s.addressed || s.tier<2 || !s.here.dimension().equals("minecraft:overworld")) return;
+        if(s.tier>=3) {
+            boolean needArmor=s.armor<12;
+            var nextPick=index.nearestTierUpgrade(s.tier,bag,Set.of(),allowed);
+            if(!needArmor && nextPick==null) return;
+            if(nextPick!=null && nextPick.missing()==0) {
+                String next=index.next(nextPick.output(),bag,allowed);
+                if(next!=null) offer(next,108,"finish "+nextPick.output()+" before mining deeper");
+                return;
+            }
+            // If carrying raw iron/ores that can smelt into iron armor right now, process/surface cleanly.
+            int rawIron=bag.getOrDefault("raw_iron",0)+bag.getOrDefault("iron_ore",0)+bag.getOrDefault("deepslate_iron_ore",0);
+            int ironHeld=bag.getOrDefault("iron_ingot",0);
+            if(needArmor && (ironHeld>=4 || rawIron>=5)) {
+                report.put("mining","Carried iron ready for armor ("+ironHeld+" ingots, "+rawIron+" raw). Smelt & craft armor before deeper trips.");
+                if(underground && allowed.contains("mine:surface") && !allowed.contains("smelt:raw_iron"))
+                    offer("mine:surface",101,"return with iron for armor");
+                return;
+            }
+            if(s.hp<15 || s.food<14 || s.meals<2 || durability<48 || bag.getOrDefault("torch",0)<4) {
+                String gap=s.hp<15?"recover health":s.food<14 || s.meals<2?"eat and pack two safe meals":
+                    durability<48?"replace worn pick":"prepare torches";
+                report.put("mining","Before a deep trip (tier "+s.tier+"): "+gap);
+                if(underground) offer("mine:surface",99,"resupply before going deeper");
+                if(durability<48 && allowed.contains("craft:iron_pickaxe")) offer("craft:iron_pickaxe",94,"replace worn iron pick");
+                if(bag.getOrDefault("torch",0)<4) offer("craft:torch",92,"light the deep mine");
+                return;
+            }
+            if(s.night && !underground) return;
+            String targetDesc=needArmor && nextPick!=null?"iron armor & "+nextPick.output():(needArmor?"iron armor":nextPick.output());
+            report.put("mining","Tier "+s.tier+" pick ready (Y="+s.here.y()+", armor="+s.armor+"). Mine for "+targetDesc+
+                ": descend toward Y 16..-54 for iron & diamonds, mining exposed veins inline.");
+            offer("gather:diamond_ore",110,"diamonds for upgrade");
+            offer("gather:iron_ore",needArmor?108:102,"iron for armor & gear");
+            offer("mine:vein",106,"work exposed ore vein before tunneling");
+            int targetLayer=needArmor && s.armor<6?16:-50;
+            if(s.here.y()>targetLayer) offer("mine:descend",100,"descend toward Y="+targetLayer+" for "+targetDesc);
+            else if(s.here.y()>=-58) offer("mine:branch",100,"branch mine at Y="+s.here.y()+" for "+targetDesc);
+            else offer("mine:surface",94,"return toward ore layers");
+            return;
+        }
         var route=index.recipes.getOrDefault("iron_pickaxe",List.of()).stream()
             .filter(r->r.tier()>s.tier && r.slots().stream().anyMatch(slot->slot.equals(List.of("iron_ingot"))))
             .map(r->index.estimate(r,bag)).min(Comparator.comparingInt(RecipePriorities.Need::missing)).orElse(null);
