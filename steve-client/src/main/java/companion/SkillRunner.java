@@ -191,10 +191,11 @@ final class SkillRunner {
                 if(ctx.hasWithdrawableInChest()) choices.add("store:withdraw");
             }
 
-            // 5. Live gatherable blocks (all vanilla + modded ores, logs, stone — tool-tier checked!)
-            boolean gatherPaused=failures.getOrDefault("gather",0)>=2 && isCoolingDown("gather");
+            // 5. Live gatherable blocks (all vanilla + modded ores, logs, stone — tool-tier checked; skip while swimming in open water!)
+            boolean inOpenWater=p!=null && w!=null && (p.isTouchingWater() || !w.getFluidState(p.getBlockPos()).isEmpty()) && !ctx.isTrulyUnderground();
+            boolean gatherPaused=inOpenWater || (failures.getOrDefault("gather",0)>=2 && isCoolingDown("gather"));
             var gatherable=gatherPaused?List.<String>of():ctx.scanGatherableResources(44);
-            boolean needStone=ctx.hasPickaxe() && ctx.count(Items.COBBLESTONE)<12;
+            boolean needStone=!inOpenWater && ctx.hasPickaxe() && ctx.count(Items.COBBLESTONE)<12;
             String source=ActionHistory.stoneSource(needStone,gatherable.contains("stone"),
                 isCoolingDown("gather:stone") || loopWatch.isBanned(seconds,"gather:stone") || loopWatch.isBanned(seconds,"gather"),
                 isCoolingDown("mine:stone") || isCoolingDown("mine"));
@@ -209,7 +210,7 @@ final class SkillRunner {
             int pickTier=ctx.bestPickaxeTier();
             if(pickTier>0) {
                 if(trulyUnderground && WorldSkills.MineSkill.findNearbyOre(ctx,12)!=null) choices.add("mine:vein");
-                if(p!=null && p.getBlockY()>-54 && (pickTier>=2 || ctx.count(Items.COBBLESTONE)<3)) choices.add("mine:descend");
+                if(!inOpenWater && p!=null && p.getBlockY()>-54 && (pickTier>=2 || ctx.count(Items.COBBLESTONE)<3)) choices.add("mine:descend");
                 if(trulyUnderground && pickTier>=2) choices.add("mine:branch");
             }
             if(trulyUnderground && !(p!=null && w!=null && p.isTouchingWater() && w.isSkyVisible(p.getBlockPos())) && !isCoolingDown("mine"))
@@ -229,9 +230,11 @@ final class SkillRunner {
             var craftables=RecipeEngine.craftableNow(ctx.c,ctx.hasLocalWorkbench(),nearTable,nearFurnace,nearBed,nearChest,6,craftBoost);
             for(var item:craftables) if(!item.equals("composter") || compostStep.equals("craft:composter")) choices.add("craft:"+item);
 
-            // 8. Placeable utility blocks in bag
-            for(var item:RecipeEngine.placeableUtilityInBag(ctx.c,nearTable,nearFurnace,nearBed,nearChest))
-                if(!item.equals("composter") || compostStep.equals("place:composter")) choices.add("place:"+item);
+            // 8. Placeable utility blocks in bag (only on dry land, never while floating in open water!)
+            if(!inOpenWater) {
+                for(var item:RecipeEngine.placeableUtilityInBag(ctx.c,nearTable,nearFurnace,nearBed,nearChest))
+                    if(!item.equals("composter") || compostStep.equals("place:composter")) choices.add("place:"+item);
+            }
 
             // 9. Universal Furnace smelting & collection (FuelRegistry gated; skip new loads while furnace is busy!)
             if(ctx.hasLocalFurnace()) {
@@ -246,7 +249,7 @@ final class SkillRunner {
             // 10. Emergency quick shelter ONLY at night/sunset if no nearby home build is underway
             boolean nearActiveBuild=p!=null && ctx.mindset!=null && ctx.mindset.activeBuild!=null &&
                 p.getBlockPos().getSquaredDistance(ctx.mindset.activeBuild.anchorX,ctx.mindset.activeBuild.anchorY,ctx.mindset.activeBuild.anchorZ)<=48*48;
-            if(sky && nightOrSunset && !isCoolingDown("shelter") && ctx.count(Items.COBBLESTONE)>=16 && !ctx.hasLocalShelter() && !nearActiveBuild)
+            if(!inOpenWater && sky && nightOrSunset && !isCoolingDown("shelter") && ctx.count(Items.COBBLESTONE)>=16 && !ctx.hasLocalShelter() && !nearActiveBuild)
                 choices.add("shelter");
         }
 

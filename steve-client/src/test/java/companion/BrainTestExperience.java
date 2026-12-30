@@ -39,6 +39,22 @@ final class BrainTestExperience {
         assert graph.nearestUpgrade(1,Map.of("stick",3),Set.of(),List.of("move:camp"))==null;
         var ingot=List.of("iron_ingot");
         graph.add(new RecipePriorities.Recipe("iron_pickaxe",List.of(ingot,ingot,ingot,sticks,sticks),3,0,true));
+        var matrix=new RecipePriorities();
+        var commonWool=List.of("white_wool");
+        var pearl=List.of("ender_pearl");
+        var cobble=List.of("cobblestone");
+        matrix.stone.add("cobblestone");
+        matrix.add(new RecipePriorities.Recipe("mod:robe_feet",List.of(commonWool,commonWool,pearl,pearl),0,2,true));
+        matrix.add(new RecipePriorities.Recipe("stone_pickaxe",List.of(cobble,cobble,cobble,sticks,sticks),2,0,true));
+        var starterBag=Map.of("white_wool",1,"stick",2);
+        assert matrix.nearestUpgrade(1,starterBag,Set.of(),List.of())==null;
+        for(String route:List.of("gather:stone","mine:stone")){
+            var pick=matrix.nearestUpgrade(1,starterBag,Set.of(),List.of(route));
+            assert pick.output().equals("stone_pickaxe") && !pick.reserved().containsKey("white_wool");
+            assert route.equals(matrix.next(pick.output(),starterBag,List.of(route)));
+        }
+        assert matrix.nearestUpgrade(1,Map.of("white_wool",2,"ender_pearl",2),Set.of(),
+            List.of("craft:mod:robe_feet","mine:stone")).output().equals("mod:robe_feet");
         var tools=Map.of("stick",2);
         var ore=List.of("gather:iron_ore","gather:stone");
         assert graph.nearestUpgrade(2,tools,Set.of(),ore).output().equals("iron_pickaxe");

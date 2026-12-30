@@ -392,6 +392,14 @@ public class BrainTest {
         var encOpen=AStar.floodEnclosure(openPlains,new AStar.Cell(0,0,0),180);
         assert !encOpen.bounded() : "Open plains must NOT be marked as a bounded enclosure";
 
+        // LoopWatch: old gather failures must ban gather:stone WITHOUT interrupting a newly started different skill (mine)!
+        var lw=new LoopWatch();
+        lw.recordFailure(100,"gather:stone","occluded");
+        lw.recordFailure(105,"gather:stone","occluded");
+        String mineAlert=lw.check(106,"land","east","mine");
+        assert mineAlert.isEmpty() : "Must NOT interrupt brand-new mine skill for prior gather:stone failures: "+mineAlert;
+        assert lw.isBanned(107,"gather:stone") : "Repeatedly failed gather:stone should still be quietly banned";
+
         Files.delete(file); Files.delete(dir);
     }
 }

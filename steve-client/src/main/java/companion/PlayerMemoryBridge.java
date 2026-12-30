@@ -542,7 +542,7 @@ final class PlayerMemoryBridge {
             boolean producerFailed=book.progress.activeObjective!=null &&
                 ("upgrade:"+goal.output()).equals(book.progress.activeObjective.id) &&
                 (book.progress.activeObjective.failedApproaches.contains("hunt") || book.progress.activeObjective.approachFailures>=1);
-            boolean miningReady=allowed.stream().anyMatch(a->a.equals("mine:descend") || a.equals("mine:branch") ||
+            boolean miningReady=allowed.stream().anyMatch(a->a.equals("mine:stone") || a.equals("gather:stone") || a.equals("mine:descend") || a.equals("mine:branch") ||
                 a.equals("mine:vein") || a.startsWith("gather:") && a.endsWith("_ore") || a.equals("craft:torch") ||
                 a.equals("gather:coal_ore") || a.startsWith("smelt:"));
             if((matchingProducers.isEmpty() || producerFailed) && miningReady) {

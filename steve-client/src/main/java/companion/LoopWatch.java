@@ -21,6 +21,8 @@ final class LoopWatch {
     private int lastAlertSec=-100;
     private int lastMacroSampleSec=-100;
     private int lastMacroAlertSec=-180;
+    private int lastActionChangeSec=-100;
+    private String lastTrackedSkill="";
     String activeAlert="";
     String bannedAction="";
     int bannedUntilSec=-1;
@@ -88,6 +90,11 @@ final class LoopWatch {
      */
     String check(int sec,String terrain,String campDir,String activeSkill) {
         prune(sec);
+        String curSkill=activeSkill==null?"":activeSkill;
+        if(!curSkill.equals(lastTrackedSkill)) {
+            lastTrackedSkill=curSkill;
+            lastActionChangeSec=sec;
+        }
         if(sec-lastAlertSec<20) return "";
 
         // 1. Adrift in open water for >14s without already swimming toward land.
@@ -105,11 +112,21 @@ final class LoopWatch {
         }
         for(var entry:failCounts.entrySet()) {
             if(entry.getValue()>=2) {
-                lastAlertSec=sec;
-                bannedAction=entry.getKey();
+                String failed=entry.getKey();
+                String failedVerb=failed.contains(":")?failed.substring(0,failed.indexOf(':')):failed;
+                boolean switchingAway=!curSkill.isEmpty() && !"idle".equals(curSkill) &&
+                    !curSkill.equals(failed) && !curSkill.equals(failedVerb);
+                // Always ban the repeated failing action, but NEVER interrupt a brand-new DIFFERENT skill
+                // that the bot already switched to (e.g. mine:stone after gather:stone failed)!
+                bannedAction=failed;
                 bannedUntilSec=sec+50;
-                activeAlert="REPEATED_FAILURE: '"+entry.getKey()+"' failed "+entry.getValue()+
-                    " times in 45s (terrain="+terrain+", camp="+campDir+"). Do NOT pick '"+entry.getKey()+
+                if(switchingAway) {
+                    events.removeIf(e->"fail".equals(e.kind) && failed.equals(e.action));
+                    continue;
+                }
+                lastAlertSec=sec;
+                activeAlert="REPEATED_FAILURE: '"+failed+"' failed "+entry.getValue()+
+                    " times in 45s (terrain="+terrain+", camp="+campDir+"). Do NOT pick '"+failed+
                     "'; choose a productive alternative (gather, hunt, craft, place, or move)!";
                 return activeAlert;
             }
@@ -135,8 +152,8 @@ final class LoopWatch {
             }
         }
 
-        // 4. Spatial stall: non-idle for >=18s while trapped inside a 3.5-block box.
-        if(positions.size()>=10) {
+        // 4. Spatial stall: non-idle for >=18s while trapped inside a 3.5-block box (give newly switched skills >=12s grace!).
+        if(positions.size()>=10 && sec-lastActionChangeSec>=12) {
             var newest=positions.peekLast();
             double minX=newest.x, maxX=newest.x, minZ=newest.z, maxZ=newest.z;
             int activeSamples=0;

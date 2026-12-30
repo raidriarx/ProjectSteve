@@ -117,7 +117,10 @@ final class RecipePriorities {
             if(recipe.tier<=tier && recipe.armor==0 || dominated.contains(recipe.output)) continue;
             var n=estimate(recipe,bag);
             boolean now=available.contains("craft:"+n.output);
-            boolean hasMaterial=n.reserved.keySet().stream().anyMatch(id->!id.equals("stick"));
+            // Common bed/handle supplies alone do not justify reserving gear whose
+            // remaining materials have no known source. Ready recipes still compete.
+            boolean hasMaterial=n.missing==0 || n.reserved.keySet().stream().anyMatch(id->
+                !id.equals("stick") && !wool.contains(id) && !id.endsWith("_wool") && !id.endsWith("_planks"));
             boolean smelt=n.deficits.keySet().stream().anyMatch(id->canSmelt(id,available)!=null);
             boolean source=n.deficits.keySet().stream().anyMatch(id->sourceStep(id,bag,available)!=null);
             if(!now && !hasMaterial && !smelt && !source) continue;
@@ -249,6 +252,10 @@ final class RecipePriorities {
     // Walk backwards through the furnace edge even before the first ingot is held.
     // Only use actions exposed by the scanner for this inventory and harvest tier.
     private String sourceStep(String material,Map<String,Integer> bag,List<String> allowed) {
+        if(stone.contains(material)) {
+            if(allowed.contains("gather:stone")) return "gather:stone";
+            if(allowed.contains("mine:stone")) return "mine:stone";
+        }
         var inputs=smeltInputs.getOrDefault(material,List.of());
         if(inputs.isEmpty()) return null;
         if(inputs.stream().anyMatch(id->bag.getOrDefault(id,0)>0)) {

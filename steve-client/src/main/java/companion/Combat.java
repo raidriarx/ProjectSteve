@@ -594,10 +594,9 @@ final class Combat {
             public boolean isClear(int x,int y,int z) { return baseGrid.isClear(x,y,z); }
             public double penalty(int x,int y,int z) {
                 double pen=baseGrid.penalty(x,y,z);
-                if(!startWet) {
-                    var cp=new net.minecraft.util.math.BlockPos(x,y,z);
-                    if(!c.world.getFluidState(cp).isEmpty() || !c.world.getFluidState(cp.down()).isEmpty()) pen+=28.0;
-                }
+                // Always prefer dry ground over water (steers inland whether starting on shore OR already swimming!).
+                var cp=new net.minecraft.util.math.BlockPos(x,y,z);
+                if(!c.world.getFluidState(cp).isEmpty() || !c.world.getFluidState(cp.down()).isEmpty()) pen+=28.0;
                 for(var m:hostiles) {
                     double dx=x-m.getX(), dz=z-m.getZ();
                     double d2=dx*dx+dz*dz;
