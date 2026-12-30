@@ -1343,6 +1343,11 @@ final class BrainTestExperience {
             for(String destination:List.of("farm","bed","camp","furnace","land","death_loot")) {
                 assert !ActionHistory.openEndedTravel(destination);
             }
+            assert ActionHistory.stoneSource(true,true,false,false).equals("gather:stone");
+            assert ActionHistory.stoneSource(true,true,true,false).equals("mine:stone");
+            assert ActionHistory.stoneSource(true,false,false,false).equals("mine:stone");
+            assert ActionHistory.stoneSource(true,true,true,true).isEmpty();
+            assert ActionHistory.stoneSource(false,true,false,false).isEmpty();
             assert ActionHistory.openEndedTravel("explore");
             assert !ActionHistory.verifiedExcursion("explore",0,0);
             assert !ActionHistory.verifiedExcursion("east",0.7,0);

@@ -586,13 +586,18 @@ final class Combat {
         } else {
             baseVec=fleeGoal(p,t.threat(),shelter).subtract(p.getPos());
         }
-        var baseGrid=Walk.worldGrid(c.world,p.isTouchingWater());
+        boolean startWet=p.isTouchingWater();
+        var baseGrid=Walk.worldGrid(c.world,startWet);
         AStar.Grid threatGrid=new AStar.Grid() {
             public boolean isSafe(int x,int y,int z) { return baseGrid.isSafe(x,y,z); }
             public boolean canLand(int x,int y,int z) { return baseGrid.canLand(x,y,z); }
             public boolean isClear(int x,int y,int z) { return baseGrid.isClear(x,y,z); }
             public double penalty(int x,int y,int z) {
                 double pen=baseGrid.penalty(x,y,z);
+                if(!startWet) {
+                    var cp=new net.minecraft.util.math.BlockPos(x,y,z);
+                    if(!c.world.getFluidState(cp).isEmpty() || !c.world.getFluidState(cp.down()).isEmpty()) pen+=28.0;
+                }
                 for(var m:hostiles) {
                     double dx=x-m.getX(), dz=z-m.getZ();
                     double d2=dx*dx+dz*dz;

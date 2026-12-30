@@ -151,6 +151,11 @@ final class SkillContext {
     private static boolean isProtectedStationBlock(BlockState st) {
         var b=st.getBlock();
         boolean moddedEntityStation=b instanceof net.minecraft.block.BlockEntityProvider &&
+            !st.isReplaceable() &&
+            !(b instanceof net.minecraft.block.PlantBlock) &&
+            !(b instanceof net.minecraft.block.LeavesBlock) &&
+            !(b instanceof net.minecraft.block.BrushableBlock) &&
+            !st.isOf(Blocks.BEE_NEST) &&
             !(b instanceof net.minecraft.block.SpawnerBlock) &&
             !(b instanceof net.minecraft.block.SculkCatalystBlock) &&
             !(b instanceof net.minecraft.block.SculkShriekerBlock) &&

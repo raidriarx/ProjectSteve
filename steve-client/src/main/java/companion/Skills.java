@@ -457,7 +457,8 @@ final class Skills {
         public boolean worldModifying() { return true; }
 
         public boolean canRun(SkillContext ctx) {
-            if(!ctx.allowWorldModify) return false;
+            if(!ctx.allowWorldModify || ctx.c.player==null || ctx.c.world==null) return false;
+            if(ctx.c.player.isTouchingWater() || !ctx.c.world.getFluidState(ctx.c.player.getBlockPos()).isEmpty()) return false;
             item=RecipeEngine.resolveItem(ctx.c,query);
             return item instanceof BlockItem && ctx.count(item)>0;
         }

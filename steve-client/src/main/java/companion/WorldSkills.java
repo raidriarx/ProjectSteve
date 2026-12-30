@@ -59,9 +59,12 @@ final class WorldSkills {
             return status;
         }
 
-        /** Checks whether a surface shaft start is safely inland (no water/lava within 7m, no protected station within 2m). */
         /** True when pos has no nearby fluid/lava, is outside protected home/build/station bounds (>=5m from stations), and has a diggable staircase envelope. */
         static boolean isDryInlandStart(SkillContext ctx,BlockPos pos) {
+            return isDryInlandStart(ctx,pos,7);
+        }
+
+        static boolean isDryInlandStart(SkillContext ctx,BlockPos pos,int fluidRadius) {
             var w=ctx.c.world;
             if(w==null || pos==null || ctx.isRejected(pos)) return false;
             if(ctx.isProtected(pos) || ctx.isProtected(pos.down())) return false;
@@ -77,9 +80,10 @@ final class WorldSkills {
                 if(dirClear) { hasOpenDir=true; break; }
             }
             if(!hasOpenDir) return false;
-            for(int dx=-7;dx<=7;dx++) {
-                for(int dz=-7;dz<=7;dz++) {
-                    if(dx*dx+dz*dz>49) continue;
+            int r2=fluidRadius*fluidRadius;
+            for(int dx=-fluidRadius;dx<=fluidRadius;dx++) {
+                for(int dz=-fluidRadius;dz<=fluidRadius;dz++) {
+                    if(dx*dx+dz*dz>r2) continue;
                     for(int dy=-3;dy<=2;dy++) {
                         var q=pos.add(dx,dy,dz);
                         if(!w.isChunkLoaded(q)) continue;
@@ -94,10 +98,14 @@ final class WorldSkills {
 
         /** Finds a dry inland starting spot (reusing dry remembered mineEntrance first, else nearest dry solid hill within 48m). */
         static BlockPos findDryMineSpot(SkillContext ctx,BlockPos origin) {
+            return findDryMineSpot(ctx,origin,7);
+        }
+
+        static BlockPos findDryMineSpot(SkillContext ctx,BlockPos origin,int fluidRadius) {
             var w=ctx.c.world;
             if(w==null) return null;
             if(ctx.mineEntrance!=null && origin.getSquaredDistance(ctx.mineEntrance)<=64*64 &&
-               w.isChunkLoaded(ctx.mineEntrance) && isDryInlandStart(ctx,ctx.mineEntrance)) {
+               w.isChunkLoaded(ctx.mineEntrance) && isDryInlandStart(ctx,ctx.mineEntrance,fluidRadius)) {
                 return ctx.mineEntrance;
             }
             BlockPos best=null;
@@ -112,7 +120,7 @@ final class WorldSkills {
                     if(topY<64 || Math.abs(topY-origin.getY())>18) continue;
                     var q=new BlockPos(x,topY,z);
                     if(!Walk.safe(w,q) || w.getBlockState(q.down()).isIn(BlockTags.LEAVES)) continue;
-                    if(!isDryInlandStart(ctx,q)) continue;
+                    if(!isDryInlandStart(ctx,q,fluidRadius)) continue;
                     double score=Math.sqrt(d2)-(topY-64)*1.5;
                     if(score<bestScore) { bestScore=score; best=q; }
                 }
@@ -178,28 +186,39 @@ final class WorldSkills {
             startTick=ctx.ticks;
             heading=pickDryHeading(ctx,pos,p.getHorizontalFacing());
             if("descend".equals(mode)) {
+                int dryRad=shallowStone?5:7;
                 maxSteps=(shallowStone || ctx.bestPickaxeTier()<2)?12:32;
-                // Clear stale wet or station-crowded mineEntrance so Alden never returns to a flooded/protected spot!
-                if(ctx.mineEntrance!=null && ctx.c.world.isChunkLoaded(ctx.mineEntrance) && !isDryInlandStart(ctx,ctx.mineEntrance)) {
+                // Clear stale wet or station-crowded mineEntrance so Eine never returns to a flooded/protected spot!
+                if(ctx.mineEntrance!=null && ctx.c.world.isChunkLoaded(ctx.mineEntrance) && !isDryInlandStart(ctx,ctx.mineEntrance,dryRad)) {
                     ctx.mineEntrance=null;
                     ctx.b.memory.remove("mine");
                 }
-                // Check !isTrulyUnderground() (NOT merely isSkyVisible!) so standing under birch trees next to stations relocates outside the protected base!
+                // Check !isTrulyUnderground() (NOT merely isSkyVisible!) so standing under trees next to stations relocates outside the protected base!
                 if(!ctx.isTrulyUnderground()) {
-                    if(isDryInlandStart(ctx,pos)) {
+                    if(isDryInlandStart(ctx,pos,dryRad)) {
                         if(ctx.mineEntrance==null || pos.getSquaredDistance(ctx.mineEntrance)>96*96) {
                             ctx.mineEntrance=pos;
                             ctx.b.memory.setProperty("mine",pos.toShortString());
                             ctx.b.remember("Started a dry inland mine shaft at "+pos.toShortString()+".");
                         }
                     } else {
-                        // Never start digging inside protected base footprint or near water: walk to a clean dry spot outside protected bounds first!
-                        dryStartTarget=findDryMineSpot(ctx,pos);
-                        if(dryStartTarget!=null) {
-                            boolean planned=ctx.nav.plan(ctx.c.world,pos,q->q.getSquaredDistance(dryStartTarget)<=4,dryStartTarget,3500,56);
-                            if(!planned) dryStartTarget=null;
+                        // Never start digging inside protected base footprint or near water: plan to an EXACT verified dry tile!
+                        dryStartTarget=findDryMineSpot(ctx,pos,dryRad);
+                        if(dryStartTarget==null) {
+                            failReason="no_dry_site";
+                        } else {
+                            final BlockPos targetHint=dryStartTarget;
+                            boolean planned=ctx.nav.plan(ctx.c.world,pos,
+                                q->q.getSquaredDistance(targetHint)<=16 && isDryInlandStart(ctx,q,dryRad),targetHint,4000,64);
+                            BlockPos endCell=planned?ctx.nav.route.peekLast():null;
+                            if(!planned || endCell==null || !isDryInlandStart(ctx,endCell,dryRad)) {
+                                ctx.nav.clear();
+                                dryStartTarget=null;
+                                failReason="unreachable_dry_site";
+                            } else {
+                                dryStartTarget=endCell;
+                            }
                         }
-                        if(dryStartTarget==null) failReason="near_water";
                     }
                 }
                 ctx.deliberateUnderground=true;
@@ -406,17 +425,18 @@ final class WorldSkills {
 
             if(!ctx.hasPickaxe()) return finishMine(ctx,stepsDone>0?Status.SUCCEEDED:Status.FAILED,"no_pickaxe");
 
-            // If descending from near shoreline/water, walk to the dry inland shaft entrance before digging!
-            if("descend".equals(mode) && "near_water".equals(failReason)) {
-                return finishMine(ctx,Status.FAILED,"near_water");
+            // If descending from near shoreline/water, walk to the verified dry inland shaft entrance before digging!
+            if("descend".equals(mode) && !failReason.isEmpty()) {
+                return finishMine(ctx,Status.FAILED,failReason);
             }
             if(dryStartTarget!=null) {
+                int dryRad=shallowStone?5:7;
                 if(ctx.nav.active()) {
                     ctx.label("Moving to dry mine entrance  |  "+ctx.nav.remaining()+" steps");
                     if(ctx.nav.follow(ctx.c,true)==Walk.Navigator.StepResult.STUCK) {
                         ctx.nav.clear();
                         dryStartTarget=null;
-                        if(!isDryInlandStart(ctx,pos)) return finishMine(ctx,Status.FAILED,"near_water");
+                        if(!isDryInlandStart(ctx,pos,dryRad)) return finishMine(ctx,Status.FAILED,"unreachable_dry_site");
                     } else {
                         return Status.RUNNING;
                     }
@@ -426,12 +446,13 @@ final class WorldSkills {
                 bestY=pos.getY();
                 lastStepPos=pos;
                 heading=pickDryHeading(ctx,pos,p.getHorizontalFacing());
-                if(isDryInlandStart(ctx,pos)) {
+                if(isDryInlandStart(ctx,pos,dryRad)) {
                     ctx.mineEntrance=pos;
                     ctx.b.memory.setProperty("mine",pos.toShortString());
                     ctx.b.remember("Started a dry inland mine shaft at "+pos.toShortString()+".");
                 } else {
-                    return finishMine(ctx,Status.FAILED,"near_water");
+                    ctx.reject(pos);
+                    return finishMine(ctx,Status.FAILED,"rejected_landing");
                 }
             }
 
@@ -642,11 +663,20 @@ final class WorldSkills {
                             // Reject this protected start spot and relocate to a clean dry approach outside base footprint before failing!
                             ctx.reject(pos);
                             if("descend".equals(mode) && !ctx.isTrulyUnderground() && !relocatedFromProtected) {
+                                int dryRad=shallowStone?5:7;
                                 relocatedFromProtected=true;
-                                dryStartTarget=findDryMineSpot(ctx,pos);
-                                if(dryStartTarget!=null && ctx.nav.plan(w,pos,cell->cell.getSquaredDistance(dryStartTarget)<=4,dryStartTarget,3500,56)) {
-                                    replans=0;
-                                    return Status.RUNNING;
+                                dryStartTarget=findDryMineSpot(ctx,pos,dryRad);
+                                if(dryStartTarget!=null) {
+                                    final BlockPos targetHint=dryStartTarget;
+                                    boolean planned=ctx.nav.plan(w,pos,
+                                        cell->cell.getSquaredDistance(targetHint)<=16 && isDryInlandStart(ctx,cell,dryRad),targetHint,4000,64);
+                                    BlockPos endCell=planned?ctx.nav.route.peekLast():null;
+                                    if(planned && endCell!=null && isDryInlandStart(ctx,endCell,dryRad)) {
+                                        dryStartTarget=endCell;
+                                        replans=0;
+                                        return Status.RUNNING;
+                                    }
+                                    ctx.nav.clear();
                                 }
                                 dryStartTarget=null;
                             }

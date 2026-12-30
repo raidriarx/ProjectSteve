@@ -192,12 +192,16 @@ final class SkillRunner {
             }
 
             // 5. Live gatherable blocks (all vanilla + modded ores, logs, stone — tool-tier checked!)
-            if(!(failures.getOrDefault("gather",0)>=2 && isCoolingDown("gather"))) {
-                var gatherable=ctx.scanGatherableResources(44);
-                if(gatherable.contains("stone") && ctx.hasPickaxe() && ctx.count(Items.COBBLESTONE)<12) choices.add("gather:stone");
-                else if(!gatherable.contains("stone") && ctx.hasPickaxe() && ctx.count(Items.COBBLESTONE)<12 && !(failures.getOrDefault("mine",0)>=2 && isCoolingDown("mine")))
-                    choices.add("mine:stone");
-                for(int i=0;i<Math.min(4,gatherable.size());i++) choices.add("gather:"+gatherable.get(i));
+            boolean gatherPaused=failures.getOrDefault("gather",0)>=2 && isCoolingDown("gather");
+            var gatherable=gatherPaused?List.<String>of():ctx.scanGatherableResources(44);
+            boolean needStone=ctx.hasPickaxe() && ctx.count(Items.COBBLESTONE)<12;
+            String source=ActionHistory.stoneSource(needStone,gatherable.contains("stone"),
+                isCoolingDown("gather:stone") || loopWatch.isBanned(seconds,"gather:stone") || loopWatch.isBanned(seconds,"gather"),
+                isCoolingDown("mine:stone") || isCoolingDown("mine"));
+            if(!source.isEmpty()) choices.add(source);
+            for(int i=0;i<Math.min(4,gatherable.size());i++) {
+                String resource=gatherable.get(i);
+                if(!resource.equals("stone") || !needStone) choices.add("gather:"+resource);
             }
 
             // 6. Universal underground mining affordances (genuinely underground — NEVER fire mine:surface under birch canopies at Y=74!)
@@ -354,6 +358,7 @@ final class SkillRunner {
         // Never wipe & restart an already-running identical skill (even on loopAlert override: restarting resets heading/replans/activeBreak!).
         if(active!=null && label.equals(activeKey)) return true;
         if(!candidate.canRun(ctx)) {
+            if("gather:stone".equals(label) || "mine:stone".equals(label)) cooldownUntil.put(label,ctx.ticks+500);
             String reason=explainCannotRun(action,target);
             lastOutcome=label+" -> FAIL:"+reason;
             recordTrace(lastOutcome);
@@ -541,6 +546,8 @@ final class SkillRunner {
             ctx.waitUntil=ctx.ticks+12;
         } else if(status==Skill.Status.FAILED) {
             String failedId=active.id();
+            if("gather:stone".equals(activeKey) || "mine:stone".equals(activeKey))
+                cooldownUntil.put(activeKey,ctx.ticks+900);
             String failedProj=active.project().toLowerCase(Locale.ROOT);
             String reason=active.failureReason();
             String failDetail=(reason==null || reason.isBlank())?failedProj:(failedProj+" ("+reason+")");

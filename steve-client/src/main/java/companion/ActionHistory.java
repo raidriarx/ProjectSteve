@@ -72,6 +72,12 @@ final class ActionHistory {
     }
 
     // Only a scouting trip can finish without arriving at a specific destination.
+    static String stoneSource(boolean needed,boolean visible,boolean surfaceBlocked,boolean quarryBlocked) {
+        if(!needed) return "";
+        if(visible && !surfaceBlocked) return "gather:stone";
+        return quarryBlocked?"":"mine:stone";
+    }
+
     static boolean verifiedExcursion(String target,double dx,double dz) {
         return openEndedTravel(target) && dx*dx+dz*dz>=100;
     }
