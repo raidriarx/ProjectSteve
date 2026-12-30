@@ -6,6 +6,31 @@ import java.util.*;
  * A hint describes one recipe batch; it never grants a craft or bypasses live feasibility checks. */
 final class RecipePriorities {
     record Recipe(String output,List<List<String>> slots,int tier,int armor,boolean table) {}
+    // Allocate exact items first, then spend each compatible substitute at most once.
+    static <T> Map<T,Integer> buildDeficits(Map<T,Integer> required,Map<T,Integer> inventory,
+                                            java.util.function.BiPredicate<T,T> matches) {
+        var left=new LinkedHashMap<>(inventory);
+        var missing=new LinkedHashMap<T,Integer>();
+        required.forEach((item,amount)->{
+            int have=left.getOrDefault(item,0);
+            int used=Math.min(have,amount);
+            left.put(item,have-used);
+            if(amount>used) missing.put(item,amount-used);
+        });
+        missing.replaceAll((item,amount)->{
+            for(var entry:left.entrySet()){
+                if(amount==0) break;
+                if(entry.getValue()<=0 || !matches.test(item,entry.getKey())) continue;
+                int used=Math.min(amount,entry.getValue());
+                entry.setValue(entry.getValue()-used);
+                amount-=used;
+            }
+            return amount;
+        });
+        missing.values().removeIf(n->n==0);
+        return missing;
+    }
+
     record Conversion(String input,String output,int yield) {}
     final List<Conversion> boards=new ArrayList<>();
     record Batch(Conversion recipe,int held,int batches,int deficit) {

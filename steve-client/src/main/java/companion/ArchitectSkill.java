@@ -386,6 +386,7 @@ final class ArchitectSkill implements Skill {
         if(k.equals("log") || k.equals("logs") || k.equals("wood_log") || k.equals("pillar")) return Items.OAK_LOG;
         if(k.equals("door") || k.equals("wooden_door")) return Items.OAK_DOOR;
         if(k.equals("bed")) return Items.WHITE_BED;
+        if(k.equals("gate") || k.equals("fence_gate") || k.equals("wooden_fence_gate")) return Items.OAK_FENCE_GATE;
         if(k.equals("fence") || k.equals("wooden_fence")) return Items.OAK_FENCE;
         if(k.equals("stone_brick")) return Items.STONE_BRICKS;
         if(k.equals("cobble")) return Items.COBBLESTONE;
@@ -421,7 +422,7 @@ final class ArchitectSkill implements Skill {
         }
         int total=0, done=0;
         boolean canAct=false;
-        var needed=new LinkedHashMap<String,Integer>();
+        var needed=new LinkedHashMap<Item,Integer>();
         for(int dy=0;dy<bp.layers.size();dy++) {
             var rows=bp.layers.get(dy);
             for(int dz=0;dz<rows.size();dz++) {
@@ -446,8 +447,7 @@ final class ArchitectSkill implements Skill {
                     if(matchesDesiredBlock(st,item)) {
                         done++;
                     } else {
-                        String key=Registries.ITEM.getId(item).getPath();
-                        needed.merge(key,1,Integer::sum);
+                        needed.merge(item,1,Integer::sum);
                         if(!canAct && findInventoryBlockItem(ctx,item)!=null && findSupportFace(w,q)!=null) canAct=true;
                     }
                 }
@@ -458,14 +458,16 @@ final class ArchitectSkill implements Skill {
         for(var s:ctx.c.player.getInventory().main) if(s.isIn(ItemTags.LOGS)) logsInBag+=s.getCount();
         var missing=new LinkedHashMap<String,Integer>();
         boolean needsPlanks=false;
-        for(var e:needed.entrySet()) {
-            Item item=RecipeEngine.resolveItem(ctx.c,e.getKey());
-            int have=countMatchingInBag(ctx,item);
-            int deficit=e.getValue()-have;
-            if(deficit>0) {
-                missing.put(e.getKey(),deficit);
-                if(item!=null && new ItemStack(item).isIn(ItemTags.PLANKS)) needsPlanks=true;
-            }
+        var stock=new LinkedHashMap<Item,Integer>();
+        for(var stack:ctx.c.player.getInventory().main)
+            if(!stack.isEmpty() && stack.getItem() instanceof BlockItem)
+                stock.merge(stack.getItem(),stack.getCount(),Integer::sum);
+        var deficits=RecipePriorities.buildDeficits(needed,stock,ArchitectSkill::compatibleItem);
+        for(var e:deficits.entrySet()) {
+            var item=e.getKey();
+            var id=Registries.ITEM.getId(item);
+            missing.put(id.getNamespace().equals("minecraft")?id.getPath():id.toString(),e.getValue());
+            if(new ItemStack(item).isIn(ItemTags.PLANKS)) needsPlanks=true;
         }
         String craftNote=(needsPlanks && logsInBag>0)?(logsInBag+" logs in bag = "+(logsInBag*4)+" planks (craft planks in-place!)"):"";
         return new BuildReport(done,total,Math.max(0,total-done),canAct,missing,craftNote);
@@ -518,6 +520,7 @@ final class ArchitectSkill implements Skill {
         if(ds.isIn(ItemTags.PLANKS) && st.isIn(BlockTags.PLANKS)) return true;
         if(ds.isIn(ItemTags.LOGS) && st.isIn(BlockTags.LOGS)) return true;
         if(ds.isIn(ItemTags.DOORS) && st.isIn(BlockTags.DOORS)) return true;
+        if(ds.isIn(ItemTags.FENCE_GATES)) return st.isIn(BlockTags.FENCE_GATES);
         if(ds.isIn(ItemTags.FENCES) && st.isIn(BlockTags.FENCES)) return true;
         if(ds.isIn(ItemTags.BEDS) && st.isIn(BlockTags.BEDS)) return true;
         if(ds.isIn(ItemTags.STAIRS) && st.isIn(BlockTags.STAIRS)) return true;
@@ -526,38 +529,16 @@ final class ArchitectSkill implements Skill {
         return false;
     }
 
+    private static boolean compatibleItem(Item desired,Item candidate) {
+        return candidate instanceof BlockItem block && matchesDesiredBlock(block.getBlock().getDefaultState(),desired);
+    }
+
     static Item findInventoryBlockItem(SkillContext ctx,Item desired) {
         if(ctx==null || desired==null) return null;
         if(ctx.count(desired)>0) return desired;
-        var ds=new ItemStack(desired);
-        for(var s:ctx.c.player.getInventory().main) {
-            if(s.isEmpty() || !(s.getItem() instanceof BlockItem)) continue;
-            if(ds.isIn(ItemTags.PLANKS) && s.isIn(ItemTags.PLANKS)) return s.getItem();
-            if(ds.isIn(ItemTags.LOGS) && s.isIn(ItemTags.LOGS)) return s.getItem();
-            if(ds.isIn(ItemTags.DOORS) && s.isIn(ItemTags.DOORS)) return s.getItem();
-            if(ds.isIn(ItemTags.FENCES) && s.isIn(ItemTags.FENCES)) return s.getItem();
-            if(ds.isIn(ItemTags.BEDS) && s.isIn(ItemTags.BEDS)) return s.getItem();
-            if(ds.isIn(ItemTags.STAIRS) && s.isIn(ItemTags.STAIRS)) return s.getItem();
-            if(ds.isIn(ItemTags.SLABS) && s.isIn(ItemTags.SLABS)) return s.getItem();
-            if(desired==Items.COBBLESTONE && s.isOf(Items.COBBLED_DEEPSLATE)) return s.getItem();
-        }
+        for(var stack:ctx.c.player.getInventory().main)
+            if(!stack.isEmpty() && compatibleItem(desired,stack.getItem())) return stack.getItem();
         return null;
-    }
-
-    private static int countMatchingInBag(SkillContext ctx,Item desired) {
-        if(ctx==null || desired==null) return 0;
-        int total=ctx.count(desired);
-        if(total>0) return total;
-        var ds=new ItemStack(desired);
-        for(var s:ctx.c.player.getInventory().main) {
-            if(s.isEmpty()) continue;
-            if((ds.isIn(ItemTags.PLANKS) && s.isIn(ItemTags.PLANKS)) ||
-               (ds.isIn(ItemTags.LOGS) && s.isIn(ItemTags.LOGS)) ||
-               (ds.isIn(ItemTags.DOORS) && s.isIn(ItemTags.DOORS)) ||
-               (ds.isIn(ItemTags.FENCES) && s.isIn(ItemTags.FENCES)) ||
-               (ds.isIn(ItemTags.BEDS) && s.isIn(ItemTags.BEDS))) total+=s.getCount();
-        }
-        return total;
     }
 
     // ----------------- Real Shelter Integrity & Inland Homestead Site Scoring -----------------

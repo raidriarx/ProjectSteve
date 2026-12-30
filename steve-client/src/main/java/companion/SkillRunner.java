@@ -98,7 +98,7 @@ final class SkillRunner {
         boolean deepOutpost=!surfaceSky && ctx.campDistance()>40;
         int discipline=ctx.mindset!=null && ctx.mindset.tuning!=null?ctx.mindset.tuning.stationDiscipline:80;
         boolean homeConsolidated=surfaceSky && discipline>=60 && (ctx.hasLocalShelter() || (ctx.mindset!=null && (ctx.mindset.hasScoutedSite || ctx.mindset.activeBuild!=null)));
-        int stationRadius=deepOutpost?16:(homeConsolidated?96:24);
+        int stationRadius=deepOutpost?16:(homeConsolidated?160:48);
         boolean nearTable=ctx.hasWorkbenchWithin(stationRadius);
         boolean nearFurnace=ctx.hasFurnaceWithin(stationRadius);
         boolean nearBed=ctx.hasBedWithin(homeConsolidated?96:32);

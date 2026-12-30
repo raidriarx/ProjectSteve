@@ -39,6 +39,15 @@ final class BrainTestExperience {
         assert graph.nearestUpgrade(1,Map.of("stick",3),Set.of(),List.of("move:camp"))==null;
         var ingot=List.of("iron_ingot");
         graph.add(new RecipePriorities.Recipe("iron_pickaxe",List.of(ingot,ingot,ingot,sticks,sticks),3,0,true));
+        var gateNeeds=new LinkedHashMap<String,Integer>();
+        gateNeeds.put("oak_gate",2);
+        gateNeeds.put("acacia_gate",1);
+        var gateStock=Map.of("acacia_gate",1,"oak_gate",1,"oak_fence",5);
+        var gateShortage=RecipePriorities.buildDeficits(gateNeeds,gateStock,
+            (want,have)->want.endsWith("_gate") && have.endsWith("_gate"));
+        assert gateShortage.equals(Map.of("oak_gate",1)) : "Do not reuse a gate across two palette entries";
+        assert RecipePriorities.buildDeficits(Map.of("oak_gate",2),gateStock,
+            (want,have)->have.endsWith("_gate")).isEmpty();
         var matrix=new RecipePriorities();
         var commonWool=List.of("white_wool");
         var pearl=List.of("ender_pearl");
