@@ -784,21 +784,32 @@ public final class Steve implements ClientModInitializer {
                 var retreatAnchor=skills!=null && skills.ctx.deliberateUnderground && skills.ctx.mineEntrance!=null
                     ?skills.ctx.mineEntrance
                     :(skills!=null?skills.ctx.home:null);
-                if(combat!=null && combat.threat()!=null) goal=Combat.fleeGoal(p,combat.threat(),retreatAnchor);
                 if(combat!=null && combat.ranged() && !combat.hasShield()) {
                     if((ticks/10)%2==0) c.options.leftKey.setPressed(true);
                     else c.options.rightKey.setPressed(true);
                 }
+                boolean planned=tacticalNav.active();
+                if(!planned || ticks%20==0) {
+                    planned=Combat.planFlee(c,tacticalNav,combat,retreatAnchor);
+                }
+                var stepRes=tacticalNav.follow(c,true);
+                if(Combat.tickEvadeUnreachable(c,combat,hurtTicks>0,planned,stepRes)) {
+                    evadeUntil=0;
+                    tacticalNav.clear();
+                    b.choose(REST,0);
+                }
+                return;
             }
             case SCOUT -> {
+                Combat.resetEvadeTracker();
                 if(destination==null || p.getPos().distanceTo(destination)<2 || ticks%100==0) {
                     double a=Math.random()*Math.PI*2;
                     destination=p.getPos().add(Math.cos(a)*14,0,Math.sin(a)*14);
                 }
                 goal=destination; range=1.2;
             }
-            case VISIT -> { if(friend!=null) goal=friend.getPos(); }
-            case INSPECT -> { if(animal!=null) { goal=animal.getPos(); look=animal; } }
+            case VISIT -> { Combat.resetEvadeTracker(); if(friend!=null) goal=friend.getPos(); }
+            case INSPECT -> { Combat.resetEvadeTracker(); if(animal!=null) { goal=animal.getPos(); look=animal; } }
         }
         if(goal==null || p.getPos().distanceTo(goal)<=range) {
             if(look!=null) Walk.face(c,look.getEyePos());
@@ -806,9 +817,12 @@ public final class Steve implements ClientModInitializer {
         }
         var targetPos=BlockPos.ofFloored(goal);
         if(!tacticalNav.active() || ticks%15==0) {
-            tacticalNav.plan(c.world,p.getBlockPos(),pos->pos.getSquaredDistance(targetPos)<=4,targetPos,400,24);
+            tacticalNav.plan(c.world,p.getBlockPos(),pos->{
+                int hdx=pos.getX()-targetPos.getX(), hdz=pos.getZ()-targetPos.getZ();
+                return (hdx*hdx+hdz*hdz)<=9;
+            },targetPos,400,24);
         }
-        var stepRes=tacticalNav.follow(c,b.act==EVADE || b.act==TAG);
+        var stepRes=tacticalNav.follow(c,b.act==TAG);
         if(stepRes==Walk.Navigator.StepResult.STUCK && b.act==SCOUT) {
             destination=null;
         }

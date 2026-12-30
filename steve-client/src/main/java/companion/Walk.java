@@ -21,19 +21,29 @@ final class Walk {
             b.isIn(BlockTags.CAMPFIRES) || b.isOf(Blocks.WITHER_ROSE);
     }
 
-    /** True if a player can safely stand with feet at p (supports full blocks, slabs, and stairs). */
+    /** True if a block's collision box extends above 1.05m (fences, closed fence gates, walls) — cannot be jumped onto or walked over. */
+    static boolean tallObstacle(ClientWorld w,BlockPos pos) {
+        if(!w.isChunkLoaded(pos)) return false;
+        var st=w.getBlockState(pos);
+        if(st.getBlock() instanceof FenceBlock || st.getBlock() instanceof WallBlock) return true;
+        if(st.getBlock() instanceof FenceGateBlock && !st.get(FenceGateBlock.OPEN)) return true;
+        var shape=st.getCollisionShape(w,pos);
+        return !shape.isEmpty() && shape.getMax(Direction.Axis.Y)>1.05;
+    }
+
+    /** True if a player can safely stand with feet at p (supports full blocks, slabs, and stairs; rejects 1.5m fences/walls). */
     static boolean safe(ClientWorld w,BlockPos p) {
         if(!w.isChunkLoaded(p) || !w.getWorldBorder().contains(p)) return false;
         var belowPos=p.down();
         var below=w.getBlockState(belowPos);
-        if(hazard(below)) return false;
+        if(hazard(below) || tallObstacle(w,belowPos)) return false;
         boolean solidSupport=below.isSideSolidFullSquare(w,belowPos,Direction.UP) ||
             below.getBlock() instanceof SlabBlock ||
             below.getBlock() instanceof StairsBlock ||
             below.isIn(BlockTags.SLABS) || below.isIn(BlockTags.STAIRS);
         if(!solidSupport) {
             var shape=below.getCollisionShape(w,belowPos);
-            if(shape.isEmpty() || shape.getMax(Direction.Axis.Y)<0.45) return false;
+            if(shape.isEmpty() || shape.getMax(Direction.Axis.Y)<0.45 || shape.getMax(Direction.Axis.Y)>1.05) return false;
         }
         for(int i=0;i<=1;i++) {
             var q=p.up(i);
@@ -45,6 +55,7 @@ final class Walk {
 
     static boolean clear(ClientWorld w,BlockPos p) {
         if(!w.isChunkLoaded(p)) return false;
+        if(tallObstacle(w,p.down())) return false;
         var b=w.getBlockState(p);
         return !hazard(b) && b.getCollisionShape(w,p).isEmpty();
     }

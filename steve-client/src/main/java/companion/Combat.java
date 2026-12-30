@@ -29,6 +29,8 @@ final class Combat {
     private static final java.util.Map<Integer,Long> IGNORED_UNTIL=new java.util.HashMap<>();
     private static int trackedTargetId=-1;
     private static int unreachableTicks=0;
+    private static int evadeStuckTicks=0;
+    private static Vec3d lastEvadePos=null;
 
     record ThreatAssessment(
         LivingEntity threat, int hostileCount, boolean ranged, boolean projectileIncoming,
@@ -531,5 +533,79 @@ final class Combat {
             }
         }
         return p.getPos().add(dx*14.0,0,dz*14.0);
+    }
+
+    /**
+     * Plans a terrain-aware retreat path (any walkable Y — stairs, ledges, hillsides!) away from threat.
+     * Avoids freezing at balcony/cliff edges when a single Y-locked point lies in mid-air or inside a wall.
+     */
+    static boolean planFlee(MinecraftClient c,Walk.Navigator nav,ThreatAssessment t,net.minecraft.util.math.BlockPos shelter) {
+        var p=c.player;
+        if(p==null || c.world==null || t==null || t.threat()==null) return false;
+        var threatPos=t.threat().getBlockPos();
+        var start=p.getBlockPos();
+        double curHoriz=Math.hypot(start.getX()-threatPos.getX(),start.getZ()-threatPos.getZ());
+        double safeDist=Math.min(18.0,Math.max(11.0,curHoriz+5.0));
+        double safeSq=safeDist*safeDist;
+        var primary=fleeGoal(p,t.threat(),shelter);
+        var baseVec=primary.subtract(p.getPos());
+        double[] angles={0.0, Math.toRadians(60), Math.toRadians(-60), Math.toRadians(120), Math.toRadians(-120)};
+        for(double ang:angles) {
+            double cos=Math.cos(ang), sin=Math.sin(ang);
+            double rx=baseVec.x*cos-baseVec.z*sin;
+            double rz=baseVec.x*sin+baseVec.z*cos;
+            var hint=net.minecraft.util.math.BlockPos.ofFloored(p.getX()+rx,p.getY(),p.getZ()+rz);
+            double goalSq=(ang==0.0)?safeSq:Math.max(49.0,(curHoriz+2.5)*(curHoriz+2.5));
+            boolean ok=nav.plan(c.world,start,pos->{
+                double hdx=pos.getX()-threatPos.getX(), hdz=pos.getZ()-threatPos.getZ();
+                return (hdx*hdx+hdz*hdz)>=goalSq && !Walk.hazard(c.world.getBlockState(pos.down()));
+            },hint,500,28);
+            if(ok) return true;
+        }
+        return false;
+    }
+
+    /**
+     * Breaks infinite EVADE freezes when perched on a roof/balcony/cliff above melee mobs that cannot reach the player.
+     * Returns true when unreachable melee threats were temporarily ignored so the bot can immediately resume normal play.
+     */
+    static boolean tickEvadeUnreachable(MinecraftClient c,ThreatAssessment t,boolean recentlyHurt,boolean planned,Walk.Navigator.StepResult stepRes) {
+        var p=c.player;
+        if(p==null || c.world==null || t==null || t.threat()==null || recentlyHurt || t.creeperDanger() || t.projectileIncoming()) {
+            evadeStuckTicks=0;
+            lastEvadePos=p==null?null:p.getPos();
+            return false;
+        }
+        boolean moved=lastEvadePos!=null && p.getPos().squaredDistanceTo(lastEvadePos)>0.16;
+        if(moved) {
+            lastEvadePos=p.getPos();
+            evadeStuckTicks=0;
+            return false;
+        }
+        if(lastEvadePos==null) lastEvadePos=p.getPos();
+        if(!planned || stepRes==Walk.Navigator.StepResult.STUCK || stepRes==Walk.Navigator.StepResult.ARRIVED) {
+            evadeStuckTicks++;
+        } else {
+            evadeStuckTicks=Math.max(0,evadeStuckTicks-1);
+        }
+        if(evadeStuckTicks<80) return false;
+        long nowTick=c.world.getTime();
+        int ignored=0;
+        for(var e:c.world.getEntities()) {
+            if(!(e instanceof LivingEntity h) || !(e instanceof Monster) || !h.isAlive()) continue;
+            if(isAerial(h) || isRanged(h) || h instanceof CreeperEntity) continue;
+            double dist=p.distanceTo(h);
+            if(dist>4.2 && dist<=18.0) {
+                IGNORED_UNTIL.put(h.getId(),nowTick+400L);
+                ignored++;
+            }
+        }
+        evadeStuckTicks=0;
+        return ignored>0;
+    }
+
+    static void resetEvadeTracker() {
+        evadeStuckTicks=0;
+        lastEvadePos=null;
     }
 }
