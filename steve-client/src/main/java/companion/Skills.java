@@ -694,31 +694,8 @@ final class Skills {
                 e instanceof net.minecraft.entity.passive.IronGolemEntity;
             boolean penned=false;
             if(!named && !pet && w!=null && e instanceof AnimalEntity) {
-                var pos=e.getBlockPos();
-                int fencedSides=0, walledSides=0;
-                for(var dir:Direction.Type.HORIZONTAL) {
-                    boolean foundFence=false, foundWall=false;
-                    for(int r=1;r<=8;r++) {
-                        var q=pos.offset(dir,r);
-                        if(!w.isChunkLoaded(q)) break;
-                        var st=w.getBlockState(q);
-                        var up=w.getBlockState(q.up());
-                        if(st.getBlock() instanceof net.minecraft.block.FenceBlock || st.getBlock() instanceof net.minecraft.block.FenceGateBlock ||
-                           st.getBlock() instanceof net.minecraft.block.WallBlock || st.isIn(BlockTags.FENCES) ||
-                           st.getBlock() instanceof net.minecraft.block.DoorBlock ||
-                           up.getBlock() instanceof net.minecraft.block.FenceBlock || up.getBlock() instanceof net.minecraft.block.FenceGateBlock) {
-                            foundFence=true; foundWall=true;
-                            break;
-                        }
-                        if(!st.getCollisionShape(w,q).isEmpty() && !up.getCollisionShape(w,q.up()).isEmpty()) {
-                            foundWall=true;
-                            break;
-                        }
-                    }
-                    if(foundFence) fencedSides++;
-                    if(foundWall) walledSides++;
-                }
-                penned=fencedSides>=3 || (fencedSides>=2 && walledSides>=4);
+                // Generalized bounded flood-fill detects ANY irregular pen shape (rounded CTOV sheep rings, L-pens, wall-backed pens)!
+                penned=Walk.isInsideBoundedEnclosure(w,e.getBlockPos(),180);
             }
             return PastureRules.isProtectedPrey(named,pet,penned);
         }

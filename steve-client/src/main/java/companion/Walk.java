@@ -157,6 +157,98 @@ final class Walk {
         };
     }
 
+    /** Strict non-gate, non-fence-hop grid used for generalized bounded enclosure detection (irregular pens & rings). */
+    static AStar.Grid strictInteriorGrid(ClientWorld w) {
+        return new AStar.Grid() {
+            public boolean isSafe(int x,int y,int z) {
+                var p=new BlockPos(x,y,z);
+                if(!safe(w,p)) return false;
+                return !openablePassage(w.getBlockState(p)) && !openablePassage(w.getBlockState(p.up()));
+            }
+            public boolean canLand(int x,int y,int z) {
+                var belowPos=new BlockPos(x,y-1,z);
+                return !w.getBlockState(belowPos).isOf(Blocks.FARMLAND) && !tallObstacle(w,belowPos);
+            }
+            public boolean isClear(int x,int y,int z) {
+                var p=new BlockPos(x,y,z);
+                if(!w.isChunkLoaded(p) || tallObstacle(w,p.down())) return false;
+                var b=w.getBlockState(p);
+                return !hazard(b) && b.getCollisionShape(w,p).isEmpty();
+            }
+        };
+    }
+
+    /** True if origin lies inside a bounded irregular enclosure (< maxCells walkable cells) bounded by >=2 fence/wall/gate blocks. */
+    static boolean isInsideBoundedEnclosure(ClientWorld w,BlockPos origin,int maxCells) {
+        if(w==null || origin==null || !w.isChunkLoaded(origin)) return false;
+        BlockPos start=resolveStart(w,origin);
+        var enc=AStar.floodEnclosure(strictInteriorGrid(w),new AStar.Cell(start.getX(),start.getY(),start.getZ()),maxCells);
+        if(!enc.bounded()) return false;
+        int boundaryFences=0;
+        var seenBoundary=new HashSet<BlockPos>();
+        for(var cell:enc.interior()) {
+            var p=new BlockPos(cell.x(),cell.y(),cell.z());
+            for(int i=0;i<4;i++) {
+                var nb=p.add(AStar.DX[i],0,AStar.DZ[i]);
+                if(!seenBoundary.add(nb) || !w.isChunkLoaded(nb)) continue;
+                var st=w.getBlockState(nb);
+                var up=w.getBlockState(nb.up());
+                if(st.getBlock() instanceof FenceBlock || st.getBlock() instanceof FenceGateBlock ||
+                   st.getBlock() instanceof WallBlock || st.isIn(BlockTags.FENCES) ||
+                   st.getBlock() instanceof DoorBlock ||
+                   up.getBlock() instanceof FenceBlock || up.getBlock() instanceof FenceGateBlock) {
+                    if(++boundaryFences>=2) return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Generalized bounded enclosure egress: when trapped inside an irregular fence ring or gated courtyard
+     * and weighted A* hits the concave wall toward a distant target, locate a verified exit (door/gate or
+     * elevated-block fence hop) with Walk.safe() clearance on BOTH sides and route directly out through it!
+     */
+    static List<BlockPos> findEnclosureExitPath(ClientWorld w,BlockPos resolved,BlockPos targetHint,Set<AStar.Cell> blockedCells,int maxCells) {
+        var startCell=new AStar.Cell(resolved.getX(),resolved.getY(),resolved.getZ());
+        var enc=AStar.floodEnclosure(strictInteriorGrid(w),startCell,maxCells);
+        if(!enc.bounded()) return List.of();
+        BlockPos bestOutside=null;
+        double bestScore=Double.POSITIVE_INFINITY;
+        for(var cell:enc.interior()) {
+            var inside=new BlockPos(cell.x(),cell.y(),cell.z());
+            for(int i=0;i<4;i++) {
+                var passage=inside.add(AStar.DX[i],0,AStar.DZ[i]);
+                if(!w.isChunkLoaded(passage)) continue;
+                var st=w.getBlockState(passage);
+                boolean isGateOrDoor=openablePassage(st) && safe(w,passage);
+                boolean isHop=!isGateOrDoor && fenceHopTop(w,passage);
+                if(!isGateOrDoor && !isHop) continue;
+                // Verify Walk.safe() clearance on the OUTSIDE of the passage (not back into interior!).
+                for(int j=0;j<4;j++) {
+                    for(int dy:new int[]{0,-1,1,-2}) {
+                        if(isGateOrDoor && dy==-2) continue;
+                        var outside=passage.add(AStar.DX[j],dy,AStar.DZ[j]);
+                        var outCell=new AStar.Cell(outside.getX(),outside.getY(),outside.getZ());
+                        if(enc.interior().contains(outCell) || !safe(w,outside)) continue;
+                        if(openablePassage(w.getBlockState(outside))) continue;
+                        double score=(isGateOrDoor?0.0:30.0)
+                            + Math.sqrt(resolved.getSquaredDistance(passage))
+                            + (targetHint!=null?Math.sqrt(outside.getSquaredDistance(targetHint))*0.35:0.0);
+                        if(score<bestScore) { bestScore=score; bestOutside=outside; }
+                    }
+                }
+            }
+        }
+        if(bestOutside==null) return List.of();
+        var outGoal=bestOutside;
+        var outCell=new AStar.Cell(outGoal.getX(),outGoal.getY(),outGoal.getZ());
+        var exitCells=AStar.findPath(worldGrid(w,false),startCell,c->c.equals(outCell),outCell,blockedCells,maxCells+160,32);
+        var outPath=new ArrayList<BlockPos>(exitCells.size());
+        for(var c:exitCells) outPath.add(new BlockPos(c.x(),c.y(),c.z()));
+        return outPath;
+    }
+
     /**
      * If the player's feet straddled into a fence corner, wall, or partial-collision block
      * (e.g. X=cx+0.925, Z=cz+0.925 flooring into the fence post block!), snap start to the
@@ -214,6 +306,16 @@ final class Walk {
         AStar.Cell targetCell=target==null?null:new AStar.Cell(target.getX(),target.getY(),target.getZ());
         var startCell=new AStar.Cell(resolved.getX(),resolved.getY(),resolved.getZ());
         var cells=AStar.findPath(grid,startCell,cellGoal,targetCell,blockedCells,maxNodes,maxRadius);
+        boolean goalMet=!cells.isEmpty() && cellGoal!=null && cellGoal.test(cells.get(cells.size()-1));
+        if(!goalMet && w.getFluidState(resolved).isEmpty()) {
+            var egress=findEnclosureExitPath(w,resolved,target,blockedCells,180);
+            if(!egress.isEmpty()) {
+                var out=new ArrayList<BlockPos>(egress.size()+(snapped?1:0));
+                if(snapped) out.add(resolved);
+                out.addAll(egress);
+                return out;
+            }
+        }
         var result=new ArrayList<BlockPos>(cells.size()+(snapped?1:0));
         if(snapped) result.add(resolved);
         for(var c:cells) result.add(new BlockPos(c.x(),c.y(),c.z()));
@@ -344,8 +446,13 @@ final class Walk {
             }
             if(tickCount-lastGateTick>=8) {
                 BlockPos gatePos=null;
+                BlockPos second=null;
+                if(route.size()>1) {
+                    var it=route.iterator(); it.next(); second=it.next();
+                }
                 if(isClosedPassage(c.world.getBlockState(next))) gatePos=next;
                 else if(isClosedPassage(c.world.getBlockState(next.up()))) gatePos=next.up();
+                else if(second!=null && isClosedPassage(c.world.getBlockState(second))) gatePos=second;
                 else if(isClosedPassage(c.world.getBlockState(p.getBlockPos()))) gatePos=p.getBlockPos();
                 if(gatePos!=null && p.getEyePos().distanceTo(gatePos.toCenterPos())<=3.4) {
                     face(c,gatePos.toCenterPos());

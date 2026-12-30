@@ -372,6 +372,26 @@ public class BrainTest {
         var ltReq=Mind.requestLongThink(Map.of("available",List.of("build:work","gather:logs","rest")),null);
         assert ltReq.uri().getPath().equals("/api/chat");
 
+        // Generalized irregular bounded enclosure detection (rounded fence ring with narrow rear gate vs open plains)
+        AStar.Grid roundedRing=new AStar.Grid() {
+            public boolean isSafe(int x,int y,int z) {
+                if(y!=0) return false;
+                double r=Math.hypot(x,z);
+                return r<4.2; // irregular rounded fence ring!
+            }
+            public boolean isClear(int x,int y,int z) { return y>0; }
+        };
+        var encRing=AStar.floodEnclosure(roundedRing,new AStar.Cell(0,0,0),180);
+        assert encRing.bounded() && encRing.interior().size()>20 && encRing.interior().size()<180
+            : "Rounded ring should be detected as bounded enclosure: "+encRing.interior().size();
+
+        AStar.Grid openPlains=new AStar.Grid() {
+            public boolean isSafe(int x,int y,int z) { return y==0; }
+            public boolean isClear(int x,int y,int z) { return y>0; }
+        };
+        var encOpen=AStar.floodEnclosure(openPlains,new AStar.Cell(0,0,0),180);
+        assert !encOpen.bounded() : "Open plains must NOT be marked as a bounded enclosure";
+
         Files.delete(file); Files.delete(dir);
     }
 }

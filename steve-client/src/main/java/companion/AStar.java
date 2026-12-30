@@ -108,4 +108,38 @@ final class AStar {
         for(var p=best;cameFrom.containsKey(p);p=cameFrom.get(p)) path.addFirst(p);
         return new ArrayList<>(path);
     }
+
+    record Enclosure(boolean bounded,Set<Cell> interior) {}
+
+    /**
+     * Unweighted BFS over exact walkable connectivity (matching findPath's DY/clearance rules) up to maxCells.
+     * Detects arbitrary irregular bounded enclosures (rounded fence rings, courtyards, wall-backed pens) with zero coordinate assumptions.
+     */
+    static Enclosure floodEnclosure(Grid grid,Cell start,int maxCells) {
+        var visited=new LinkedHashSet<Cell>();
+        var queue=new ArrayDeque<Cell>();
+        visited.add(start);
+        queue.add(start);
+        while(!queue.isEmpty() && visited.size()<maxCells) {
+            var cur=queue.remove();
+            for(int i=0;i<4;i++) {
+                int nx=cur.x+DX[i], nz=cur.z+DZ[i];
+                for(int dy:DY) {
+                    int ny=cur.y+dy;
+                    var next=new Cell(nx,ny,nz);
+                    if(visited.contains(next)) break;
+                    if(!grid.isSafe(nx,ny,nz)) continue;
+                    if(dy!=0 && !grid.canLand(nx,ny,nz)) continue;
+                    if(dy==1 && !grid.isClear(cur.x,cur.y+2,cur.z)) continue;
+                    if(dy==-1 && !grid.isClear(nx,cur.y+1,nz)) continue;
+                    if(dy==-2 && (!grid.isClear(nx,cur.y+1,nz) || !grid.isClear(nx,cur.y,nz))) continue;
+                    visited.add(next);
+                    queue.add(next);
+                    if(visited.size()>=maxCells) return new Enclosure(false,visited);
+                    break;
+                }
+            }
+        }
+        return new Enclosure(visited.size()<maxCells,visited);
+    }
 }
