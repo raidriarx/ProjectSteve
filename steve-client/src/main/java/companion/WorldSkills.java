@@ -55,9 +55,21 @@ final class WorldSkills {
         }
 
         /** Checks whether a surface shaft start is safely inland (no water/lava within 7m, no protected station within 2m). */
+        /** True when pos has no nearby fluid/lava, is outside protected home/build/station bounds, and has at least one diggable direction. */
         static boolean isDryInlandStart(SkillContext ctx,BlockPos pos) {
             var w=ctx.c.world;
             if(w==null || pos==null) return false;
+            if(ctx.isProtected(pos) || ctx.isProtected(pos.down())) return false;
+            boolean hasOpenDir=false;
+            for(var d:Direction.Type.HORIZONTAL) {
+                var s1=pos.offset(d);
+                var s2=pos.offset(d,2);
+                if(!ctx.isProtected(s1) && !ctx.isProtected(s1.down()) && !ctx.isProtected(s1.up()) && !ctx.isProtected(s2.down())) {
+                    hasOpenDir=true;
+                    break;
+                }
+            }
+            if(!hasOpenDir) return false;
             for(int dx=-7;dx<=7;dx++) {
                 for(int dz=-7;dz<=7;dz++) {
                     if(dx*dx+dz*dz>49) continue;
@@ -73,7 +85,7 @@ final class WorldSkills {
             return true;
         }
 
-        /** Finds a dry inland starting spot (reusing dry remembered mineEntrance first, else nearest dry solid hill within 36m). */
+        /** Finds a dry inland starting spot (reusing dry remembered mineEntrance first, else nearest dry solid hill within 48m). */
         static BlockPos findDryMineSpot(SkillContext ctx,BlockPos origin) {
             var w=ctx.c.world;
             if(w==null) return null;
@@ -83,14 +95,14 @@ final class WorldSkills {
             }
             BlockPos best=null;
             double bestScore=Double.POSITIVE_INFINITY;
-            for(int dx=-36;dx<=36;dx+=3) {
-                for(int dz=-36;dz<=36;dz+=3) {
+            for(int dx=-48;dx<=48;dx+=3) {
+                for(int dz=-48;dz<=48;dz+=3) {
                     int d2=dx*dx+dz*dz;
-                    if(d2>36*36) continue;
+                    if(d2>48*48) continue;
                     int x=origin.getX()+dx, z=origin.getZ()+dz;
                     if(!w.isChunkLoaded(new BlockPos(x,origin.getY(),z))) continue;
                     int topY=w.getTopY(net.minecraft.world.Heightmap.Type.MOTION_BLOCKING_NO_LEAVES,x,z);
-                    if(topY<64 || Math.abs(topY-origin.getY())>14) continue;
+                    if(topY<64 || Math.abs(topY-origin.getY())>18) continue;
                     var q=new BlockPos(x,topY,z);
                     if(!Walk.safe(w,q) || w.getBlockState(q.down()).isIn(BlockTags.LEAVES)) continue;
                     if(!isDryInlandStart(ctx,q)) continue;
@@ -475,7 +487,8 @@ final class WorldSkills {
             if(activeBreak!=null) {
                 var st=w.getBlockState(activeBreak);
                 if(st.isAir() || st.isReplaceable()) {
-                    stepsDone++;
+                    // Don't burn staircase descent step budget on inline ore vein blocks so Alden still reaches Y=16..40!
+                    if(!inlineVein) stepsDone++;
                     activeBreak=null;
                     aimTicks=0;
                     replans=0;

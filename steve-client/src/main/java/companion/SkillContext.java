@@ -326,6 +326,22 @@ final class SkillContext {
         return false;
     }
 
+    /** Matches GatherSkill exposure: exposed on top or a horizontal side (never a cave-ceiling block only open underneath!). */
+    static boolean isBlockGatherExposed(net.minecraft.world.World w,BlockPos q) {
+        var up=q.up();
+        if(w.isChunkLoaded(up)) {
+            var ust=w.getBlockState(up);
+            if(ust.isAir() || (ust.isReplaceable() && ust.getFluidState().isEmpty())) return true;
+        }
+        for(var d:net.minecraft.util.math.Direction.Type.HORIZONTAL) {
+            var nb=q.offset(d);
+            if(!w.isChunkLoaded(nb)) continue;
+            var st=w.getBlockState(nb);
+            if(st.isAir() || (st.isReplaceable() && st.getFluidState().isEmpty())) return true;
+        }
+        return false;
+    }
+
     /** Scans loaded area and returns nearest distances to survival blocks, ores, crops, and stations. */
     List<String> scanNearbyBlocks(int radius) {
         if(c.world==null || c.player==null) return List.of();
@@ -396,7 +412,11 @@ final class SkillContext {
                     String label=classifyResource(st);
                     if(label==null || isResourceSaturated(label)) continue;
                     if(st.isToolRequired() && !hasSuitableToolFor(st)) continue;
-                    if(isOre(st) && (!isBlockExposed(c.world,q) || !RecipeEngine.isUsefulOreResource(c,label))) continue;
+                    if(isOre(st)) {
+                        if(!isBlockGatherExposed(c.world,q) || !RecipeEngine.isUsefulOreResource(c,label)) continue;
+                        // On open surface, skip buried cave-pocket ores far away (only advertise surface-visible or <=16m ores!).
+                        if(!under && !c.world.isSkyVisible(q.up()) && origin.getSquaredDistance(q)>16*16) continue;
+                    }
                     int d=(int)Math.round(Math.sqrt(origin.getSquaredDistance(q)));
                     nearest.merge(label,d,Math::min);
                 }

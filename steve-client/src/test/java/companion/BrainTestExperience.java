@@ -1012,6 +1012,16 @@ final class BrainTestExperience {
             assert "Fenced Wheat Garden Base".equals(cookBook.progress.commitment.resumedProject)
                 && postCookAvail.contains("build:work")
                 : "Restored cooked reserve must cleanly release pause and resume Fenced Wheat Garden Base";
+            // Verify farm:seeds is NOT boosted over move:farm during food_recovery!
+            var seedsCheckBook=new ExperienceBook();
+            seedsCheckBook.progress.syncObjective("food_recovery","Secure safe food reserve","edibleNutrition>=12 without intervening death",
+                8,12,0,20,0,62,List.of("farm","explore"),"",List.of());
+            var seedsAvail=new ArrayList<>(List.of("farm:seeds","move:farm","move:explore"));
+            var seedsAdv=new ProjectAdvisor(seedsCheckBook,new ProjectAdvisor.Situation(sitePt,62,20,20,1,2,1,true,false,10,0,false,false),seedsAvail);
+            seedsAdv.applyObjective();
+            seedsAdv.plan("rxdr",false);
+            assert seedsAvail.getFirst().equals("move:farm")
+                : "During food_recovery (approach=farm), move:farm must outrank farm:seeds: "+seedsAvail;
             System.out.println("Closed-loop objective, respawn guard, and strategy-switch tests passed");
         } finally {
             Files.deleteIfExists(file);

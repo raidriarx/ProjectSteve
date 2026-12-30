@@ -270,6 +270,8 @@ final class ProjectAdvisor {
                 boolean verbTargeted=Set.of("craft","place","smelt","hunt","gather").contains(obj.approach);
                 if(hasSpecificTargets && verbTargeted && (obj.id.startsWith("upgrade:") || "bed_setup".equals(obj.id)) &&
                    !obj.prerequisiteActions.contains(a) && !a.equals(obj.nextAction) && !a.equals(obj.targetAction)) continue;
+                // Breaking tall grass (farm:seeds) does not directly produce edible food; don't boost it over move:farm/harvest/hunt during food_recovery!
+                if("food_recovery".equals(obj.id) && "farm:seeds".equals(a)) continue;
                 // For general "explore" strategy, boost move:explore cleanly without biasing forever toward move:north!
                 if(!"explore".equals(obj.approach) || "move:explore".equals(a)) {
                     offer(a,109,"active strategy ("+obj.approach+") for "+obj.label);
