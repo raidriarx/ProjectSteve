@@ -12,6 +12,7 @@ final class AStar {
     interface Grid {
         boolean isSafe(int x,int y,int z);
         boolean isClear(int x,int y,int z);
+        default boolean canLand(int x,int y,int z) { return true; }
         default double penalty(int x,int y,int z) { return 0.0; }
     }
 
@@ -80,6 +81,7 @@ final class AStar {
                     if(closed.contains(next)) break;
                     if(blocked!=null && blocked.contains(next)) continue;
                     if(!grid.isSafe(nx,ny,nz)) continue;
+                    if(dy!=0 && !grid.canLand(nx,ny,nz)) continue;
                     if(dy==1 && !grid.isClear(cur.cell.x,cur.cell.y+2,cur.cell.z)) continue;
                     if(dy==-1 && !grid.isClear(nx,cur.cell.y+1,nz)) continue;
                     if(dy==-2 && (!grid.isClear(nx,cur.cell.y+1,nz) || !grid.isClear(nx,cur.cell.y,nz))) continue;

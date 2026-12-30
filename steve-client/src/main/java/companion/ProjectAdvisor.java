@@ -237,11 +237,13 @@ final class ProjectAdvisor {
             field.expandableAdjacent()>0 && allowed.contains("farm:till");
         if(safeExpand && atField && (needsPlant || needsExpand || allowed.contains("farm:harvest"))) {
             if(allowed.contains("farm:harvest")) offer("farm:harvest",116,"harvest ripe crops and replant main field");
-            if(needsPlant) offer("farm:plant",114,"plant carried seeds on empty hydrated farmland");
-            if(needsExpand) offer("farm:till",112,"expand main riverside field (+2-4 adjacent hydrated tiles)");
-            // No walking away to gather logs, build walls, or hunt while a safe local farm expansion batch is underway!
+            if(needsPlant) offer("farm:plant",115,"plant carried seeds on empty hydrated farmland");
+            if(needsExpand) offer("farm:till",114,"expand main riverside field (+2-4 adjacent hydrated tiles)");
+            // No walking away to gather logs, build walls, hunt, or craft non-food boards while a safe local farm expansion batch is underway!
             for(String a:allowed) {
-                if(a.equals("build:work") || a.equals("gather:logs") || a.startsWith("hunt:") || a.equals("move:explore")) {
+                boolean nonFoodCraft=a.startsWith("craft:") && !a.equals("craft:bread") && !a.endsWith("_hoe") &&
+                    !a.equals("craft:crafting_table") && !a.equals("craft:bone_meal") && !a.contains("fence");
+                if(a.equals("build:work") || a.equals("gather:logs") || a.startsWith("hunt:") || a.equals("move:explore") || nonFoodCraft) {
                     var cur=options.get(a);
                     int curScore=cur!=null?cur.score:0;
                     options.put(a,new Step(a,Math.min(curScore,40),"finish safe riverside farm batch first"));

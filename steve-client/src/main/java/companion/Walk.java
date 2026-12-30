@@ -66,6 +66,11 @@ final class Walk {
                 var p=new BlockPos(x,y,z);
                 return safe(w,p) || (allowWater && waterSurface(w,p));
             }
+            public boolean canLand(int x,int y,int z) {
+                // A costly landing is still chosen when no detour exists. Walk over
+                // crops on the level only, never plan a drop or jump onto them.
+                return !w.getBlockState(new BlockPos(x,y-1,z)).isOf(Blocks.FARMLAND);
+            }
             public boolean isClear(int x,int y,int z) {
                 var p=new BlockPos(x,y,z);
                 if(clear(w,p)) return true;
@@ -105,6 +110,9 @@ final class Walk {
 
     static List<BlockPos> findPath(ClientWorld w,BlockPos start,Predicate<BlockPos> goalTest,
                                    BlockPos target,Set<BlockPos> blocked,int maxNodes,int maxRadius,boolean allowWater) {
+        // Farmland is 15/16 high. A standing player's floored Y can be the
+        // soil block itself. A* cells refer to the open block above the soil.
+        if(w.getBlockState(start).isOf(Blocks.FARMLAND)) start=start.up();
         Set<AStar.Cell> blockedCells=null;
         if(blocked!=null && !blocked.isEmpty()) {
             blockedCells=new HashSet<>(blocked.size()*2);
@@ -184,7 +192,8 @@ final class Walk {
 
         boolean plan(ClientWorld w,BlockPos start,Predicate<BlockPos> goalTest,BlockPos target,int maxNodes,int maxRadius) {
             clear();
-            boolean inWater=!w.getFluidState(start).isEmpty() || !w.getFluidState(start.down()).isEmpty();
+            boolean inWater=!w.getFluidState(start).isEmpty() ||
+                (!w.getBlockState(start).isOf(Blocks.FARMLAND) && !w.getFluidState(start.down()).isEmpty());
             var path=findPath(w,start,goalTest,target,activeBlocked(),maxNodes,maxRadius,inWater);
             boolean trapped=!inWater && (path.isEmpty() ||
                 (target!=null && path.size()<6 && path.get(path.size()-1).getSquaredDistance(target)>64) ||
@@ -227,7 +236,9 @@ final class Walk {
                 c.options.forwardKey.setPressed(true);
                 if(strafeSign>0) c.options.rightKey.setPressed(true);
                 else c.options.leftKey.setPressed(true);
-                if(p.isOnGround() || p.isTouchingWater()) c.options.jumpKey.setPressed(true);
+                if(p.isTouchingWater() || (p.isOnGround() &&
+                   !c.world.getBlockState(p.getBlockPos()).isOf(Blocks.FARMLAND) &&
+                   !c.world.getBlockState(next.down()).isOf(Blocks.FARMLAND))) c.options.jumpKey.setPressed(true);
                 return StepResult.MOVING;
             }
 
@@ -267,7 +278,8 @@ final class Walk {
                 return StepResult.STUCK;
             }
 
-            boolean onFarmland=c.world.getBlockState(next.down()).isOf(Blocks.FARMLAND) ||
+            boolean onFarmland=c.world.getBlockState(p.getBlockPos()).isOf(Blocks.FARMLAND) ||
+                c.world.getBlockState(next.down()).isOf(Blocks.FARMLAND) ||
                 c.world.getBlockState(p.getBlockPos().down()).isOf(Blocks.FARMLAND);
             moveToward(c,target,allowSprint && !onFarmland && route.size()>3 && p.getHungerManager().getFoodLevel()>6);
             return StepResult.MOVING;
@@ -284,7 +296,11 @@ final class Walk {
             if(align>0.72) {
                 c.options.forwardKey.setPressed(true);
                 if(sprint && align>0.9 && delta.y<0.45) c.options.sprintKey.setPressed(true);
-                if(p.isOnGround() && (delta.y>0.45 || p.horizontalCollision)) c.options.jumpKey.setPressed(true);
+                var dest=BlockPos.ofFloored(target);
+                boolean cropLanding=c.world.getBlockState(dest.down()).isOf(Blocks.FARMLAND) ||
+                    c.world.getBlockState(dest).isOf(Blocks.FARMLAND);
+                if(!cropLanding && p.isOnGround() && (delta.y>0.45 || p.horizontalCollision))
+                    c.options.jumpKey.setPressed(true);
             }
         }
     }

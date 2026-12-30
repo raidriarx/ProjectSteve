@@ -110,6 +110,19 @@ public class BrainTest {
         assert !path.isEmpty() && path.get(path.size()-1).equals(goal);
         for(var step:path) assert !(step.x()==3 && step.z()>=-2 && step.z()<=2);
 
+        // A short drop directly onto a riverside crop must route via a dry
+        // landing. Level movement onto the same crop still works.
+        AStar.Grid field=new AStar.Grid() {
+            public boolean isSafe(int x,int y,int z) {
+                return x>=0 && x<=1 && z>=0 && z<=1 && y==(x==0?64:63);
+            }
+            public boolean isClear(int x,int y,int z) {return true;}
+            public boolean canLand(int x,int y,int z) {return x!=1 || z!=0;}
+        };
+        var crop=new AStar.Cell(1,63,0);
+        var detour=AStar.findPath(field,new AStar.Cell(0,64,0),crop::equals,crop,null,100,4);
+        assert detour.size()==3 && detour.getLast().equals(crop);
+        assert detour.get(1).equals(new AStar.Cell(1,63,1));
         AStar.Grid hill=new AStar.Grid() {
             public boolean isSafe(int x,int y,int z) {
                 if(z!=0) return false;

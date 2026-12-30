@@ -1050,7 +1050,9 @@ final class Skills {
                 }
             }
             var p=ctx.c.player;
-            boolean inWater=p.isTouchingWater() || !ctx.c.world.getFluidState(p.getBlockPos().down()).isEmpty();
+            // A solid bank can have water directly below its soil.
+            boolean inWater=p.isTouchingWater() || (!p.isOnGround() &&
+                !ctx.c.world.getFluidState(p.getBlockPos()).isEmpty());
             if(inWater) {
                 boolean fixedDest="farm".equals(target) || "bed".equals(target) || "furnace".equals(target) || "camp".equals(target) || "death_loot".equals(target);
                 BlockPos swimTarget=goalPos;
