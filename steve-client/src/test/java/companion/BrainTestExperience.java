@@ -744,6 +744,30 @@ final class BrainTestExperience {
             assert !String.valueOf(y43Rep.get("options")).contains("craft:wooden_pickaxe")
                 && !String.valueOf(y43Rep.get("options")).contains("craft:furnace")
                 : "Unrelated craft verbs must NOT be recommended for Upgrade to stone_pickaxe: "+y43Rep.get("options");
+
+            // 16. Codex 08:40 post-respawn alignment: meals=0 & hunger=20 must NOT run build gather:logs / craft:birch_planks!
+            // Unrelated build work is temporarily deferred while safety, cooking prerequisites, social & explore failover survive!
+            var respawnBook=new ExperienceBook();
+            respawnBook.progress.syncObjective("food_recovery","Secure safe food reserve","edibleNutrition>=12 without intervening death",
+                0,12,0,20,40,44,List.of("hunt","explore"),"",List.of());
+            var respawnAvail=new ArrayList<>(List.of("gather:logs","craft:birch_planks","build:work","hunt:cow","move:explore","interact:bed","visit"));
+            var respawnSit=new ProjectAdvisor.Situation(new ExperienceBook.Point("minecraft:overworld",160,64,-318),
+                44,20,20,0,2,0,true,false,10,0,false,false);
+            var respawnAdv=new ProjectAdvisor(respawnBook,respawnSit,respawnAvail);
+            respawnAdv.material("birch_planks",2,"gather:logs");
+            respawnAdv.applyObjective();
+            respawnAdv.plan("rxdr",false);
+            assert respawnAvail.getFirst().equals("hunt:cow") : "Post-respawn with 0 meals must prioritize hunt:cow: "+respawnAvail;
+            assert !respawnAvail.contains("gather:logs") && !respawnAvail.contains("craft:birch_planks") && !respawnAvail.contains("build:work")
+                : "Unrelated build work must be deferred while food_recovery has 0 meals: "+respawnAvail;
+            assert respawnAvail.contains("interact:bed") && respawnAvail.contains("move:explore") && respawnAvail.contains("visit")
+                : "Safety, explore failover, and social must be preserved: "+respawnAvail;
+            // Exploring >=20m to a new area clears banned "hunt" so wildlife in new biomes is huntable immediately!
+            respawnBook.progress.activeObjective.failedApproaches.add("hunt");
+            respawnBook.progress.recordObjectiveAttempt("move:explore",true,0,0,20,"",40,44,List.of("hunt","explore"),false,64,42);
+            assert !respawnBook.progress.activeObjective.failedApproaches.contains("hunt")
+                && "hunt".equals(respawnBook.progress.activeObjective.approach)
+                : "Exploring >=20m must unban hunt for fresh area";
             System.out.println("Closed-loop objective, respawn guard, and strategy-switch tests passed");
         } finally {
             Files.deleteIfExists(file);

@@ -53,7 +53,7 @@ final class ProjectAdvisor {
             allowed.removeIf(defer::contains);
     }
     void material(String id,int deficit,String next) {
-        if(deficit<=0) return;
+        if(deficit<=0 || (!s.addressed && s.meals==0)) return;
         String why="need "+deficit+" more "+id;
         offer("craft:"+id,80,why);
         offer("gather:"+id,78,why);
@@ -102,6 +102,23 @@ final class ProjectAdvisor {
         boolean pauseHunting=hasExactPrereq && !obj.nextAction.startsWith("hunt:") &&
             ("food_recovery".equals(obj.id) || "bed_setup".equals(obj.id));
         if(hasExactPrereq) offer(obj.nextAction,115,"next step for "+obj.label);
+        // Persist survival focus across respawns: when food_recovery is active with 0 safe meals (even at respawn hunger 20!),
+        // temporarily defer unrelated discretionary build/plank/log work while preserving safety, dependencies, social & failover.
+        if("food_recovery".equals(obj.id) && s.meals==0) {
+            var keep=new HashSet<String>(List.of("move:land","escape","mine:surface","interact:bed","move:camp",
+                "rest","ponder","continue","visit","invite","store:withdraw","smelt:collect","farm:harvest",
+                "farm:plant","farm:till","move:explore","move:north","move:east","move:south","move:west"));
+            if(!obj.nextAction.isEmpty()) keep.add(obj.nextAction);
+            keep.addAll(obj.prerequisiteActions);
+            for(String a:allowed) {
+                if(a.startsWith("hunt:") || (a.startsWith("smelt:") && !a.endsWith("_log") && !a.equals("smelt:sand") && !a.equals("smelt:cobblestone")))
+                    keep.add(a);
+            }
+            boolean hasSurvivalOption=allowed.stream().anyMatch(a->keep.contains(a) && !Set.of("rest","ponder","continue").contains(a));
+            if(hasSurvivalOption) {
+                allowed.removeIf(a->!keep.contains(a));
+            }
+        }
         for(String a:allowed) {
             if(Set.of("mine:surface","move:land","move:camp","interact:bed","escape","rest","ponder").contains(a)) continue;
             String app=ProjectProgress.approachOf(a);
@@ -267,7 +284,7 @@ final class ProjectAdvisor {
             if(a.equals("hunt:sheep") && needsWool && s.hp>8)
                 offer(a,low?101:77,"food and wool for a bed");
             if(low && s.hp>8 && Set.of("hunt:cow","hunt:chicken","hunt:pig","hunt:rabbit","hunt:sheep").contains(a))
-                offer(a,98,"hunt for food");
+                offer(a,s.meals==0?104:98,"hunt for food");
             if(low && a.startsWith("breed:") && s.food>=12) offer(a,66,"grow herd");
         }
         provisioning(meal);

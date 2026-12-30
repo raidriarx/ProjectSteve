@@ -261,6 +261,11 @@ final class ProjectProgress {
 
     void recordObjectiveAttempt(String action,boolean succeeded,int newMetric,int rawSupply,int foodLevel,
                                 String failureReason,int totalDeaths,long day,List<String> viableApproaches,boolean goalSatisfied,int currentY) {
+        recordObjectiveAttempt(action,succeeded,newMetric,rawSupply,foodLevel,failureReason,totalDeaths,day,viableApproaches,goalSatisfied,currentY,0);
+    }
+
+    void recordObjectiveAttempt(String action,boolean succeeded,int newMetric,int rawSupply,int foodLevel,
+                                String failureReason,int totalDeaths,long day,List<String> viableApproaches,boolean goalSatisfied,int currentY,long movedHorizontal) {
         if(activeObjective==null) return;
         activeObjective.ensureLists();
         if(totalDeaths>activeObjective.deathsAtStart) {
@@ -322,6 +327,15 @@ final class ProjectProgress {
             activeObjective.approachFailures=0;
             activeObjective.lastFailureReason="";
             activeObjective.lastOutcome=action+" gathered cookable food ("+rawSupply+" raw; cook for safe reserve)";
+            return;
+        }
+        // Exploring into a brand-new area (>=20m away) refreshes local wildlife availability — unban "hunt" cleanly!
+        if(succeeded && "explore".equals(app) && movedHorizontal>=20 && activeObjective.failedApproaches.contains("hunt")) {
+            activeObjective.failedApproaches.remove("hunt");
+            activeObjective.approachFailures=0;
+            activeObjective.lastFailureReason="";
+            activeObjective.lastOutcome=action+" reached new hunting ground ("+movedHorizontal+"m)";
+            pickViableApproach(activeObjective,viableApproaches==null?List.of():viableApproaches);
             return;
         }
         // Sustained safe underground descent toward ore layers (at least 4 blocks deeper than previous best without fluid failure)

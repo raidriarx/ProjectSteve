@@ -15,6 +15,7 @@ final class ActionHistory {
     private transient Snapshot start;
     private transient boolean diedSinceBegin;
     transient List<String> lastGained=List.of();
+    transient long lastMovedHorizontal;
 
     void begin(String key,Snapshot snapshot) {
         running=key;
@@ -41,6 +42,7 @@ final class ActionHistory {
         if(before.here.y()!=end.here.y()) changes.add("Y "+before.here.y()+" to "+end.here.y());
         long dx=end.here.x()-before.here.x(),dz=end.here.z()-before.here.z();
         long moved=Math.round(Math.hypot(dx,dz));
+        lastMovedHorizontal=moved;
         if(moved>3) changes.add("moved "+moved+"m horizontally");
         // Never credit a respawn HP/hunger reset as real food or healing progress!
         if(!died && end.hp<before.hp) changes.add("HP "+before.hp+" to "+end.hp);

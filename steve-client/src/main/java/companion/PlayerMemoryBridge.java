@@ -155,7 +155,7 @@ final class PlayerMemoryBridge {
             int foodLvl=c.player.getHungerManager().getFoodLevel();
             boolean satisfied=isObjectiveSatisfied(c);
             book.progress.recordObjectiveAttempt(key,success,lastObjectiveMetric(c),rawFood,foodLvl,reason,
-                book.totalDeaths,day(c),lastViableApproaches,satisfied,c.player.getBlockY());
+                book.totalDeaths,day(c),lastViableApproaches,satisfied,c.player.getBlockY(),book.history.lastMovedHorizontal);
             book.save(file);
         } else if(book.crafts.size()>before) {
             book.save(file);
