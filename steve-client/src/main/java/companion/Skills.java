@@ -969,6 +969,7 @@ final class Skills {
             if(p==null || w==null) return false;
             for(var e:w.getEntities()) {
                 if(e instanceof AnimalEntity a && a.isAlive() && !a.isBaby() && !a.hasCustomName() &&
+                   HuntSkill.isReachablePrey(ctx.c,a) &&
                    p.squaredDistanceTo(a)<=36*36 && (p.canSee(a) || w.isSkyVisible(a.getBlockPos()))) {
                     String id=Registries.ENTITY_TYPE.getId(a.getType()).getPath();
                     if("sheep".equals(id) || "cow".equals(id) || "pig".equals(id) || "chicken".equals(id) || "rabbit".equals(id))

@@ -224,8 +224,9 @@ final class SkillRunner {
                (ctx.mindset==null || ctx.mindset.activeBuild==null)) choices.add("shelter");
         }
 
-        // 11. Grounded movement & rest (only offer rest at night in shelter or as last-resort fallback — resting doesn't restore hunger!)
-        if(p!=null && (p.isTouchingWater() || (skyOverhead && !sky))) choices.add("move:land");
+        // 11. Grounded movement & rest (only offer move:land when ACTUALLY in water or perched on leaves — never on dry hillsides!)
+        boolean onLeaves=p!=null && w!=null && w.getBlockState(p.getBlockPos().down()).isIn(BlockTags.LEAVES);
+        if(p!=null && (p.isTouchingWater() || onLeaves)) choices.add("move:land");
         if(!nightOrSunset && ctx.hasRecentDeathLoot()) choices.add("move:death_loot");
         var campPos=ctx.campAnchor();
         boolean campVerticallyReachable=sky || (p!=null && campPos!=null && Math.abs(campPos.getY()-p.getBlockY())<=6);
