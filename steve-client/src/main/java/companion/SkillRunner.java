@@ -162,6 +162,7 @@ final class SkillRunner {
                 var rep=ArchitectSkill.analyzeBuild(ctx,ctx.mindset.activeBuild);
                 buildMissing=rep.missingMaterials();
                 if(rep.canActNow() || rep.remaining()==0) choices.add("build:work");
+                else if(nearSurfaceSky && ArchitectSkill.needsNewSite(ctx,ctx.mindset.activeBuild)) choices.add("build:scout");
             } else if(sky && !ctx.hasLocalShelter() && (ctx.mindset==null || !ctx.mindset.hasScoutedSite)) {
                 choices.add("build:scout");
             }

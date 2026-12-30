@@ -128,6 +128,11 @@ final class PastureRules {
     // Protects village/player structures, station floors, foreign farms,
     // unknown containers, and penned/named/tamed livestock!
     // -------------------------------------------------------------------------
+    // A dry building pad can tolerate a small amount of grading, not a cliff.
+    static boolean usableFootprint(int cells,int lowest,int highest,int wet,int grading) {
+        return cells>0 && wet==0 && lowest>=-1 && highest<=1 && grading*3<=cells;
+    }
+
     static boolean villageBedAvailable(long time,boolean occupied,boolean villagerNearby,boolean accessible) {
         long t=Math.floorMod(time,24000L);
         return t>=12542 && t<23460 && !occupied && villagerNearby && accessible;

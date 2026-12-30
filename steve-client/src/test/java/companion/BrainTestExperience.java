@@ -1537,6 +1537,10 @@ final class BrainTestExperience {
 
             // 33. Codex 20:02 Modpack / Shared-World Ownership Safeguards:
             // (a) Foreign/village farms must NOT count as owned when ownedFarms is empty or far away; own farm accepted!
+            assert PastureRules.usableFootprint(121,-1,1,0,20);
+            assert !PastureRules.usableFootprint(121,-6,20,10,110);
+            assert !PastureRules.usableFootprint(121,0,0,1,0);
+            assert !PastureRules.usableFootprint(121,0,1,0,90);
             assert PastureRules.villageBedAvailable(14000,false,true,true);
             assert !PastureRules.villageBedAvailable(14000,true,true,true);
             assert !PastureRules.villageBedAvailable(14000,false,false,true);
