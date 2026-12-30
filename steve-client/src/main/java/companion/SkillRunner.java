@@ -235,9 +235,10 @@ final class SkillRunner {
                 choices.add("shelter");
         }
 
-        // 11. Grounded movement & rest (only offer move:land when ACTUALLY in water or perched on leaves — never on dry hillsides!)
+        // 11. Grounded movement & rest (only offer move:land when ACTUALLY in water or perched on leaves — never interrupt healthy fixed-destination swimming!)
         boolean onLeaves=p!=null && w!=null && w.getBlockState(p.getBlockPos().down()).isIn(BlockTags.LEAVES);
-        if(p!=null && (p.isTouchingWater() || onLeaves)) choices.add("move:land");
+        boolean fixedWaterTravel=active instanceof Skills.MoveSkill m && m.isFixedTravel() && p!=null && p.getHealth()>10f;
+        if(p!=null && (onLeaves || (p.isTouchingWater() && !fixedWaterTravel))) choices.add("move:land");
         if(!nightOrSunset && ctx.hasRecentDeathLoot()) choices.add("move:death_loot");
         var campPos=ctx.campAnchor();
         boolean campVerticallyReachable=sky || (p!=null && campPos!=null && Math.abs(campPos.getY()-p.getBlockY())<=6);

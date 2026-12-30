@@ -870,6 +870,10 @@ final class Skills {
         public String project() { return "Move toward "+target; }
         public boolean worldModifying() { return false; }
         public boolean canRun(SkillContext ctx) { return true; }
+        boolean isFixedTravel() {
+            return "farm".equals(target) || "bed".equals(target) || "furnace".equals(target) ||
+                   "camp".equals(target) || "death_loot".equals(target);
+        }
         public boolean isSatisfied(SkillContext ctx) {
             var p=ctx.c.player;
             if("land".equals(target)) return !p.isTouchingWater() && EscapeSkill.onOpenSurface(ctx.c.world,p.getBlockPos());

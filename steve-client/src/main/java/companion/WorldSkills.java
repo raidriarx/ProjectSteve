@@ -834,13 +834,24 @@ final class WorldSkills {
                     int x=center.getX()+dx, z=center.getZ()+dz;
                     if(!w.isChunkLoaded(new BlockPos(x,center.getY(),z))) continue;
                     int topY=w.getTopY(net.minecraft.world.Heightmap.Type.MOTION_BLOCKING_NO_LEAVES,x,z);
-                    int dy=topY-1-center.getY();
-                    if(dy<-18 || dy>10) continue;
-                    var q=new BlockPos(x,topY-1,z);
-                    if(ctx.rejected.contains(q)) continue;
-                    if(w.getBlockState(q).isOf(Blocks.FARMLAND) && w.isAir(q.up())) {
-                        double sq=origin.getSquaredDistance(q);
-                        if(sq<bestSq) { bestSq=sq; best=q; }
+                    int dyTop=topY-1-center.getY();
+                    if(dyTop>=-18 && dyTop<=10) {
+                        var q=new BlockPos(x,topY-1,z);
+                        if(!ctx.rejected.contains(q) && w.getBlockState(q).isOf(Blocks.FARMLAND) && w.isAir(q.up())) {
+                            double sq=origin.getSquaredDistance(q);
+                            if(sq<bestSq) { bestSq=sq; best=q; }
+                        }
+                    }
+                    // Also scan 3D band around center.Y so farmland under overhanging tree trunks/fences is never missed!
+                    if(radius<=16 || d2<=256) {
+                        for(int dy=-3;dy<=4;dy++) {
+                            var q=new BlockPos(x,center.getY()+dy,z);
+                            if(ctx.rejected.contains(q)) continue;
+                            if(w.getBlockState(q).isOf(Blocks.FARMLAND) && w.isAir(q.up())) {
+                                double sq=origin.getSquaredDistance(q);
+                                if(sq<bestSq) { bestSq=sq; best=q; }
+                            }
+                        }
                     }
                 }
             }
@@ -879,14 +890,24 @@ final class WorldSkills {
         private static void countCropsAround(net.minecraft.world.World w,BlockPos center,int radius,Set<BlockPos> seen) {
             for(int dx=-radius;dx<=radius;dx++) {
                 for(int dz=-radius;dz<=radius;dz++) {
-                    if(dx*dx+dz*dz>radius*radius) continue;
+                    int d2=dx*dx+dz*dz;
+                    if(d2>radius*radius) continue;
                     int x=center.getX()+dx, z=center.getZ()+dz;
                     if(!w.isChunkLoaded(new BlockPos(x,center.getY(),z))) continue;
                     int topY=w.getTopY(net.minecraft.world.Heightmap.Type.MOTION_BLOCKING_NO_LEAVES,x,z);
-                    if(Math.abs(topY-center.getY())>18) continue;
-                    var q=new BlockPos(x,topY,z);
-                    var st=w.getBlockState(q);
-                    if(st.getBlock() instanceof CropBlock || st.isOf(Blocks.NETHER_WART)) seen.add(q);
+                    if(Math.abs(topY-center.getY())<=18) {
+                        var q=new BlockPos(x,topY,z);
+                        var st=w.getBlockState(q);
+                        if(st.getBlock() instanceof CropBlock || st.isOf(Blocks.NETHER_WART)) seen.add(q);
+                    }
+                    // Direct 3D band around center.Y so crops growing under overhanging tree logs/canopies/fences are ALWAYS detected!
+                    if(radius<=16 || d2<=256) {
+                        for(int dy=-3;dy<=5;dy++) {
+                            var q=new BlockPos(x,center.getY()+dy,z);
+                            var st=w.getBlockState(q);
+                            if(st.getBlock() instanceof CropBlock || st.isOf(Blocks.NETHER_WART)) seen.add(q);
+                        }
+                    }
                 }
             }
         }
@@ -911,6 +932,14 @@ final class WorldSkills {
             return scanCropAround(ctx,origin,44,true);
         }
 
+        private static boolean matchesCropState(BlockState st,boolean wantMature) {
+            if(wantMature) {
+                return (st.getBlock() instanceof CropBlock crop && crop.isMature(st)) ||
+                       (st.isOf(Blocks.NETHER_WART) && st.get(NetherWartBlock.AGE)>=3);
+            }
+            return st.getBlock() instanceof CropBlock crop && !crop.isMature(st);
+        }
+
         private static BlockPos scanCropAround(SkillContext ctx,BlockPos center,int radius,boolean wantMature) {
             var w=ctx.c.world;
             var origin=ctx.c.player.getBlockPos();
@@ -923,21 +952,24 @@ final class WorldSkills {
                     int x=center.getX()+dx, z=center.getZ()+dz;
                     if(!w.isChunkLoaded(new BlockPos(x,center.getY(),z))) continue;
                     int topY=w.getTopY(net.minecraft.world.Heightmap.Type.MOTION_BLOCKING_NO_LEAVES,x,z);
-                    int dy=topY-center.getY();
-                    if(dy<-18 || dy>10) continue;
-                    var q=new BlockPos(x,topY,z);
-                    if(ctx.rejected.contains(q)) continue;
-                    var st=w.getBlockState(q);
-                    boolean match;
-                    if(wantMature) {
-                        match=(st.getBlock() instanceof CropBlock crop && crop.isMature(st)) ||
-                              (st.isOf(Blocks.NETHER_WART) && st.get(NetherWartBlock.AGE)>=3);
-                    } else {
-                        match=(st.getBlock() instanceof CropBlock crop && !crop.isMature(st));
+                    int dyTop=topY-center.getY();
+                    if(dyTop>=-18 && dyTop<=10) {
+                        var q=new BlockPos(x,topY,z);
+                        if(!ctx.rejected.contains(q) && matchesCropState(w.getBlockState(q),wantMature)) {
+                            double sq=origin.getSquaredDistance(q);
+                            if(sq<bestSq) { bestSq=sq; best=q; }
+                        }
                     }
-                    if(match) {
-                        double sq=origin.getSquaredDistance(q);
-                        if(sq<bestSq) { bestSq=sq; best=q; }
+                    // Direct 3D band around center.Y so mature/growing crops under overhanging tree logs/fences are ALWAYS harvestable!
+                    if(radius<=16 || d2<=256) {
+                        for(int dy=-3;dy<=5;dy++) {
+                            var q=new BlockPos(x,center.getY()+dy,z);
+                            if(ctx.rejected.contains(q)) continue;
+                            if(matchesCropState(w.getBlockState(q),wantMature)) {
+                                double sq=origin.getSquaredDistance(q);
+                                if(sq<bestSq) { bestSq=sq; best=q; }
+                            }
+                        }
                     }
                 }
             }
