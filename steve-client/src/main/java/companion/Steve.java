@@ -795,7 +795,8 @@ public final class Steve implements ClientModInitializer {
                 if(friend!=null) goal=Combat.fleeGoal(p,friend,null);
             }
             case EVADE -> {
-                if(combat!=null && (combat.creeperDanger() || combat.projectileIncoming())) {
+                if(combat!=null && (combat.creeperDanger() || combat.projectileIncoming() ||
+                    (combat.threat()!=null && combat.threat().distanceTo(p)<4.5 && (combat.heavyHitter() || hurtTicks>0)))) {
                     if(combat.projectileIncoming()) {
                         if(combat.threat()!=null) Walk.face(c,combat.threat().getEyePos());
                         if(ClassBrain.ModBridge.tryParry(c)) return;

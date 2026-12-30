@@ -157,6 +157,39 @@ final class Walk {
         };
     }
 
+    /**
+     * If the player's feet straddled into a fence corner, wall, or partial-collision block
+     * (e.g. X=cx+0.925, Z=cz+0.925 flooring into the fence post block!), snap start to the
+     * nearest Walk.safe() tile on the SAME side of the obstacle so A* never gets trapped with 0 exits!
+     */
+    static BlockPos resolveStart(ClientWorld w,BlockPos start) {
+        if(w.getBlockState(start).isOf(Blocks.FARMLAND)) return start.up();
+        if(safe(w,start)) return start;
+        var st=w.getBlockState(start);
+        if(st.getCollisionShape(w,start).isEmpty() && !tallObstacle(w,start.down())) return start;
+        var mc=MinecraftClient.getInstance();
+        var p=mc!=null?mc.player:null;
+        Vec3d pos=(p!=null && p.getBlockPos().equals(start))?p.getPos():Vec3d.ofBottomCenter(start);
+        double ox=pos.x-(start.getX()+0.5);
+        double oz=pos.z-(start.getZ()+0.5);
+        BlockPos bestSameSide=null, bestAny=null;
+        double bestSameSq=Double.POSITIVE_INFINITY, bestAnySq=Double.POSITIVE_INFINITY;
+        for(int dx=-1;dx<=1;dx++) {
+            for(int dz=-1;dz<=1;dz++) {
+                if(dx==0 && dz==0) continue;
+                for(int dy=0;dy<=1;dy++) {
+                    var cand=start.add(dx,dy,dz);
+                    if(!safe(w,cand)) continue;
+                    double sq=Vec3d.ofBottomCenter(cand).squaredDistanceTo(pos);
+                    boolean sameSide=(dx==0 || dx*ox>=-0.05) && (dz==0 || dz*oz>=-0.05);
+                    if(sameSide && sq<bestSameSq) { bestSameSq=sq; bestSameSide=cand; }
+                    if(sq<bestAnySq) { bestAnySq=sq; bestAny=cand; }
+                }
+            }
+        }
+        return bestSameSide!=null?bestSameSide:(bestAny!=null?bestAny:start);
+    }
+
     static List<BlockPos> findPath(ClientWorld w,BlockPos start,Predicate<BlockPos> goalTest,
                                    BlockPos target,Set<BlockPos> blocked,int maxNodes,int maxRadius) {
         return findPath(w,start,goalTest,target,blocked,maxNodes,maxRadius,false);
@@ -164,9 +197,13 @@ final class Walk {
 
     static List<BlockPos> findPath(ClientWorld w,BlockPos start,Predicate<BlockPos> goalTest,
                                    BlockPos target,Set<BlockPos> blocked,int maxNodes,int maxRadius,boolean allowWater) {
-        // Farmland is 15/16 high. A standing player's floored Y can be the
-        // soil block itself. A* cells refer to the open block above the soil.
-        if(w.getBlockState(start).isOf(Blocks.FARMLAND)) start=start.up();
+        return findPathWithGrid(worldGrid(w,allowWater),w,start,goalTest,target,blocked,maxNodes,maxRadius);
+    }
+
+    static List<BlockPos> findPathWithGrid(AStar.Grid grid,ClientWorld w,BlockPos start,Predicate<BlockPos> goalTest,
+                                           BlockPos target,Set<BlockPos> blocked,int maxNodes,int maxRadius) {
+        BlockPos resolved=resolveStart(w,start);
+        boolean snapped=!resolved.equals(start) && !w.getBlockState(start).isOf(Blocks.FARMLAND);
         Set<AStar.Cell> blockedCells=null;
         if(blocked!=null && !blocked.isEmpty()) {
             blockedCells=new HashSet<>(blocked.size()*2);
@@ -174,9 +211,10 @@ final class Walk {
         }
         Predicate<AStar.Cell> cellGoal=goalTest==null?null:cell->goalTest.test(new BlockPos(cell.x(),cell.y(),cell.z()));
         AStar.Cell targetCell=target==null?null:new AStar.Cell(target.getX(),target.getY(),target.getZ());
-        var startCell=new AStar.Cell(start.getX(),start.getY(),start.getZ());
-        var cells=AStar.findPath(worldGrid(w,allowWater),startCell,cellGoal,targetCell,blockedCells,maxNodes,maxRadius);
-        var result=new ArrayList<BlockPos>(cells.size());
+        var startCell=new AStar.Cell(resolved.getX(),resolved.getY(),resolved.getZ());
+        var cells=AStar.findPath(grid,startCell,cellGoal,targetCell,blockedCells,maxNodes,maxRadius);
+        var result=new ArrayList<BlockPos>(cells.size()+(snapped?1:0));
+        if(snapped) result.add(resolved);
         for(var c:cells) result.add(new BlockPos(c.x(),c.y(),c.z()));
         return result;
     }
@@ -243,6 +281,13 @@ final class Walk {
         void markBlocked(BlockPos pos,int durationTicks) {
             if(blockedUntil.size()>128) blockedUntil.clear();
             blockedUntil.put(pos,tickCount+durationTicks);
+        }
+
+        boolean planWithGrid(AStar.Grid grid,ClientWorld w,BlockPos start,Predicate<BlockPos> goalTest,BlockPos target,int maxNodes,int maxRadius) {
+            clear();
+            var path=findPathWithGrid(grid,w,start,goalTest,target,activeBlocked(),maxNodes,maxRadius);
+            route.addAll(path);
+            return !route.isEmpty();
         }
 
         boolean plan(ClientWorld w,BlockPos start,Predicate<BlockPos> goalTest,BlockPos target,int maxNodes,int maxRadius) {

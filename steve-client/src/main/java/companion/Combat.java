@@ -560,30 +560,66 @@ final class Combat {
     }
 
     /**
-     * Plans a terrain-aware retreat path (any walkable Y — stairs, ledges, hillsides!) away from threat.
-     * Avoids freezing at balcony/cliff edges when a single Y-locked point lies in mid-air or inside a wall.
+     * Plans a multi-threat-aware, terrain-aware retreat path (any walkable Y — stairs, ledges, hillsides!)
+     * that actively penalizes stepping near ANY nearby monster so Eine never flees from Zombie A into Zombie B.
      */
     static boolean planFlee(MinecraftClient c,Walk.Navigator nav,ThreatAssessment t,net.minecraft.util.math.BlockPos shelter) {
         var p=c.player;
         if(p==null || c.world==null || t==null || t.threat()==null) return false;
+        var hostiles=new java.util.ArrayList<net.minecraft.util.math.BlockPos>();
+        double rxSum=0.0, rzSum=0.0;
+        for(var e:c.world.getEntities()) {
+            if(!(e instanceof LivingEntity h) || !(e instanceof Monster) || !h.isAlive()) continue;
+            double d=p.distanceTo(h);
+            if(d>18.0) continue;
+            hostiles.add(h.getBlockPos());
+            double wgt=1.0/Math.max(1.5,d*d);
+            rxSum+=(p.getX()-h.getX())*wgt;
+            rzSum+=(p.getZ()-h.getZ())*wgt;
+        }
         var threatPos=t.threat().getBlockPos();
+        if(hostiles.isEmpty()) hostiles.add(threatPos);
+        double rLen=Math.hypot(rxSum,rzSum);
+        Vec3d baseVec;
+        if(rLen>1e-4) {
+            baseVec=new Vec3d((rxSum/rLen)*14.0,0,(rzSum/rLen)*14.0);
+        } else {
+            baseVec=fleeGoal(p,t.threat(),shelter).subtract(p.getPos());
+        }
+        var baseGrid=Walk.worldGrid(c.world,p.isTouchingWater());
+        AStar.Grid threatGrid=new AStar.Grid() {
+            public boolean isSafe(int x,int y,int z) { return baseGrid.isSafe(x,y,z); }
+            public boolean canLand(int x,int y,int z) { return baseGrid.canLand(x,y,z); }
+            public boolean isClear(int x,int y,int z) { return baseGrid.isClear(x,y,z); }
+            public double penalty(int x,int y,int z) {
+                double pen=baseGrid.penalty(x,y,z);
+                for(var m:hostiles) {
+                    double dx=x-m.getX(), dz=z-m.getZ();
+                    double d2=dx*dx+dz*dz;
+                    if(d2<49.0) pen+=36.0/Math.max(1.0,Math.sqrt(d2));
+                }
+                return pen;
+            }
+        };
         var start=p.getBlockPos();
         double curHoriz=Math.hypot(start.getX()-threatPos.getX(),start.getZ()-threatPos.getZ());
         double safeDist=Math.min(18.0,Math.max(11.0,curHoriz+5.0));
         double safeSq=safeDist*safeDist;
-        var primary=fleeGoal(p,t.threat(),shelter);
-        var baseVec=primary.subtract(p.getPos());
-        double[] angles={0.0, Math.toRadians(60), Math.toRadians(-60), Math.toRadians(120), Math.toRadians(-120)};
+        double[] angles={0.0, Math.toRadians(55), Math.toRadians(-55), Math.toRadians(110), Math.toRadians(-110)};
         for(double ang:angles) {
             double cos=Math.cos(ang), sin=Math.sin(ang);
             double rx=baseVec.x*cos-baseVec.z*sin;
             double rz=baseVec.x*sin+baseVec.z*cos;
             var hint=net.minecraft.util.math.BlockPos.ofFloored(p.getX()+rx,p.getY(),p.getZ()+rz);
-            double goalSq=(ang==0.0)?safeSq:Math.max(49.0,(curHoriz+2.5)*(curHoriz+2.5));
-            boolean ok=nav.plan(c.world,start,pos->{
-                double hdx=pos.getX()-threatPos.getX(), hdz=pos.getZ()-threatPos.getZ();
-                return (hdx*hdx+hdz*hdz)>=goalSq && !Walk.hazard(c.world.getBlockState(pos.down()));
-            },hint,500,28);
+            double goalSq=(ang==0.0)?safeSq:Math.max(64.0,(curHoriz+3.0)*(curHoriz+3.0));
+            boolean ok=nav.planWithGrid(threatGrid,c.world,start,pos->{
+                if(Walk.hazard(c.world.getBlockState(pos.down()))) return false;
+                for(var m:hostiles) {
+                    double hdx=pos.getX()-m.getX(), hdz=pos.getZ()-m.getZ();
+                    if((hdx*hdx+hdz*hdz)<(m.equals(threatPos)?goalSq:36.0)) return false;
+                }
+                return true;
+            },hint,600,28);
             if(ok) return true;
         }
         return false;

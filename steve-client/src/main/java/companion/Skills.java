@@ -695,9 +695,10 @@ final class Skills {
             boolean penned=false;
             if(!named && !pet && w!=null && e instanceof AnimalEntity) {
                 var pos=e.getBlockPos();
-                int fencedSides=0;
+                int fencedSides=0, walledSides=0;
                 for(var dir:Direction.Type.HORIZONTAL) {
-                    for(int r=1;r<=6;r++) {
+                    boolean foundFence=false, foundWall=false;
+                    for(int r=1;r<=8;r++) {
                         var q=pos.offset(dir,r);
                         if(!w.isChunkLoaded(q)) break;
                         var st=w.getBlockState(q);
@@ -706,12 +707,18 @@ final class Skills {
                            st.getBlock() instanceof net.minecraft.block.WallBlock || st.isIn(BlockTags.FENCES) ||
                            st.getBlock() instanceof net.minecraft.block.DoorBlock ||
                            up.getBlock() instanceof net.minecraft.block.FenceBlock || up.getBlock() instanceof net.minecraft.block.FenceGateBlock) {
-                            fencedSides++;
+                            foundFence=true; foundWall=true;
+                            break;
+                        }
+                        if(!st.getCollisionShape(w,q).isEmpty() && !up.getCollisionShape(w,q.up()).isEmpty()) {
+                            foundWall=true;
                             break;
                         }
                     }
+                    if(foundFence) fencedSides++;
+                    if(foundWall) walledSides++;
                 }
-                penned=fencedSides>=3;
+                penned=fencedSides>=3 || (fencedSides>=2 && walledSides>=4);
             }
             return PastureRules.isProtectedPrey(named,pet,penned);
         }
