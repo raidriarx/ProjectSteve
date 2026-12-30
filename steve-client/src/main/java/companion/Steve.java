@@ -358,6 +358,9 @@ public final class Steve implements ClientModInitializer {
             nextIdea=b.seconds+10;
         } finally {
             longThought=null;
+            // Reset blocked-survey cooldown AFTER LongThink finishes (since LongThink itself takes ~50s,
+            // resetting only at start causes an infinite back-to-back LongThink loop!).
+            if(b!=null) lastBlockedSurvey=b.seconds;
         }
     }
 
@@ -815,7 +818,7 @@ public final class Steve implements ClientModInitializer {
             work.removeIf(a->!a.equals(playerMemory.committedStep()) && !a.equals("interact:bed"));
             continueRoutine(work,nightOrSunset);
         }
-        boolean blockedReview=motion.stuck && b.seconds-lastBlockedSurvey>=30;
+        boolean blockedReview=motion.stuck && skills!=null && skills.hasActiveSkill() && b.seconds-lastBlockedSurvey>=45;
         // Background Long Think triggers: only on dry ground when safe (never while swimming/drowning in water!).
         boolean naturalPonder=mindset!=null && longThought==null && thought==null && !combat.danger() && !p.isTouchingWater() && !b.tagging && b.seconds>=b.quietUntil && (
             blockedReview || (mindset.ponderCount==0 && b.seconds>=12) ||

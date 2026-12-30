@@ -269,11 +269,12 @@ final class Walk {
         for(int dx=-1;dx<=1;dx++) {
             for(int dz=-1;dz<=1;dz++) {
                 if(dx==0 && dz==0) continue;
-                for(int dy=0;dy<=1;dy++) {
+                for(int dy:new int[]{0,-1,1,-2}) {
                     var cand=start.add(dx,dy,dz);
                     if(!safe(w,cand)) continue;
+                    if(dy<0 && (!clear(w,start.add(dx,1,dz)) || (dy==-2 && !clear(w,start.add(dx,0,dz))))) continue;
                     boolean cardinal=(dx==0 || dz==0);
-                    double sq=Vec3d.ofBottomCenter(cand).squaredDistanceTo(pos)-(cardinal?0.20:0.0);
+                    double sq=Vec3d.ofBottomCenter(cand).squaredDistanceTo(pos)-(cardinal?0.20:0.0)+(dy==0?0.0:Math.abs(dy)*0.15);
                     boolean sameSide=(dx==0 || dx*ox>=-0.05) && (dz==0 || dz*oz>=-0.05);
                     if(sameSide && sq<bestSameSq) { bestSameSq=sq; bestSameSide=cand; }
                     if(sq<bestAnySq) { bestAnySq=sq; bestAny=cand; }
