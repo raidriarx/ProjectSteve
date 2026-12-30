@@ -1440,6 +1440,19 @@ final class BrainTestExperience {
             assert penMs.activeBuild!=null && Math.abs(penMs.activeBuild.anchorX-(-156))<=2 && penMs.activeBuild.anchorY==62
                 : "Non-home cow pen must anchor locally near farm/cows, not 200m away at old site: "+
                   (penMs.activeBuild!=null?penMs.activeBuild.anchorX+","+penMs.activeBuild.anchorY+","+penMs.activeBuild.anchorZ:"null");
+
+            // 32. Codex 19:05 + rxdr 19:09 — Avoid move:farm<->explore ping-pong on recently inspected immature field,
+            //     release 85m farm leash when local wildlife is hunted out, and surface real farm-vs-animals choice!
+            assert PastureRules.shouldStayNearFarm(true,0,false) : "Fresh food search may check local area around farm first";
+            assert !PastureRules.shouldStayNearFarm(true,2,false) : "After 2 empty local legs, 85m leash must release for outward herd search";
+            assert PastureRules.shouldStayNearFarm(true,3,true) : "Live local animal trail still allows staying nearby";
+            var pingAvail=new ArrayList<>(List.of("move:farm","move:explore","move:north"));
+            var pingAdv=new ProjectAdvisor(sustBook,new ProjectAdvisor.Situation(mainPt,97,20,6,0,3,1,true,false,40,10,false,false),pingAvail);
+            pingAdv.foodStrategy(true,false,2,5,4,false,"{west=251}");
+            var pingRep=pingAdv.plan("rxdr",false);
+            assert pingAvail.getFirst().equals("move:explore") && pingAvail.indexOf("move:explore")<pingAvail.indexOf("move:farm")
+                && String.valueOf(pingRep.get("foodChoice")).contains("hunted out")
+                : "Recently inspected immature field with no work must yield to outward expedition: "+pingAvail;
             System.out.println("Closed-loop objective, respawn guard, and strategy-switch tests passed");
         } finally {
             Files.deleteIfExists(file);

@@ -52,6 +52,7 @@ final class SkillContext {
     int ticks, waitUntil, trips;
     double lastExploreAngle=Double.NaN;
     int lastExploreTick=-9999;
+    int emptyFoodExplores=0;
     String phase="";
 
     SkillContext(MinecraftClient client,Brain brain,boolean allowWorldModify) {

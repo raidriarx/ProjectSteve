@@ -122,6 +122,11 @@ final class PastureRules {
         return hp>9f && food>6 && !night && !danger;
     }
 
+    /** Returns true only while local wildlife hasn't been proven depleted yet; releases the 85m farm leash once local valley is hunted out! */
+    static boolean shouldStayNearFarm(boolean needFood,int emptyFoodExplores,boolean hasLocalTrail) {
+        return needFood && (hasLocalTrail || emptyFoodExplores<2);
+    }
+
     /** Unloaded = unknown (NEVER marks farm expansion complete when chunk is unloaded!). */
     static boolean farmTargetMet(boolean loaded,int connectedPlanted,int target) {
         return loaded && connectedPlanted>=target;

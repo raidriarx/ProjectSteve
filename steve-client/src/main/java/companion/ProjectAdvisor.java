@@ -255,6 +255,36 @@ final class ProjectAdvisor {
         }
     }
 
+    /**
+     * Surfaces the real strategic food choice without hardcoding:
+     * 1. Avoids move:farm <-> move:explore ping-pong on a recently inspected immature field with no ripe crops or safe work.
+     * 2. Tells Alden plainly when local wildlife is hunted out (0 animals across N scouting legs) so he decides whether to
+     *    grow/tend the riverside field until food is self-sufficient OR venture farther outward (150-350m) for fresh herds!
+     */
+    void foodStrategy(boolean checkedTodayImmature,boolean hasFarmWork,int emptyFoodExplores,
+                      int connectedCrops,int maxCropAge,boolean safeExpand,String travelCoverage) {
+        if(checkedTodayImmature && !hasFarmWork && allowed.contains("move:farm")) {
+            cautions.add("move:farm: field already checked today with 0 ripe crops and no safe expansion work right now");
+            var cur=options.get("move:farm");
+            options.put("move:farm",new Step("move:farm",Math.min(cur!=null?cur.score:0,-55),
+                "recently inspected immature field has no viable work right now"));
+        }
+        if(s.meals<2 || s.food<=12) {
+            boolean depleted=emptyFoodExplores>=2;
+            String farmSide=safeExpand
+                ?"grow/expand main field ("+connectedCrops+" connected crops, max stage "+maxCropAge+"/7) until bread covers food"
+                :"main field ("+connectedCrops+" crops, max stage "+maxCropAge+"/7) needs time to ripen (or hunger>6 to expand)";
+            String huntSide=depleted
+                ?"local valley hunted out ("+emptyFoodExplores+" empty scouting legs) — 85m leash released, venture 150-350m outward (move:explore or move:north/east/south/west) for fresh cow/sheep herds"
+                :"hunt nearby wildlife or scout outward for herds";
+            report.put("foodChoice","Decide strategy: [Farm] "+farmSide+"  VS  [Animals] "+huntSide+
+                (travelCoverage!=null && !travelCoverage.isEmpty()?" | "+travelCoverage:""));
+            if(depleted && !s.night && s.hp>9) {
+                offer("move:explore",106,"venture far beyond hunted-out valley for fresh cow/sheep herds");
+            }
+        }
+    }
+
     void farmStatus(int totalCrops,int matureCrops,int maxAge,String coords,int dist) {
         farmStatus(totalCrops,matureCrops,maxAge,coords,dist,true);
     }

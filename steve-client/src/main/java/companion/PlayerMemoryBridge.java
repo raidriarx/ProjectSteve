@@ -592,6 +592,19 @@ final class PlayerMemoryBridge {
             advisor.sustainableFarming(farmLoaded,fieldReport,seedsHeld,hasHoe,safeExpand,
                 knownFarmPos!=null?knownFarmPos.toShortString():"",farmDist,wheatHeld,safeNutrition);
         }
+        int emptyExplores=skills!=null?skills.ctx.emptyFoodExplores:0;
+        if(allowed.stream().anyMatch(a->a.startsWith("hunt:")) && skills!=null) {
+            skills.ctx.emptyFoodExplores=0;
+            emptyExplores=0;
+        }
+        int obsConnected=fieldReport!=null?fieldReport.connectedPlanted():rememberedConnected;
+        String foodCov=emptyExplores>=2?book.coverage(herePt,c.world.getTime()):"";
+        advisor.foodStrategy(checkedTodayImmature,hasFarmWork,emptyExplores,obsConnected,maxCropAge,safeExpand,foodCov);
+        if(checkedTodayImmature && !hasFarmWork && allowed.contains("move:farm") &&
+           allowed.stream().anyMatch(a->!a.equals("move:farm") && !a.equals("continue") && !a.equals("ponder") && !a.equals("rest"))) {
+            // Avoid returning to a recently inspected immature field when there is zero ripe/safe work right now!
+            allowed.remove("move:farm");
+        }
         if(allowed.contains("farm:harvest")) {
             advisor.offer("farm:harvest",118,"harvest mature crops for wheat/bread");
         } else if(allowed.contains("craft:bread")) {
