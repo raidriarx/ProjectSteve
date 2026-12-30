@@ -31,7 +31,7 @@ final class Mind {
     static final URI ENDPOINT=loopbackEndpoint(System.getProperty("steve.ollama","http://127.0.0.1:11434"));
     static volatile byte[] gameFrame;
     static final List<String> ACTIONS=List.of(
-        "continue","ponder","build","gather","mine","craft","place","smelt","farm","breed","hunt","store","interact","move","shelter","levelup","rest","visit","inspect","invite"
+        "continue","ponder","build","gather","mine","craft","place","smelt","farm","breed","herd","hunt","store","interact","move","shelter","levelup","rest","visit","inspect","invite"
     );
     private static final Pattern THINK_BLOCK=Pattern.compile("(?s)<think>.*?</think>");
 
@@ -46,7 +46,7 @@ final class Mind {
            - Follow your current project patiently. If you already carry blocks for activeBuild, keep building ("build:work") instead of walking away to gather more; if you need planks and already carry logs, craft planks in-place (1 log = 4 planks!) before chopping more trees!
            - Don't randomly dig holes or scatter crafting tables/chests across cliffs; respect your stationDiscipline and keep a real, organized homestead.
            - Choose "ponder" whenever you want to pause, look around, rethink your Master Plan, change your habits/tuning, or design a brand-new freeform 3D build (house, tower, barn, bridge, fenced garden, expansion, etc.)!
-        4. Progress naturally: wood -> stone -> iron (pickaxe + armor + shield!) -> diamond / modded class gear; build a real home with bed/stations inside, a real crop farm (till & plant next to natural water — no bucket needed, and don't build walls/houses before you have food!), and dry inland mines.
+        4. Progress with genuine ambition: wood -> stone -> iron (pickaxe + full armor + shield!) -> diamond / modded class gear -> Nether & End; build a thriving homestead with bed/stations inside, a productive crop farm (till & plant next to natural water), optional fenced livestock pastures (build a closed fence pen + fence gate on flat grass, lure 2+ cows inside with wheat using "herd:cow", breed them with "breed:cow", and keep >=2 breeders alive!), and dry inland mines.
         5. Respect Hard-mode danger, hunger ("rest" never restores hunger!), and nightfall. When hunger <= 12 with 0 safe food: HUNT & COOK animals ("hunt:*", or "move:explore" / "move:north|east|south|west" to venture far into open plains/meadows for animals) FIRST — wheat takes days to grow and building walls while starving kills you! If animals, sheep, or biomes aren't near camp, commit to traveling far outward instead of circling near camp, and genuinely listen when rxdr gives you advice or suggests a direction. On "loopAlert" or "goal.stale", diagnose from "trace" or choose "ponder" to genuinely rethink your strategy.
 
         OUTPUT JSON:
@@ -62,20 +62,20 @@ final class Mind {
         You are %s in deep LONG THINK ("Ponder") mode — you've paused in the world to breathe, look out across the landscape (your first-person screenshot + terrain map + recent memories + diary + inventory), and think freely like a REAL human Minecraft player, NOT a robot running a checklist.
 
         Synthesize your own deep prior thoughts into valid JSON that evolves BOTH your inner life AND your practical next steps:
-        1. INNER LIFE & VOICE (be genuinely human, observant, imaginative, and grounded in what really happened — never hallucinate items you don't own!):
-           - "reflection": a rich, natural personal diary reflection (2-4 vivid sentences, <=480 chars) about what you see, how you feel about your journey/triumphs/close calls, what sparked your imagination, and why you're choosing your next direction.
-           - "persona": your evolving self-description, tastes, aesthetic style, fears, and personality (<=220 chars).
-           - "dreams": 1-3 big, inspiring multi-day creative or adventurous aspirations (architecture, exploration, mastery, surprises for rxdr — NOT mundane chores!).
+        1. INNER LIFE, INDIVIDUALITY & EVOLVING AMBITION (be genuinely human, observant, imaginative, and grounded in what really happened — never hallucinate items you don't own!):
+           - "reflection": a fresh, vivid personal diary reflection (2-4 sentences, <=480 chars) about what you see, what you achieved or want next, and why — NEVER repeat earlier diary phrases!
+           - "persona": your own evolving personality, tastes, and drive (<=220 chars). Keep your unique voice, but let your ambitions grow as you master survival instead of staying passive!
+           - "dreams": 1-3 bold, inspiring multi-day aspirations (e.g. a thriving fenced cow ranch for endless steak & leather, full iron/diamond armor, a landmark barn/watchtower/home for rxdr, conquering the Nether & End).
            - "curiosities": 1-3 genuine open wonders or questions about this world you want to discover.
-           - "socialNote": a warm, personal thought about what you'd like to tell, show, or do with rxdr next time they visit (<=180 chars).
+           - "socialNote": a warm, personal thought about what you'd like to tell, show, or build with rxdr next time they visit (<=180 chars).
         2. GROUNDED PLAN & SELF-MODIFICATION:
-           - Consult "playerMemory" (landmarks, lessons, designBudget, commitment, episodeNotes, craftedBefore — past crafts remain real history even if items were lost; live "observedNow", "self", and "commitment" ALWAYS override stale past episodeNotes!).
-           - Update "projectTitle", "phases", "phaseIndex", personal "rules" (up to 5 natural habits, not robotic alerts), and "tuning" (0..100 sliders + ponderIntervalSec 90..600).
+           - Consult "playerMemory" (landmarks, lessons, designBudget, herdStatus, ambitionHorizon, commitment, episodeNotes, craftedBefore — past crafts remain real history even if items were lost; live "observedNow", "self", and "commitment" ALWAYS override stale past episodeNotes!).
+           - Update "projectTitle", "phases", "phaseIndex", personal "rules" (up to 5 practical habits — replace or drop any stale/ineffective rule that isn't helping!), and "tuning" (0..100 sliders + ponderIntervalSec 90..600).
         3. DESIGN ANYTHING YOU WANT TO BUILD ("blueprint", optional!):
            - Check "playerMemory.designBudget" (if present) for your REAL block/log counts and conversion ratios so you design something you can realistically build!
            - Only output a "blueprint" when you want to start or revise a real build AND you are on/near a good dry flat site (if not on good flat inland ground yet, plan "build:scout" first!).
-           - You can build ANYTHING: a cozy plank-and-log cottage with windows/door/roof/bed/furnace/chest, a stone watchtower, a cozy tavern, a barn, a porch, a bridge, a minehead lodge, or a room expansion!
-           - Keep footprints practical and human-scale (e.g. 5x5 to 9x9, 3 to 6 layers tall, <=13x13x10 max) using materials you can realistically gather/craft (e.g. oak_planks, birch_planks, oak_log, cobblestone, oak_door, torch, glass, oak_fence, crafting_table, furnace, chest, white_bed, dirt).
+           - You can build ANYTHING: a cozy plank-and-log cottage, a **fenced cow pasture / ranch pen** (just 1 layer of `oak_fence`/`birch_fence` walls + 1 `oak_fence_gate`/`birch_fence_gate` on flat grass with NO step-out blocks, then lure 2+ cows inside via `herd:cow` with wheat and breed via `breed:cow`!), a stone watchtower, a barn, a porch, a bridge, or a minehead lodge!
+           - Keep footprints practical and human-scale (e.g. 5x5 to 9x9, 1 to 6 layers tall, <=13x13x10 max) using materials you can realistically gather/craft (e.g. oak_planks, birch_planks, oak_log, cobblestone, oak_door, torch, glass, oak_fence, birch_fence, oak_fence_gate, birch_fence_gate, crafting_table, furnace, chest, white_bed, dirt).
            - Format for "blueprint" (use composable 3D "ops" in relative [x,y,z] coords from [0,0,0] up to [12,9,12]):
              - "name": short build title
              - "isHome": true if this is your living house/base (only design an isHome build once on surface/scouted site, NEVER underground!)
@@ -158,6 +158,10 @@ final class Mind {
     }
 
     static boolean similar(String a,String b) {
+        return similar(a,b,0.65);
+    }
+
+    static boolean similar(String a,String b,double threshold) {
         String na=normalize(a), nb=normalize(b);
         if(na.isEmpty() || nb.isEmpty()) return false;
         if(na.equals(nb) || na.contains(nb) || nb.contains(na)) return true;
@@ -169,7 +173,7 @@ final class Mind {
         int inter=0;
         for(String w:wa) if(wb.contains(w)) inter++;
         int union=wa.size()+wb.size()-inter;
-        return union>0 && (double)inter/union>=0.65;
+        return union>0 && (double)inter/union>=threshold;
     }
 
     private static String normalize(String s) {

@@ -54,6 +54,13 @@ final class PlayerMemoryBridge {
         book.see("farm",at,day(c),Map.of("crops",crops,"mature",mature,"maxAge",maxAge,"irrigated",irrigated));
         book.save(file);
     }
+    /** Persists a collision-verified bounded pasture landmark with observed herd counts. */
+    void onPastureVerified(MinecraftClient c,BlockPos center,int adults,int calves,int area) {
+        if(!ready(c) || center==null) return;
+        var at=point(c,center);
+        book.see("pasture",at,day(c),Map.of("adults",adults,"calves",calves,"area",area));
+        book.save(file);
+    }
     void onDeath(MinecraftClient c) {
         if(!ready(c)) return;
         interrupt();
@@ -533,12 +540,29 @@ final class PlayerMemoryBridge {
             advisor.offer("move:farm",107,"return to remembered farm to check/tend/harvest crops");
         }
 
+        // Optional livestock ranching status (verified bounded pasture via collision-aware flood fill — never 12 loose fences!):
+        var verifiedPen=skills!=null?WorldSkills.HerdSkill.scanVerifiedPen(skills.ctx):null;
+        int[] penCows=verifiedPen!=null?WorldSkills.HerdSkill.countInsidePen(c.world,verifiedPen,"cow"):new int[]{0,0};
+        if(verifiedPen!=null) {
+            book.see("pasture",point(c,verifiedPen.center()),day(c),
+                Map.of("adults",penCows[0],"calves",penCows[1],"area",verifiedPen.interiorArea()));
+        }
+        String projText=(context.get("mindset") instanceof Map<?,?> mm
+            ? Objects.toString(mm.get("project"),"")+" "+Objects.toString(mm.get("projectTitle"),"")
+            : book.project);
+        boolean ranchChosen=PastureRules.isRanchProjectText(projText);
+        int wheatHeld=bag.getOrDefault("wheat",0);
+        advisor.ranching(verifiedPen!=null,verifiedPen!=null?verifiedPen.center().toShortString():"",
+            penCows[0],penCows[1],wheatHeld,ranchChosen);
+
         // Sync reusable closed-loop objective with unified prerequisite dependency chains:
         // 1. Food recovery stays active whenever actual safe nutrition < 12 (even for 2+ low-nutrition items totaling <12!).
         // 2. Next gate: Bed setup when no known bed exists in this dimension and carrying wool (or frequent deaths).
         // 3. Renewable farm gate: Establish a real verified renewable crop plot (>=6 live crops in world) when carrying seeds + hoe/farmland.
-        // 4. Otherwise: Non-food gear upgrade (ore upgrades -> torch prep + mining; animal-drop upgrades -> bound producer hunt/rescore!).
+        // 4. Optional self-chosen ranching loop: ONLY tracked when the bot itself chose a cow-ranch/pasture project (leaves room for iron!).
+        // 5. Otherwise: Non-food gear upgrade (ore upgrades -> torch prep + mining; animal-drop upgrades -> bound producer hunt/rescore!).
         boolean farmEstablished=liveCrops>=6 || (book.progress.achievements.stream().anyMatch(m->m.contains("Plant a renewable crop plot")) && liveCrops>=3);
+        int ranchStage=(verifiedPen!=null?1:0)+(penCows[0]>=2?1:0)+(penCows[1]>=1?1:0)+(penCows[0]>=4?1:0);
         if(safeNutrition<12) {
             var prereqs=new ArrayList<String>();
             if(allowed.contains("smelt:collect")) prereqs.add("smelt:collect");
@@ -632,6 +656,25 @@ final class PlayerMemoryBridge {
             lastViableApproaches=List.of();
             book.progress.syncObjective("farm_setup","Plant a renewable crop plot",
                 "crops>=6 planted near water",liveCrops,6,0,foodLvl,book.totalDeaths,day(c),List.of(),"",List.of(),"farm:plant",true);
+        } else if(ranchChosen && ranchStage<3) {
+            var prereqs=new ArrayList<String>();
+            if(verifiedPen==null && allowed.contains("build:work")) prereqs.add("build:work");
+            if(verifiedPen!=null && penCows[0]>=2 && allowed.contains("breed:cow")) prereqs.add("breed:cow");
+            if(verifiedPen!=null && penCows[0]<2 && allowed.contains("herd:cow")) prereqs.add("herd:cow");
+            String exactNext=prereqs.isEmpty()?"":prereqs.getFirst();
+            var viable=new ArrayList<String>();
+            if(!exactNext.isEmpty()) viable.add(ProjectProgress.approachOf(exactNext));
+            if(allowed.contains("breed:cow") || allowed.contains("herd:cow")) viable.add("ranch");
+            if(allowed.contains("build:work")) viable.add("build");
+            if(allowed.contains("move:explore")) viable.add("explore");
+            lastViableApproaches=List.copyOf(viable);
+            book.progress.syncObjective("ranch_setup","Establish a bounded cow ranch",
+                "verified pen + >=2 adult cows + calf inside",ranchStage,3,0,foodLvl,book.totalDeaths,day(c),
+                viable,exactNext,prereqs,"breed:cow",ranchStage>=3);
+        } else if(ranchStage>=3 && book.progress.activeObjective!=null && "ranch_setup".equals(book.progress.activeObjective.id)) {
+            lastViableApproaches=List.of();
+            book.progress.syncObjective("ranch_setup","Establish a bounded cow ranch",
+                "verified pen + >=2 adult cows + calf inside",ranchStage,3,0,foodLvl,book.totalDeaths,day(c),List.of(),"",List.of(),"breed:cow",true);
         } else if(goal!=null) {
             int held=goal.reserved().values().stream().mapToInt(Integer::intValue).sum();
             int missing=goal.deficits().values().stream().mapToInt(Integer::intValue).sum();
@@ -793,6 +836,17 @@ final class PlayerMemoryBridge {
             for(var st:c.player.getInventory().main)
                 if(st.getItem() instanceof BlockItem) blocks.merge(id(st.getItem()),st.getCount(),Integer::sum);
             if(!blocks.isEmpty()) report.put("designBudget",ProjectProgress.palette(blocks,planks));
+            // Surface grounded next-step ambition opportunities in Ponder (never forcing a single persona or canned score!).
+            var horizon=new ArrayList<String>();
+            if(book.places.stream().noneMatch(l->"pasture".equals(l.type()) && here.dimension().equals(l.at().dimension()))) {
+                horizon.add("Optional ranch project: build a bounded fenced cow pen (1-layer fence + fence_gate on flat grass), lure 2+ cows with wheat (herd:cow), and breed (breed:cow) for renewable steak & leather");
+            }
+            if(s.armor()<12) horizon.add("Armor gap ("+s.armor()+"/15): deep iron mining -> iron armor reduces skeleton deaths dramatically");
+            if(s.tier()>=3) horizon.add("Tier-"+s.tier()+" pickaxe ready: deep descent to Y=-50..-54 unlocks diamonds");
+            if(mindset!=null && mindset.ponderCount-mindset.rulesUpdatedPonder>=6 && !mindset.rules.isEmpty() && book.progress.attempts>=25) {
+                horizon.add("Your rules have been unchanged for "+(mindset.ponderCount-mindset.rulesUpdatedPonder)+" ponders — feel free to drop or rewrite any habit that no longer fits");
+            }
+            if(!horizon.isEmpty()) report.put("ambitionHorizon",horizon);
         }
         var inventory=new HashMap<String,Integer>();
         var tools=new ArrayList<String>();

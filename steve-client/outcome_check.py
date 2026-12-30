@@ -29,6 +29,10 @@ def measure(stats, advancements):
               "cooked_meat_collected": count("crafted", COOKED), "food_used": count("used", FOOD),
               "rotten_flesh_used": count("used", ["rotten_flesh"]),
               "wheat_seeds_used": count("used", ["wheat_seeds"]), "wheat_collected": count("picked_up", ["wheat"]),
+              "bread_crafted": count("crafted", ["bread"]),
+              "animals_bred": count("custom", ["animals_bred"]),
+              "beef_collected": count("picked_up", ["beef", "cooked_beef"]),
+              "leather_collected": count("picked_up", ["leather"]),
               "bed_sleeps": count("custom", ["sleep_in_bed"])}
     for item in ("stone_pickaxe", "iron_ingot", "iron_pickaxe", "shield", "iron_boots",
                  "iron_leggings", "iron_chestplate", "iron_helmet", "crafting_table", "furnace", "chest"):

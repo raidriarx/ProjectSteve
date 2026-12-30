@@ -325,6 +325,7 @@ final class RecipeEngine {
             if(k.endsWith("_planks") && result.isIn(ItemTags.PLANKS)) return true;
             if(k.endsWith("_door") && result.isIn(ItemTags.DOORS)) return true;
             if(k.endsWith("_fence") && result.isIn(ItemTags.FENCES)) return true;
+            if(k.endsWith("_fence_gate") && result.isIn(ItemTags.FENCE_GATES)) return true;
             if(k.endsWith("_bed") && result.isIn(ItemTags.BEDS)) return true;
         }
         return false;

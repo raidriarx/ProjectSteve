@@ -335,6 +335,7 @@ final class Mindset {
     List<String> completedBuilds=new ArrayList<>();
     transient int lastPonderSec=-999;
     int ponderCount=0;
+    int rulesUpdatedPonder=0;
     boolean hasScoutedSite;
     int siteX, siteY, siteZ;
 
@@ -418,9 +419,11 @@ final class Mindset {
         if(res.reflection()!=null && !res.reflection().isBlank()) {
             reflection=res.reflection();
             if(diary==null) diary=new ArrayList<>();
-            if(diary.isEmpty() || !Mind.similar(diary.get(diary.size()-1),reflection)) {
-                diary.add(reflection);
+            boolean dup=false;
+            for(var old:diary) {
+                if(Mind.similar(old,reflection,0.50)) { dup=true; break; }
             }
+            if(!dup) diary.add(reflection);
         }
         if(res.persona()!=null && !res.persona().isBlank()) persona=res.persona();
         if(res.dreams()!=null && !res.dreams().isEmpty()) dreams=new ArrayList<>(res.dreams());
@@ -434,7 +437,17 @@ final class Mindset {
             phaseIndex=Math.clamp(res.phaseIndex(),0,phases.size()-1);
         }
         if(res.rules()!=null && !res.rules().isEmpty()) {
-            rules=new ArrayList<>(res.rules());
+            var nextRules=new ArrayList<>(res.rules());
+            if(!nextRules.equals(rules)) {
+                rules=nextRules;
+                rulesUpdatedPonder=ponderCount;
+            } else if(ponderCount-rulesUpdatedPonder>=10 && !rules.isEmpty()) {
+                rules.removeFirst();
+                rulesUpdatedPonder=ponderCount;
+            }
+        } else if(ponderCount-rulesUpdatedPonder>=10 && !rules.isEmpty()) {
+            rules.removeFirst();
+            rulesUpdatedPonder=ponderCount;
         }
         if(res.tuning()!=null) {
             var t=res.tuning();

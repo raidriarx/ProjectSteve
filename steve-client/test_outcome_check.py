@@ -24,3 +24,14 @@ def test_baseline_and_resets():
     assert differences({}, sample(2)) == differences(sample(2), sample(0)) == {}
     assert differences(sample(1), sample(3)) == {"food_used": 2}
     assert differences(sample(1), dict(sample(2), uuid="b")) == {}
+
+
+def test_ranching_and_bread_counters():
+    m = measure({"minecraft:custom": {"minecraft:animals_bred": 3},
+                 "minecraft:crafted": {"minecraft:bread": 4},
+                 "minecraft:picked_up": {"minecraft:beef": 6, "minecraft:cooked_beef": 2, "minecraft:leather": 5}},
+                {})
+    assert m["animals_bred"] == 3
+    assert m["bread_crafted"] == 4
+    assert m["beef_collected"] == 8
+    assert m["leather_collected"] == 5

@@ -1197,6 +1197,63 @@ final class BrainTestExperience {
             assert protBook.progress.activeObjective.failedApproaches.contains("mine_descend")
                 && "explore".equals(protBook.progress.activeObjective.approach)
                 : "Two protected_station mine:descend failures must switch strategy cleanly instead of looping";
+
+            // 28. Codex 16:42 collision-aware bounded pasture verifier (PastureRules):
+            // (a) Valid 5x5 fenced pen with closed gate -> valid=true, interiorArea=9, gateCount=1
+            var penGrid=new PastureRules.Cell[7][7];
+            for(int x=0;x<7;x++) for(int z=0;z<7;z++) penGrid[x][z]=PastureRules.Cell.FLOOR;
+            for(int i=1;i<=5;i++) {
+                penGrid[1][i]=PastureRules.Cell.WALL;
+                penGrid[5][i]=PastureRules.Cell.WALL;
+                penGrid[i][1]=PastureRules.Cell.WALL;
+                penGrid[i][5]=PastureRules.Cell.WALL;
+            }
+            penGrid[3][1]=PastureRules.Cell.GATE;
+            var okEnc=PastureRules.verifyEnclosure(penGrid,3,3);
+            assert okEnc.valid() && okEnc.interiorArea()==9 && okEnc.gateCount()==1
+                : "Valid 5x5 closed-gate pen must verify: "+okEnc;
+            // (b) 1-block open gap (12+ loose fences prove nothing!) -> invalid ("open_gap")
+            penGrid[5][3]=PastureRules.Cell.FLOOR;
+            var gapEnc=PastureRules.verifyEnclosure(penGrid,3,3);
+            assert !gapEnc.valid() && "open_gap".equals(gapEnc.reason())
+                : "Pen with 1-block gap must fail verification: "+gapEnc;
+            penGrid[5][3]=PastureRules.Cell.WALL;
+            // (c) Step-out slope block inside/adjacent to fence -> invalid ("step_out_escape")
+            penGrid[4][4]=PastureRules.Cell.STEP_OUT;
+            var stepEnc=PastureRules.verifyEnclosure(penGrid,3,3);
+            assert !stepEnc.valid() && "step_out_escape".equals(stepEnc.reason())
+                : "Pen with step-out escape block must fail verification: "+stepEnc;
+            penGrid[4][4]=PastureRules.Cell.FLOOR;
+            // (d) Sealed box with NO gate -> invalid ("no_gate")
+            penGrid[3][1]=PastureRules.Cell.WALL;
+            var noGateEnc=PastureRules.verifyEnclosure(penGrid,3,3);
+            assert !noGateEnc.valid() && "no_gate".equals(noGateEnc.reason())
+                : "Enclosure without a fence gate must fail verification: "+noGateEnc;
+
+            // 29. Self-chosen cow ranching loop, breeding-pair conservation, Mind herd parsing, & diary deduplication:
+            var herdIdea=Mind.parse("{\"goal\":\"Lure cow to pasture\",\"action\":\"herd:cow\",\"journal\":\"Bringing a cow home.\"}");
+            assert "herd".equals(herdIdea.action()) && "cow".equals(herdIdea.target()) : "Mind must parse herd:cow cleanly";
+            assert PastureRules.isRanchProjectText("Build Fenced Cow Pasture") && !PastureRules.isRanchProjectText("Mine Iron Ore");
+            var ranchBook=new ExperienceBook();
+            var ranchAvail=new ArrayList<>(List.of("hunt:cow","herd:cow","breed:cow","move:explore"));
+            var ranchAdv=new ProjectAdvisor(ranchBook,new ProjectAdvisor.Situation(sitePt,85,20,18,3,3,1,true,false,10,0,false,false),ranchAvail);
+            ranchAdv.ranching(true,"-155, 62, -90",2,0,6,true);
+            var ranchRep=ranchAdv.plan("rxdr",false);
+            assert ranchAvail.getFirst().equals("breed:cow") && ranchAvail.indexOf("herd:cow")<ranchAvail.indexOf("hunt:cow")
+                && String.valueOf(ranchRep.get("herdStatus")).contains("conserve breeding pair")
+                : "Self-chosen cow ranch must prioritize breed:cow & herd:cow and conserve last 2 breeders: "+ranchAvail;
+            // Diary deduplication across ALL stored entries (stops 6 identical poetic paragraphs!):
+            var ms=new Mindset();
+            ms.applyPonder(new Mind.PonderResult("Damp earth clings to my boots by the riverside.",
+                "Ambitious rancher",List.of("Build cow ranch"),List.of(),"","Cow Ranch",List.of("Build pen"),0,
+                List.of("Rule A"),Map.of(),null,false,"continue"),100,0,70,0);
+            ms.applyPonder(new Mind.PonderResult("A completely new reflection about forging iron armor underground.",
+                "Ambitious rancher",List.of("Build cow ranch"),List.of(),"","Cow Ranch",List.of("Build pen"),0,
+                List.of("Rule A"),Map.of(),null,false,"continue"),200,0,70,0);
+            ms.applyPonder(new Mind.PonderResult("Damp earth clings to my boots by the quiet riverside!",
+                "Ambitious rancher",List.of("Build cow ranch"),List.of(),"","Cow Ranch",List.of("Build pen"),0,
+                List.of("Rule A"),Map.of(),null,false,"continue"),300,0,70,0);
+            assert ms.diary.size()==2 : "Duplicate diary prose across history must be skipped: "+ms.diary;
             System.out.println("Closed-loop objective, respawn guard, and strategy-switch tests passed");
         } finally {
             Files.deleteIfExists(file);

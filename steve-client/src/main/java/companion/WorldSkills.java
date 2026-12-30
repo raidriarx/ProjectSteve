@@ -1303,7 +1303,7 @@ final class WorldSkills {
             var candidates=new ArrayList<AnimalEntity>();
             for(var e:w.getEntities()) {
                 if(!(e instanceof AnimalEntity a) || !a.isAlive() || a.isBaby()) continue;
-                if(p.squaredDistanceTo(a)>24*24 || !p.canSee(a)) continue;
+                if(p.squaredDistanceTo(a)>32*32) continue;
                 if(ctx.ticks<ctx.bredUntilTick.getOrDefault(a.getId(),0)) continue;
                 String name=a.getType().getName().getString().toLowerCase(Locale.ROOT).replace(' ','_');
                 if(!species.isEmpty() && !name.equals(species) && !name.contains(species)) continue;
@@ -1331,7 +1331,12 @@ final class WorldSkills {
 
         public Status tick(SkillContext ctx) {
             if(idx>=pair.size() || pair.size()<2) {
-                if(idx>=2) { ctx.b.reward(30); Journal.say("Farm","Bred "+query+" to expand my herd."); return Status.SUCCEEDED; }
+                if(idx>=2) {
+                    ctx.b.reward(35);
+                    System.out.println("BREED "+query+" at "+ctx.c.player.getBlockPos().toShortString());
+                    Journal.say("Farm","Bred "+query+" to expand my herd.");
+                    return Status.SUCCEEDED;
+                }
                 return Status.FAILED;
             }
             var p=ctx.c.player;
@@ -1368,6 +1373,387 @@ final class WorldSkills {
                 ctx.nav.plan(ctx.c.world,p.getBlockPos(),q->q.getSquaredDistance(target.getBlockPos())<=4,target.getBlockPos(),400,26);
             ctx.nav.follow(ctx.c,false);
             return Status.RUNNING;
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // 3b. Universal Gate-Safe Livestock Herding: herd(<species>) via AnimalEntity.isBreedingItem()
+    //     Verifies a real bounded pen via collision-aware flood fill (PastureRules), lures one tracked adult
+    //     through the gate without sprinting, closes from inside, detaches lure, exits & recloses, and verifies inside!
+    // -------------------------------------------------------------------------
+    static final class HerdSkill implements Skill {
+        record VerifiedPen(BlockPos center,BlockPos gatePos,BlockPos insideSpot,BlockPos outsideSpot,
+                           Set<Long> interiorColumns,int floorY,int interiorArea) {
+            boolean containsFullBox(Box box) {
+                if(box==null) return false;
+                if(box.minY<floorY-1.5 || box.minY>floorY+2.5) return false;
+                int minX=MathHelper.floor(box.minX+0.05), maxX=MathHelper.floor(box.maxX-0.05);
+                int minZ=MathHelper.floor(box.minZ+0.05), maxZ=MathHelper.floor(box.maxZ-0.05);
+                for(int x=minX;x<=maxX;x++) for(int z=minZ;z<=maxZ;z++) {
+                    if(!interiorColumns.contains(columnKey(x,z))) return false;
+                }
+                return true;
+            }
+        }
+
+        private enum Stage { APPROACH, LEAD_TO_GATE, ENTER_PEN, CLOSE_AND_DETACH, EXIT_AND_RECLOSE }
+
+        private final String query;
+        private VerifiedPen pen;
+        private AnimalEntity target;
+        private Stage stage=Stage.APPROACH;
+        private int totalTicks, waitTicks, navFails;
+        private boolean gateOpenedByUs;
+        private String failReason="";
+
+        HerdSkill(String species) {
+            this.query=Objects.toString(species,"cow").toLowerCase(Locale.ROOT).strip();
+        }
+
+        public String id() { return "herd"; }
+        public String project() { return "Herd "+query; }
+        public boolean worldModifying() { return false; }
+        public String failureReason() { return failReason; }
+
+        static long columnKey(int x,int z) { return (((long)x)<<32) | (z & 0xffffffffL); }
+
+        private static boolean isFenceOrWall(BlockState st) {
+            return st.getBlock() instanceof FenceBlock || st.getBlock() instanceof WallBlock || st.isIn(BlockTags.FENCES);
+        }
+
+        /** Verifies a real bounded pasture enclosure centered around a FenceGateBlock via PastureRules flood-fill. */
+        static VerifiedPen verifyPenFromGate(net.minecraft.client.world.ClientWorld w,BlockPos gatePos) {
+            if(w==null || gatePos==null || !w.isChunkLoaded(gatePos)) return null;
+            if(!(w.getBlockState(gatePos).getBlock() instanceof FenceGateBlock)) return null;
+            int floorY=gatePos.getY();
+            for(var d:Direction.Type.HORIZONTAL) {
+                var seed=gatePos.offset(d);
+                if(!w.isChunkLoaded(seed) || !Walk.safe(w,seed)) continue;
+                int half=9, size=half*2+1;
+                var grid=new PastureRules.Cell[size][size];
+                int baseX=seed.getX()-half, baseZ=seed.getZ()-half;
+                for(int gx=0;gx<size;gx++) {
+                    for(int gz=0;gz<size;gz++) {
+                        var q=new BlockPos(baseX+gx,floorY,baseZ+gz);
+                        if(!w.isChunkLoaded(q)) { grid[gx][gz]=PastureRules.Cell.BLOCKED; continue; }
+                        var st=w.getBlockState(q);
+                        var up=w.getBlockState(q.up());
+                        var dn=w.getBlockState(q.down());
+                        if(st.getBlock() instanceof FenceGateBlock) {
+                            grid[gx][gz]=PastureRules.Cell.GATE;
+                        } else if(isFenceOrWall(st) || (!st.getCollisionShape(w,q).isEmpty() && !up.getCollisionShape(w,q.up()).isEmpty())) {
+                            grid[gx][gz]=PastureRules.Cell.WALL;
+                        } else if(!st.getFluidState().isEmpty() || Walk.hazard(st) || Walk.hazard(dn)) {
+                            grid[gx][gz]=PastureRules.Cell.BLOCKED;
+                        } else if(!st.getCollisionShape(w,q).isEmpty() && up.getCollisionShape(w,q.up()).isEmpty()) {
+                            // 1-block raised ledge next to fence lets cows step up and jump over the fence!
+                            boolean adjFence=false;
+                            for(var fd:Direction.Type.HORIZONTAL) {
+                                if(isFenceOrWall(w.getBlockState(q.offset(fd))) || isFenceOrWall(w.getBlockState(q.offset(fd).up()))) {
+                                    adjFence=true; break;
+                                }
+                            }
+                            grid[gx][gz]=adjFence?PastureRules.Cell.STEP_OUT:PastureRules.Cell.WALL;
+                        } else if(Walk.safe(w,q)) {
+                            grid[gx][gz]=PastureRules.Cell.FLOOR;
+                        } else {
+                            grid[gx][gz]=PastureRules.Cell.BLOCKED;
+                        }
+                    }
+                }
+                var enc=PastureRules.verifyEnclosure(grid,half,half);
+                if(enc.valid()) {
+                    var cols=new HashSet<Long>();
+                    long sumX=0, sumZ=0;
+                    for(int[] cell:enc.interior()) {
+                        int wx=baseX+cell[0], wz=baseZ+cell[1];
+                        cols.add(columnKey(wx,wz));
+                        sumX+=wx; sumZ+=wz;
+                    }
+                    BlockPos center=new BlockPos((int)Math.round(sumX/(double)enc.interior().size()),floorY,
+                        (int)Math.round(sumZ/(double)enc.interior().size()));
+                    BlockPos insideSpot=gatePos.offset(d,2);
+                    if(!cols.contains(columnKey(insideSpot.getX(),insideSpot.getZ()))) insideSpot=center;
+                    BlockPos outsideSpot=gatePos.offset(d.getOpposite(),2);
+                    if(!Walk.safe(w,outsideSpot)) outsideSpot=gatePos.offset(d.getOpposite());
+                    return new VerifiedPen(center,gatePos,insideSpot,outsideSpot,cols,floorY,enc.interiorArea());
+                }
+            }
+            return null;
+        }
+
+        /** Finds a verified bounded pen owned by this bot's homestead/farm/pasture (never hijacks unrelated player pens far away!). */
+        static VerifiedPen scanVerifiedPen(SkillContext ctx) {
+            var w=ctx.c.world;
+            var p=ctx.c.player;
+            if(w==null || p==null) return null;
+            var anchors=new ArrayList<BlockPos>();
+            if(ctx.playerMemory!=null) {
+                var saved=ctx.playerMemory.rememberedStation(ctx.c,"pasture");
+                if(saved!=null) anchors.add(saved);
+            }
+            if(ctx.mindset!=null && ctx.mindset.activeBuild!=null && ctx.mindset.activeBuild.hasAnchor) {
+                anchors.add(new BlockPos(ctx.mindset.activeBuild.anchorX,ctx.mindset.activeBuild.anchorY,ctx.mindset.activeBuild.anchorZ));
+            }
+            var camp=ctx.campAnchor();
+            if(camp!=null) anchors.add(camp);
+            if(ctx.farm!=null) anchors.add(ctx.farm);
+            if(anchors.isEmpty()) return null;
+
+            var origin=p.getBlockPos();
+            VerifiedPen best=null;
+            double bestDist=Double.POSITIVE_INFINITY;
+            for(var anchor:anchors) {
+                if(origin.getSquaredDistance(anchor)>96*96 || !w.isChunkLoaded(anchor)) continue;
+                for(int dx=-24;dx<=24;dx++) {
+                    for(int dz=-24;dz<=24;dz++) {
+                        if(dx*dx+dz*dz>24*24) continue;
+                        for(int dy=-4;dy<=6;dy++) {
+                            var q=anchor.add(dx,dy,dz);
+                            if(!w.isChunkLoaded(q)) continue;
+                            if(!(w.getBlockState(q).getBlock() instanceof FenceGateBlock)) continue;
+                            var cand=verifyPenFromGate(w,q);
+                            if(cand!=null) {
+                                double d=origin.getSquaredDistance(cand.center);
+                                if(d<bestDist) { bestDist=d; best=cand; }
+                            }
+                        }
+                    }
+                }
+            }
+            return best;
+        }
+
+        /** Counts [distinctAdultsInside, calvesInside] of a species whose full bounding box is inside pen. */
+        static int[] countInsidePen(net.minecraft.client.world.ClientWorld w,VerifiedPen pen,String species) {
+            if(w==null || pen==null) return new int[]{0,0};
+            var adults=new HashSet<Integer>();
+            var babies=new HashSet<Integer>();
+            for(var e:w.getEntities()) {
+                if(!(e instanceof AnimalEntity a) || !a.isAlive()) continue;
+                String name=a.getType().getName().getString().toLowerCase(Locale.ROOT).replace(' ','_');
+                if(!species.isEmpty() && !name.equals(species) && !name.contains(species)) continue;
+                if(!pen.containsFullBox(a.getBoundingBox())) continue;
+                if(a.isBaby()) babies.add(a.getId()); else adults.add(a.getId());
+            }
+            return new int[]{adults.size(),babies.size()};
+        }
+
+        static AnimalEntity findOutsideCandidate(SkillContext ctx,VerifiedPen pen,String species) {
+            var p=ctx.c.player;
+            var w=ctx.c.world;
+            if(p==null || w==null || pen==null) return null;
+            AnimalEntity best=null;
+            double bestDist=Double.POSITIVE_INFINITY;
+            for(var e:w.getEntities()) {
+                if(!(e instanceof AnimalEntity a) || !a.isAlive() || a.isBaby() || a.hasCustomName()) continue;
+                if(pen.containsFullBox(a.getBoundingBox())) continue;
+                String name=a.getType().getName().getString().toLowerCase(Locale.ROOT).replace(' ','_');
+                if(!species.isEmpty() && !name.equals(species) && !name.contains(species)) continue;
+                if(p.squaredDistanceTo(a)>56*56 || !Skills.HuntSkill.isReachablePrey(ctx.c,a)) continue;
+                boolean hasLure=false;
+                for(var s:p.getInventory().main) if(!s.isEmpty() && a.isBreedingItem(s)) { hasLure=true; break; }
+                if(!hasLure) continue;
+                double d=p.squaredDistanceTo(a);
+                if(d<bestDist) { bestDist=d; best=a; }
+            }
+            return best;
+        }
+
+        private static boolean setGateOpen(SkillContext ctx,BlockPos gatePos,boolean wantOpen) {
+            var w=ctx.c.world;
+            var p=ctx.c.player;
+            if(w==null || p==null || gatePos==null) return false;
+            var st=w.getBlockState(gatePos);
+            if(!(st.getBlock() instanceof FenceGateBlock)) return false;
+            boolean isOpen=Boolean.TRUE.equals(st.get(FenceGateBlock.OPEN));
+            if(isOpen==wantOpen) return true;
+            if(p.getEyePos().distanceTo(gatePos.toCenterPos())>4.4) return false;
+            Walk.face(ctx.c,gatePos.toCenterPos());
+            ctx.c.interactionManager.interactBlock(p,Hand.MAIN_HAND,new BlockHitResult(gatePos.toCenterPos(),Direction.UP,gatePos,false));
+            p.swingHand(Hand.MAIN_HAND);
+            ctx.waitUntil=ctx.ticks+5;
+            return true;
+        }
+
+        private static void selectNonBreedingSlot(SkillContext ctx,AnimalEntity animal) {
+            var inv=ctx.c.player.getInventory();
+            for(int i=0;i<9;i++) {
+                var s=inv.getStack(i);
+                if(s.isEmpty() || !animal.isBreedingItem(s)) { inv.selectedSlot=i; return; }
+            }
+        }
+
+        public boolean canRun(SkillContext ctx) {
+            var p=scanVerifiedPen(ctx);
+            return p!=null && findOutsideCandidate(ctx,p,query)!=null;
+        }
+
+        public boolean isSatisfied(SkillContext ctx) { return false; }
+
+        public void onStart(SkillContext ctx) {
+            totalTicks=0; waitTicks=0; navFails=0; gateOpenedByUs=false; failReason="";
+            stage=Stage.APPROACH;
+            pen=scanVerifiedPen(ctx);
+            target=pen!=null?findOutsideCandidate(ctx,pen,query):null;
+            ctx.nav.clear();
+            ctx.intent(project(),"Luring "+query+" into bounded pasture.");
+        }
+
+        public void onStop(SkillContext ctx) {
+            // Never leave the pasture gate open on combat/dusk interruption!
+            if(gateOpenedByUs && pen!=null) {
+                setGateOpen(ctx,pen.gatePos,false);
+                gateOpenedByUs=false;
+            }
+        }
+
+        public Status tick(SkillContext ctx) {
+            var p=ctx.c.player;
+            var w=ctx.c.world;
+            if(pen==null || target==null || !target.isAlive() || target.isRemoved()) {
+                failReason="target_lost";
+                return Status.FAILED;
+            }
+            if(++totalTicks>1400) {
+                failReason="timeout";
+                return Status.FAILED;
+            }
+
+            if(stage==Stage.APPROACH) {
+                if(!ctx.selectMatching(target::isBreedingItem)) { failReason="no_lure"; return Status.FAILED; }
+                double dist=p.distanceTo(target);
+                if(dist<=4.0) {
+                    Walk.face(ctx.c,target.getEyePos());
+                    if(++waitTicks>=10) { stage=Stage.LEAD_TO_GATE; waitTicks=0; ctx.nav.clear(); }
+                    return Status.RUNNING;
+                }
+                ctx.label("Approaching "+query+" ("+Math.round(dist)+"m)");
+                if(!ctx.nav.active() || totalTicks%20==0) {
+                    ctx.nav.plan(w,p.getBlockPos(),q->q.getSquaredDistance(target.getBlockPos())<=9,target.getBlockPos(),2500,60);
+                }
+                if(ctx.nav.follow(ctx.c,false)==Walk.Navigator.StepResult.STUCK && ++navFails>4) {
+                    failReason="approach_stuck"; return Status.FAILED;
+                }
+                return Status.RUNNING;
+            }
+
+            if(stage==Stage.LEAD_TO_GATE) {
+                if(!ctx.selectMatching(target::isBreedingItem)) { failReason="no_lure"; return Status.FAILED; }
+                double animalDist=p.distanceTo(target);
+                if(animalDist>14.0) { stage=Stage.APPROACH; waitTicks=0; ctx.nav.clear(); return Status.RUNNING; }
+                if(animalDist>6.2) {
+                    // Pause and face the cow so TemptGoal keeps it trotting right behind us!
+                    ctx.label("Waiting for "+query+" ("+Math.round(animalDist)+"m)");
+                    Walk.face(ctx.c,target.getEyePos());
+                    return Status.RUNNING;
+                }
+                if(p.getBlockPos().getSquaredDistance(pen.outsideSpot)<=6) {
+                    ctx.nav.clear();
+                    stage=Stage.ENTER_PEN;
+                    waitTicks=0;
+                    return Status.RUNNING;
+                }
+                ctx.label("Leading "+query+" to pasture gate");
+                if(!ctx.nav.active() || totalTicks%25==0) {
+                    ctx.nav.plan(w,p.getBlockPos(),q->q.getSquaredDistance(pen.outsideSpot)<=4,pen.outsideSpot,3000,64);
+                }
+                // Walk WITHOUT sprinting so lured cows never lose TemptGoal!
+                if(ctx.nav.follow(ctx.c,false)==Walk.Navigator.StepResult.STUCK && ++navFails>5) {
+                    failReason="lead_stuck"; return Status.FAILED;
+                }
+                return Status.RUNNING;
+            }
+
+            if(stage==Stage.ENTER_PEN) {
+                if(!ctx.selectMatching(target::isBreedingItem)) { failReason="no_lure"; return Status.FAILED; }
+                var gSt=w.getBlockState(pen.gatePos);
+                if(gSt.getBlock() instanceof FenceGateBlock && !Boolean.TRUE.equals(gSt.get(FenceGateBlock.OPEN))) {
+                    if(p.getEyePos().distanceTo(pen.gatePos.toCenterPos())<=4.2) {
+                        setGateOpen(ctx,pen.gatePos,true);
+                        gateOpenedByUs=true;
+                        return Status.RUNNING;
+                    }
+                    Walk.moveToward(ctx.c,pen.outsideSpot.toCenterPos(),false);
+                    return Status.RUNNING;
+                }
+                if(pen.containsFullBox(target.getBoundingBox())) {
+                    stage=Stage.CLOSE_AND_DETACH;
+                    waitTicks=0;
+                    ctx.nav.clear();
+                    return Status.RUNNING;
+                }
+                ctx.label("Guiding "+query+" through gate");
+                if(p.getBlockPos().getSquaredDistance(pen.insideSpot)>4) {
+                    Walk.moveToward(ctx.c,pen.insideSpot.toCenterPos(),false);
+                } else {
+                    Walk.face(ctx.c,target.getEyePos());
+                    if(++waitTicks>160) { failReason="cow_refused_gate"; return Status.FAILED; }
+                }
+                return Status.RUNNING;
+            }
+
+            if(stage==Stage.CLOSE_AND_DETACH) {
+                ctx.label("Securing "+query+" inside pen");
+                var gSt=w.getBlockState(pen.gatePos);
+                if(gSt.getBlock() instanceof FenceGateBlock && Boolean.TRUE.equals(gSt.get(FenceGateBlock.OPEN))) {
+                    if(p.getEyePos().distanceTo(pen.gatePos.toCenterPos())>4.0) {
+                        Walk.moveToward(ctx.c,pen.gatePos.toCenterPos(),false);
+                        return Status.RUNNING;
+                    }
+                    setGateOpen(ctx,pen.gatePos,false);
+                    gateOpenedByUs=false;
+                    return Status.RUNNING;
+                }
+                // Switch off breeding item so cow stops crowding the gate!
+                selectNonBreedingSlot(ctx,target);
+                double cowGateDist=target.getPos().distanceTo(pen.gatePos.toCenterPos());
+                if(cowGateDist>=2.0 || ++waitTicks>=40) {
+                    stage=Stage.EXIT_AND_RECLOSE;
+                    waitTicks=0;
+                }
+                return Status.RUNNING;
+            }
+
+            // EXIT_AND_RECLOSE: open gate briefly, step outside, immediately reclose, and re-verify cow remains inside!
+            selectNonBreedingSlot(ctx,target);
+            ctx.label("Exiting & reclosing pasture gate");
+            boolean playerInside=pen.containsFullBox(p.getBoundingBox());
+            if(playerInside) {
+                var gSt=w.getBlockState(pen.gatePos);
+                if(gSt.getBlock() instanceof FenceGateBlock && !Boolean.TRUE.equals(gSt.get(FenceGateBlock.OPEN))) {
+                    if(p.getEyePos().distanceTo(pen.gatePos.toCenterPos())>4.0) {
+                        Walk.moveToward(ctx.c,pen.gatePos.toCenterPos(),false);
+                        return Status.RUNNING;
+                    }
+                    setGateOpen(ctx,pen.gatePos,true);
+                    gateOpenedByUs=true;
+                    return Status.RUNNING;
+                }
+                Walk.moveToward(ctx.c,pen.outsideSpot.toCenterPos(),false);
+                return Status.RUNNING;
+            }
+            var gSt=w.getBlockState(pen.gatePos);
+            if(gSt.getBlock() instanceof FenceGateBlock && Boolean.TRUE.equals(gSt.get(FenceGateBlock.OPEN))) {
+                if(p.getEyePos().distanceTo(pen.gatePos.toCenterPos())>4.2) {
+                    Walk.moveToward(ctx.c,pen.gatePos.toCenterPos(),false);
+                    return Status.RUNNING;
+                }
+                setGateOpen(ctx,pen.gatePos,false);
+                gateOpenedByUs=false;
+                return Status.RUNNING;
+            }
+            // Final verification: tracked cow's full bounding box MUST remain inside after gate reclosed!
+            if(pen.containsFullBox(target.getBoundingBox())) {
+                int[] counts=countInsidePen(w,pen,query);
+                if(ctx.playerMemory!=null) ctx.playerMemory.onPastureVerified(ctx.c,pen.center,counts[0],counts[1],pen.interiorArea);
+                ctx.b.reward(35);
+                System.out.println("HERD penned "+query+" at "+pen.center.toShortString()+" (adults="+counts[0]+", calves="+counts[1]+", area="+pen.interiorArea+")");
+                Journal.say("Farm","Guided a "+query+" safely into my fenced pasture ("+counts[0]+" inside)!");
+                return Status.SUCCEEDED;
+            }
+            failReason="escaped_on_exit";
+            return Status.FAILED;
         }
     }
 

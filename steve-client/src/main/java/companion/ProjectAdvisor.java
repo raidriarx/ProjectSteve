@@ -166,6 +166,40 @@ final class ProjectAdvisor {
         book.progress.describeCommitment(report);
     }
 
+    /** Surfaces verified bounded pasture herd status, boosts ranching when chosen/ready, and protects the last <=2 breeding cows! */
+    void ranching(boolean hasVerifiedPen,String penCoords,int adultsInside,int calvesInside,int wheatHeld,boolean ranchChosen) {
+        if(hasVerifiedPen) {
+            String loc=penCoords==null || penCoords.isEmpty()?"nearby":penCoords;
+            if(adultsInside<2) {
+                report.put("herdStatus","Verified bounded cow pasture at "+loc+": "+adultsInside+" adult, "+calvesInside+
+                    " calf inside — carry wheat ("+wheatHeld+" held) and use herd:cow to lure "+(2-adultsInside)+" more cow(s) inside!");
+            } else if(adultsInside<4) {
+                report.put("herdStatus","Verified bounded cow pasture at "+loc+": "+adultsInside+" adults, "+calvesInside+
+                    " calves — use breed:cow with wheat ("+wheatHeld+" held) to grow herd; conserve breeding pair!");
+            } else {
+                report.put("herdStatus","Thriving cow ranch at "+loc+": "+adultsInside+" adults, "+calvesInside+
+                    " calves — keep >=2 breeders alive and harvest surplus for renewable beef & leather!");
+            }
+            // Only offer ranching priority when not in acute food/health emergency (hunger > 6 and hp > 10).
+            if(s.food>6 && s.hp>10 && !s.night) {
+                if(allowed.contains("breed:cow") && wheatHeld>=2) {
+                    offer("breed:cow",ranchChosen?109:101,"breed penned cows with wheat to expand herd");
+                }
+                if(allowed.contains("herd:cow") && adultsInside<4 && wheatHeld>=1) {
+                    offer("herd:cow",ranchChosen?107:99,"lure wild cow safely into bounded pasture");
+                }
+            }
+            // Herd conservation: protect the last <=2 breeding cows inside/near the pasture unless starving!
+            if(adultsInside<=2 && s.food>6 && allowed.contains("hunt:cow")) {
+                cautions.add("hunt:cow risks wiping out your last <=2 breeding cows — lure/breed first");
+                var cur=options.get("hunt:cow");
+                options.put("hunt:cow",new Step("hunt:cow",Math.min(cur!=null?cur.score:0,-25),"conserve breeding pair"));
+            }
+        } else if(wheatHeld>=2 || ranchChosen) {
+            report.put("herdStatus","No verified bounded fenced pasture yet — design a 1-layer fence + fence_gate pen on flat grass (no step-out ledges) to start a cow ranch!");
+        }
+    }
+
     void farmStatus(int totalCrops,int matureCrops,int maxAge,String coords,int dist) {
         farmStatus(totalCrops,matureCrops,maxAge,coords,dist,true);
     }

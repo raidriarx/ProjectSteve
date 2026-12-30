@@ -241,12 +241,13 @@ final class ExperienceBook {
     }
 
     void see(String type,Point at,long day,Map<String,Integer> contents) {
-        // Consolidate nearby farm tiles (within 16 blocks) into a single patch landmark instead of scattering duplicate points!
-        var previous="farm".equals(type)
-            ? places.stream().filter(l->"farm".equals(l.type) && l.at.dimension.equals(at.dimension) && l.at.distance(at)<=16*16).findFirst()
+        // Consolidate nearby farm/pasture tiles (within 16 blocks) into a single patch landmark instead of scattering duplicate points!
+        boolean clusterType="farm".equals(type) || "pasture".equals(type);
+        var previous=clusterType
+            ? places.stream().filter(l->type.equals(l.type) && l.at.dimension.equals(at.dimension) && l.at.distance(at)<=16*16).findFirst()
             : places.stream().filter(l->l.at.equals(at)&&l.type.equals(type)).findFirst();
-        if("farm".equals(type)) {
-            places.removeIf(l->"farm".equals(l.type) && l.at.dimension.equals(at.dimension) && l.at.distance(at)<=16*16);
+        if(clusterType) {
+            places.removeIf(l->type.equals(l.type) && l.at.dimension.equals(at.dimension) && l.at.distance(at)<=16*16);
         } else {
             places.removeIf(l->l.at.equals(at) && l.type.equals(type));
         }
@@ -254,11 +255,11 @@ final class ExperienceBook {
         var stock=contents!=null ? Map.copyOf(contents) : previous.map(Landmark::contents).orElse(Map.of());
         places.addFirst(new Landmark(type,at,day,stock));
         if(places.size()>96) {
-            // Preserve durable home, bed & farm landmarks when evicting oldest field stations.
+            // Preserve durable home, bed, farm & pasture landmarks when evicting oldest field stations.
             int evict=places.size()-1;
             for(int i=places.size()-1;i>=0;i--) {
                 String t=places.get(i).type();
-                if(!"bed".equals(t) && !"home".equals(t) && !"farm".equals(t)) { evict=i; break; }
+                if(!"bed".equals(t) && !"home".equals(t) && !"farm".equals(t) && !"pasture".equals(t)) { evict=i; break; }
             }
             unstable.remove(places.remove(evict).at);
         }

@@ -126,11 +126,16 @@ final class SkillRunner {
                     animalCounts.merge(name,1,Integer::sum);
                 }
             }
-            int addedBreed=0, addedHunt=0;
+            int addedBreed=0, addedHerd=0, addedHunt=0;
+            var verifiedPen=WorldSkills.HerdSkill.scanVerifiedPen(ctx);
             for(var entry:animalCounts.entrySet()) {
                 if(addedBreed<2 && entry.getValue()>=2 && WorldSkills.BreedSkill.findBreedablePair(ctx,entry.getKey()).size()==2) {
                     choices.add("breed:"+entry.getKey());
                     addedBreed++;
+                }
+                if(addedHerd<2 && verifiedPen!=null && WorldSkills.HerdSkill.findOutsideCandidate(ctx,verifiedPen,entry.getKey())!=null) {
+                    choices.add("herd:"+entry.getKey());
+                    addedHerd++;
                 }
                 if(addedHunt<2) {
                     choices.add("hunt:"+entry.getKey());
@@ -283,7 +288,7 @@ final class SkillRunner {
                 for(String act:playerMemory.priorityObjectiveActions())
                     if(list.contains(act) && !mustKeep.contains(act)) mustKeep.add(act);
             }
-            for(String essential:List.of("interact:bed","move:bed","shelter","move:furnace","farm:harvest","farm:grow","craft:bread","move:farm","mine:surface","mine:vein","smelt:collect","move:explore")) {
+            for(String essential:List.of("interact:bed","move:bed","shelter","move:furnace","farm:harvest","farm:grow","craft:bread","move:farm","breed:cow","herd:cow","mine:surface","mine:vein","smelt:collect","move:explore")) {
                 if(list.contains(essential) && !mustKeep.contains(essential)) mustKeep.add(essential);
             }
             var trimmed=new ArrayList<>(list.subList(0,18));
@@ -323,6 +328,7 @@ final class SkillRunner {
             case "smelt" -> new Skills.SmeltSkill(target);
             case "farm" -> new WorldSkills.FarmSkill(target);
             case "breed" -> new WorldSkills.BreedSkill(target);
+            case "herd" -> new WorldSkills.HerdSkill(target);
             case "hunt" -> new Skills.HuntSkill(target,arch);
             case "store" -> new WorldSkills.StoreSkill(target);
             case "interact" -> new Skills.InteractSkill(target);
@@ -367,6 +373,7 @@ final class SkillRunner {
         if("smelt".equals(action)) return "need furnace, fuel, and smeltable item";
         if("farm".equals(action)) return "farm precondition not met";
         if("breed".equals(action)) return "need 2 adult "+target+" + breeding food";
+        if("herd".equals(action)) return "need verified bounded fenced pen + outside "+target+" + breeding food";
         if("store".equals(action)) return "no local chest";
         return "precondition not met";
     }

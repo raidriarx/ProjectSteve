@@ -178,6 +178,7 @@ final class ProjectProgress {
     static String approachOf(String action) {
         if(action==null || action.isBlank()) return "other";
         if(action.startsWith("hunt:")) return "hunt";
+        if(action.startsWith("herd:") || action.startsWith("breed:")) return "ranch";
         if(action.startsWith("smelt:") || action.equals("move:furnace")) return "smelt";
         if(action.startsWith("farm:") || action.equals("move:farm")) return "farm";
         if(action.equals("move:bed")) return "bed_travel";
@@ -348,6 +349,9 @@ final class ProjectProgress {
         }
         if("farm_setup".equals(obj.id)) {
             return "farm".equals(app) || action.endsWith("_hoe") || "explore".equals(app);
+        }
+        if("ranch_setup".equals(obj.id)) {
+            return "ranch".equals(app) || "build".equals(app) || action.endsWith("_fence") || action.endsWith("_fence_gate") || "explore".equals(app);
         }
         if(obj.id.startsWith("upgrade:")) {
             String target=obj.id.substring(8);
