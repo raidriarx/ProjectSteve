@@ -489,6 +489,9 @@ final class ExperienceBook {
         if(context.get("mindset") instanceof Map<?,?> mindset) {
             var filtered=new LinkedHashMap<>(mindset);
             filtered.remove("lastReflection");
+            // A diary is creative prose. Repeating the last three entries as evidence
+            // made invented achievements survive even when lastReflection was removed.
+            filtered.remove("recentDiary");
             filtered.remove("completedBuilds");
             context.put("mindset",filtered);
         }

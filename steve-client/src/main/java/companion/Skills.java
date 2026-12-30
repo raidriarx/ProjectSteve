@@ -1045,7 +1045,7 @@ final class Skills {
             } else if("furnace".equals(target)) {
                 goalPos=ctx.furnace!=null?ctx.furnace:(ctx.playerMemory!=null?ctx.playerMemory.rememberedStation(ctx.c,"furnace"):null);
             } else if("bed".equals(target)) {
-                goalPos=ctx.bed!=null?ctx.bed:(ctx.playerMemory!=null?ctx.playerMemory.rememberedBed(ctx.c):null);
+                goalPos=ctx.bed;
             } else if("camp".equals(target) || "shelter".equals(target)) {
                 goalPos=ctx.campAnchor();
             } else if("explore".equals(target)) {

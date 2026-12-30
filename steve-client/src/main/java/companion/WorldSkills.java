@@ -27,6 +27,7 @@ final class WorldSkills {
     // -------------------------------------------------------------------------
     static final class MineSkill implements Skill {
         private final String mode;
+        private final boolean shallowStone;
         private Direction heading=Direction.NORTH;
         private int stepsDone, maxSteps, aimTicks, settleTicks, replans, bestY, staleTicks, startY, startTick;
         private boolean surfaceDigFallback, walledOpenPit, inlineVein, relocatedFromProtected;
@@ -38,7 +39,8 @@ final class WorldSkills {
 
         MineSkill(String mode) {
             String m=Objects.toString(mode,"branch").toLowerCase(Locale.ROOT).strip();
-            this.mode=m.isEmpty()?"branch":m;
+            this.shallowStone="stone".equals(m);
+            this.mode=this.shallowStone?"descend":(m.isEmpty()?"branch":m);
         }
 
         public String id() { return "mine"; }
@@ -151,13 +153,15 @@ final class WorldSkills {
             if(pickTier<=0) return false;
             if("vein".equals(mode)) return findNearbyOre(ctx,12)!=null;
             if("branch".equals(mode)) return pickTier>=2;
-            if("descend".equals(mode)) return pickTier>=2 || ctx.count(Items.COBBLESTONE)<3;
+            if("descend".equals(mode)) return shallowStone?(ctx.count(Items.COBBLESTONE)<12):(pickTier>=2 || ctx.count(Items.COBBLESTONE)<12);
             return true;
         }
 
         public boolean isSatisfied(SkillContext ctx) {
             if("surface".equals(mode)) return Skills.EscapeSkill.onOpenSurface(ctx.c.world,ctx.c.player.getBlockPos());
             if("vein".equals(mode)) return veinQueue.isEmpty() && activeBreak==null && pickupTicks>12;
+            // Shallow stone quarry completes as soon as enough cobblestone is gathered for pickaxe + furnace!
+            if("descend".equals(mode) && (shallowStone || ctx.bestPickaxeTier()<2) && ctx.count(Items.COBBLESTONE)>=12) return true;
             return stepsDone>=maxSteps;
         }
 
@@ -174,7 +178,7 @@ final class WorldSkills {
             startTick=ctx.ticks;
             heading=pickDryHeading(ctx,pos,p.getHorizontalFacing());
             if("descend".equals(mode)) {
-                maxSteps=32;
+                maxSteps=(shallowStone || ctx.bestPickaxeTier()<2)?12:32;
                 // Clear stale wet or station-crowded mineEntrance so Alden never returns to a flooded/protected spot!
                 if(ctx.mineEntrance!=null && ctx.c.world.isChunkLoaded(ctx.mineEntrance) && !isDryInlandStart(ctx,ctx.mineEntrance)) {
                     ctx.mineEntrance=null;

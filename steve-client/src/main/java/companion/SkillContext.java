@@ -165,10 +165,12 @@ final class SkillContext {
     private static boolean isStructureMarker(BlockState st) {
         if(isProtectedStationBlock(st)) return true;
         var b=st.getBlock();
+        String path=Registries.BLOCK.getId(b).getPath();
         return b instanceof net.minecraft.block.StairsBlock || b instanceof net.minecraft.block.SlabBlock ||
             b instanceof net.minecraft.block.FenceBlock || b instanceof net.minecraft.block.FenceGateBlock ||
             b instanceof net.minecraft.block.WallBlock || b instanceof net.minecraft.block.PaneBlock ||
-            st.isIn(BlockTags.PLANKS) || st.isOf(Blocks.GLASS) || st.isOf(Blocks.HAY_BLOCK) ||
+            st.isIn(BlockTags.PLANKS) || path.startsWith("stripped_") || path.endsWith("_wood") ||
+            st.isOf(Blocks.GLASS) || st.isOf(Blocks.HAY_BLOCK) ||
             st.isOf(Blocks.TORCH) || st.isOf(Blocks.WALL_TORCH) || st.isOf(Blocks.LANTERN) ||
             st.isOf(Blocks.SOUL_LANTERN) || st.isOf(Blocks.BOOKSHELF) || st.isOf(Blocks.COBBLESTONE_WALL);
     }
@@ -395,7 +397,12 @@ final class SkillContext {
 
     static String classifyResource(BlockState st) {
         if(st==null || st.isAir() || Walk.hazard(st)) return null;
-        if(st.isIn(BlockTags.LOGS)) return "logs";
+        String path=Registries.BLOCK.getId(st.getBlock()).getPath();
+        if(st.isIn(BlockTags.LOGS)) {
+            // Exclude stripped logs & bark-all-sides *_wood/*_hyphae (finished structure timbers, never natural trees!).
+            if(path.startsWith("stripped_") || path.endsWith("_wood") || path.endsWith("_hyphae")) return null;
+            return "logs";
+        }
         if(st.isIn(BlockTags.DIAMOND_ORES)) return "diamond_ore";
         if(st.isIn(BlockTags.IRON_ORES)) return "iron_ore";
         if(st.isIn(BlockTags.COAL_ORES)) return "coal_ore";
@@ -405,7 +412,6 @@ final class SkillContext {
         if(st.isIn(BlockTags.LAPIS_ORES)) return "lapis_ore";
         if(st.isIn(BlockTags.EMERALD_ORES)) return "emerald_ore";
         if(st.isOf(Blocks.STONE) || st.isOf(Blocks.COBBLESTONE) || st.isOf(Blocks.DEEPSLATE)) return "stone";
-        String path=Registries.BLOCK.getId(st.getBlock()).getPath();
         if(path.endsWith("_ore")) return path.startsWith("deepslate_")?path.substring("deepslate_".length()):path;
         return null;
     }

@@ -345,10 +345,11 @@ final class BrainTestExperience {
             assert !history.containsKey("history");
             var context=new LinkedHashMap<String,Object>();
             context.put("avoidRepeating",List.of("I lack a table"));
-            context.put("mindset",Map.of("lastReflection","I lack a table","phase","build","completedBuilds",List.of("Ghost house")));
+            context.put("mindset",Map.of("recentDiary",List.of("I bred a calf"),"lastReflection","I lack a table","phase","build","completedBuilds",List.of("Ghost house")));
             context.put("recentMemories",List.of("Finished building Old house!"));
             book.see("table",home,26,null);
             book.ground(context,history,home,Map.of("stone_pickaxe",1),List.of("stone_pickaxe"),List.of("stone_axe"));
+            assert !context.toString().contains("I bred a calf") && context.toString().contains("phase=build");
             assert history.get("observedNow").toString().contains("stone_pickaxe");
             assert history.get("observedNow").toString().contains("table=5,64,-8");
             assert !context.toString().contains("Ghost house") && context.toString().contains("verify on site");
@@ -1428,6 +1429,15 @@ final class BrainTestExperience {
             var daylight=new ProjectAdvisor.Situation(mainPt,92,13,17,0,0,0,false,false,20,0,false,false);
             new ProjectAdvisor(stuckArea,daylight,routes).retryElsewhere(retryActions);
             assert routes.equals(List.of("move:east"));
+            var cookChoices=new ArrayList<>(List.of("hunt:pig","gather:stone","move:explore"));
+            var cookPlan=new ProjectAdvisor(stuckArea,daylight,cookChoices);
+            cookPlan.cookingRoute(1,0,"gather:stone");
+            assert cookChoices.contains("hunt:pig");
+            cookPlan.cookingRoute(13,0,"gather:stone");
+            assert !cookChoices.contains("hunt:pig") && cookChoices.contains("gather:stone");
+            var onlyHunt=new ArrayList<>(List.of("hunt:pig","rest"));
+            new ProjectAdvisor(stuckArea,daylight,onlyHunt).cookingRoute(4,0,null);
+            assert onlyHunt.contains("hunt:pig");
             var trapped=new ArrayList<>(retryActions);
             new ProjectAdvisor(stuckArea,daylight,trapped).retryElsewhere(retryActions);
             assert trapped.equals(retryActions);

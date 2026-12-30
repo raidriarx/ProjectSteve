@@ -517,6 +517,21 @@ final class ProjectAdvisor {
     }
     // Defer discretionary work only when there is a real alternative. Retain escape,
     // ongoing food preparation, player requests and the unfinished blueprint.
+    // Carrying enough cookable food changes the bottleneck to processing it.
+    // Retain hunting as a fallback if there is genuinely no other useful action.
+    void cookingRoute(int raw,int safeNutrition,String next) {
+        if(s.addressed || safeNutrition>=12 || raw<=0 || safeNutrition+raw*5<12) return;
+        if(next!=null && !next.isBlank() && allowed.contains(next)) {
+            offer(next,117,"prepare carried food ("+raw+" cookable items)");
+            report.put("processingFood",next);
+        }
+        if(allowed.stream().anyMatch(a->a.equals("gather:stone") || a.equals("mine:stone") ||
+           a.equals("farm:harvest") || a.equals("move:furnace") || a.equals("smelt:collect") ||
+           a.equals(next) || (!s.night && s.hp>9 && a.equals("move:explore")))) {
+            allowed.removeIf(a->a.startsWith("hunt:"));
+            report.put("foodSupply","Enough raw food in bag. Find cooking materials or a furnace before hunting again.");
+        }
+    }
     private boolean foodDetour;
     private MotivationState motivation;
     void applyMotivation(MotivationState ms) { this.motivation=ms; }

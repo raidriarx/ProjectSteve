@@ -147,11 +147,11 @@ final class SkillRunner {
             }
         }
 
-        // 2. Personal bed or a temporary village bed at night, OR long-range dusk/night return (`move:bed`) to last verified bed beyond local range!
+        // 2. Personal bed or a temporary village bed at night, OR long-range dusk/night return (`move:bed`) to personal owned bed only!
         boolean localBedNow=ctx.sleepTarget()!=null;
         if((nightOrSunset || !ctx.bedBound) && localBedNow) {
             choices.add("interact:bed");
-        } else if(nightOrSunset && (ctx.bed!=null || (playerMemory!=null && playerMemory.rememberedBed(ctx.c)!=null))) {
+        } else if(nightOrSunset && ctx.bed!=null) {
             choices.add("move:bed");
         }
 
@@ -194,6 +194,9 @@ final class SkillRunner {
             // 5. Live gatherable blocks (all vanilla + modded ores, logs, stone — tool-tier checked!)
             if(!(failures.getOrDefault("gather",0)>=2 && isCoolingDown("gather"))) {
                 var gatherable=ctx.scanGatherableResources(44);
+                if(gatherable.contains("stone") && ctx.hasPickaxe() && ctx.count(Items.COBBLESTONE)<12) choices.add("gather:stone");
+                else if(!gatherable.contains("stone") && ctx.hasPickaxe() && ctx.count(Items.COBBLESTONE)<12 && !(failures.getOrDefault("mine",0)>=2 && isCoolingDown("mine")))
+                    choices.add("mine:stone");
                 for(int i=0;i<Math.min(4,gatherable.size());i++) choices.add("gather:"+gatherable.get(i));
             }
 
@@ -296,7 +299,7 @@ final class SkillRunner {
                 for(String act:playerMemory.priorityObjectiveActions())
                     if(list.contains(act) && !mustKeep.contains(act)) mustKeep.add(act);
             }
-            for(String essential:List.of(compostStep,"interact:bed","move:bed","shelter","move:furnace","farm:harvest","farm:plant","farm:till","farm:grow","craft:bread","move:farm","breed:cow","herd:cow","mine:surface","mine:vein","smelt:collect","move:explore")) {
+            for(String essential:List.of(compostStep,"interact:bed","gather:stone","mine:stone","move:bed","shelter","move:furnace","farm:harvest","farm:plant","farm:till","farm:grow","craft:bread","move:farm","breed:cow","herd:cow","mine:surface","mine:vein","smelt:collect","move:explore")) {
                 if(list.contains(essential) && !mustKeep.contains(essential)) mustKeep.add(essential);
             }
             var trimmed=new ArrayList<>(list.subList(0,18));

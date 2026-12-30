@@ -695,13 +695,15 @@ final class PlayerMemoryBridge {
                 advisor.offer(skills.compostStep,111,"recycle surplus seeds for bone meal while crops mature");
             }
             if(rawFood>0) {
+                String cookingStep=null;
                 boolean hasLocalFurnace=skills!=null && skills.ctx.hasLocalFurnace();
                 boolean hasLocalTable=skills!=null && skills.ctx.hasLocalWorkbench();
                 BlockPos knownFurnace=rememberedStation(c,"furnace");
                 double knownFurnaceDist=knownFurnace!=null?Math.sqrt(c.player.getBlockPos().getSquaredDistance(knownFurnace)):Double.POSITIVE_INFINITY;
                 // Reuse an existing remembered furnace (move:furnace) before crafting/placing a new one — zero station spam!
                 if(!hasLocalFurnace && allowed.contains("move:furnace") && knownFurnaceDist<=220) {
-                    prereqs.add("move:furnace");
+                    cookingStep="move:furnace";
+                    prereqs.add(cookingStep);
                 } else {
                     if(!hasLocalFurnace && allowed.contains("place:furnace")) prereqs.add("place:furnace");
                     if(!hasLocalFurnace && bag.getOrDefault("furnace",0)==0 && knownFurnaceDist>180 && allowed.contains("craft:furnace"))
@@ -709,7 +711,22 @@ final class PlayerMemoryBridge {
                     if(!hasLocalTable && allowed.contains("place:crafting_table")) prereqs.add("place:crafting_table");
                     if(!hasLocalTable && bag.getOrDefault("crafting_table",0)==0 && allowed.contains("craft:crafting_table"))
                         prereqs.add("craft:crafting_table");
+                    if(!hasLocalFurnace && knownFurnaceDist>180) {
+                        if(allowed.contains("place:furnace")) cookingStep="place:furnace";
+                        else if(allowed.contains("craft:furnace")) cookingStep="craft:furnace";
+                        else if(bag.getOrDefault("furnace",0)==0) {
+                            String material=index.next("furnace",bag,allowed);
+                            if(material!=null && material.startsWith("gather:")) cookingStep=material;
+                            else if(tier>0 && bag.getOrDefault("cobblestone",0)<8)
+                                cookingStep=allowed.contains("gather:stone")?"gather:stone":
+                                    allowed.contains("mine:stone")?"mine:stone":null;
+                            if(cookingStep==null && !hasLocalTable && allowed.contains("place:crafting_table"))
+                                cookingStep="place:crafting_table";
+                        }
+                    }
                 }
+                if(cookingStep!=null && !prereqs.contains(cookingStep)) prereqs.add(cookingStep);
+                advisor.cookingRoute(rawFood,safeNutrition,cookingStep);
             }
             // Carried cookable food (rawFood * 5 + safeNutrition >= 12) can already close the gap -> pause hunting and run prerequisites!
             boolean carriedCanCloseGap=rawFood>0 && (safeNutrition+rawFood*5>=12);
@@ -1024,6 +1041,21 @@ final class PlayerMemoryBridge {
             else if(st.getItem() instanceof ToolItem) tools.add(name);
         }
         book.ground(context,report,here,inventory,picks,tools);
+        var stats=c.player.getStatHandler();
+        var custom=net.minecraft.stat.Stats.CUSTOM;
+        int played=stats.getStat(custom.getOrCreateStat(net.minecraft.stat.Stats.PLAY_TIME));
+        if(played>0) {
+            // Cumulative server counters may lag by one refresh. They are evidence
+            // for earlier events, never proof of current ownership or stock.
+            context.put("serverRecord",Map.of(
+                "worldDay",day(c),"minutesPlayed",played/1200,
+                "mobKills",stats.getStat(custom.getOrCreateStat(net.minecraft.stat.Stats.MOB_KILLS)),
+                "animalsBred",stats.getStat(custom.getOrCreateStat(net.minecraft.stat.Stats.ANIMALS_BRED)),
+                "bedSleeps",stats.getStat(custom.getOrCreateStat(net.minecraft.stat.Stats.SLEEP_IN_BED)),
+                "wheatBlocksHarvested",stats.getStat(net.minecraft.stat.Stats.MINED.getOrCreateStat(Blocks.WHEAT)),
+                "breadCrafted",stats.getStat(net.minecraft.stat.Stats.CRAFTED.getOrCreateStat(net.minecraft.item.Items.BREAD)),
+                "recordedTilledTiles",book.tendedTiles.size()));
+        }
         String focus=book.phase+" "+b.memory.getProperty("goal","")+" "+context.get("event")+" "+context.get("goal");
         for(var equipped:c.player.getInventory().armor)
             if(!equipped.isEmpty()) inventory.merge(id(equipped.getItem()),equipped.getCount(),Integer::sum);
