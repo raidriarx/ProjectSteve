@@ -1338,6 +1338,85 @@ final class BrainTestExperience {
             assert mot.chronicStressInt()<65 : "Chronic stress must recover steadily when safe/fed (no fear lock): "+mot.chronicStressInt();
             assert mot.fulfillment<fulfAfter-5 : "Fulfillment must hedonically adapt back toward baseline over active time";
             assert mot.bondInt()<60 : "Bond must decay gently back toward baseline (never permanent following): "+mot.bondInt();
+
+            // 31. Codex 17:56 Work Order — Sustainable Farm & Livestock Regressions:
+            // (a) Edge-connected hydrated crop counter separates connected vs isolated vs empty soil vs dry crops!
+            var fieldGrid=new PastureRules.PlotState[7][7];
+            for(int x=0;x<7;x++) for(int z=0;z<7;z++) fieldGrid[x][z]=PastureRules.PlotState.OTHER;
+            // 4 edge-connected hydrated crops (1 mature) + 1 isolated crop + 2 empty farmland + 2 dry crops + 3 expandable adjacent
+            fieldGrid[2][2]=PastureRules.PlotState.MATURE_HYDRATED_CROP;
+            fieldGrid[2][3]=PastureRules.PlotState.HYDRATED_CROP;
+            fieldGrid[3][2]=PastureRules.PlotState.HYDRATED_CROP;
+            fieldGrid[3][3]=PastureRules.PlotState.HYDRATED_CROP;
+            fieldGrid[6][6]=PastureRules.PlotState.HYDRATED_CROP; // isolated 1-tile outpost
+            fieldGrid[1][2]=PastureRules.PlotState.EMPTY_FARMLAND;
+            fieldGrid[1][3]=PastureRules.PlotState.EMPTY_FARMLAND;
+            fieldGrid[2][1]=PastureRules.PlotState.DRY_CROP;
+            fieldGrid[3][1]=PastureRules.PlotState.DRY_CROP;
+            fieldGrid[4][2]=PastureRules.PlotState.EXPANDABLE;
+            fieldGrid[4][3]=PastureRules.PlotState.EXPANDABLE;
+            fieldGrid[2][4]=PastureRules.PlotState.EXPANDABLE;
+            var fr=PastureRules.analyzeField(fieldGrid);
+            assert fr.connectedPlanted()==4 && fr.connectedMature()==1 && fr.isolatedPlanted()==1
+                && fr.emptyFarmland()==2 && fr.dryCrops()==2 && fr.expandableAdjacent()==3 && !fr.terrainLimited()
+                : "Edge-connected hydrated analysis mismatch: "+fr;
+            // Unloaded = unknown (never completes!), and old achievement NEVER bypasses 8/18 target!
+            assert !PastureRules.farmTargetMet(false,20,PastureRules.FARM_CHECKPOINT_CROPS) : "Unloaded field must never count as complete";
+            assert !PastureRules.farmTargetMet(true,4,PastureRules.FARM_CHECKPOINT_CROPS) : "4 crops must not satisfy >=8 checkpoint";
+
+            // (b) 4 plants + 32 seeds + hoe + nutrition < 12 with safe hunger (hp=18, food=10, daylight):
+            //     keeps farm:plant and farm:till eligible during ordinary food_recovery & blocks walking away mid-batch!
+            var sustBook=new ExperienceBook();
+            sustBook.progress.achievements.add("achieved Plant a renewable crop plot"); // old achievement must NOT bypass!
+            var mainPt=new ExperienceBook.Point("minecraft:overworld",-154,62,-89);
+            var outpostPt=new ExperienceBook.Point("minecraft:overworld",-192,60,-78);
+            sustBook.see("farm",mainPt,90,Map.of("connected",4,"crops",4,"mature",1,"maxAge",7,"irrigated",6));
+            sustBook.selectOrKeepMainFarm(mainPt,mainPt,90);
+            // Interruption / restart persistence: reload JSON and add an outpost -> STILL keeps mainPt!
+            Path farmFile=Files.createTempDirectory("steve-mainfarm").resolve("exp.json");
+            try {
+                sustBook.save(farmFile);
+                sustBook=ExperienceBook.load(farmFile);
+                sustBook.see("farm",outpostPt,91,Map.of("connected",1,"crops",1,"mature",0,"maxAge",1,"irrigated",2));
+                var kept=sustBook.selectOrKeepMainFarm(outpostPt,mainPt,91);
+                assert kept!=null && kept.at().equals(mainPt) : "Main field must persist & resume across restart: "+kept;
+            } finally {
+                Files.deleteIfExists(farmFile);
+                Files.deleteIfExists(farmFile.getParent());
+            }
+            var expandAvail=new ArrayList<>(List.of("gather:logs","build:work","hunt:sheep","move:explore","farm:till","farm:plant","farm:harvest"));
+            var safeRecoverySit=new ProjectAdvisor.Situation(mainPt,92,18,10,0,3,1,true,false,40,10,false,false);
+            var expandAdv=new ProjectAdvisor(sustBook,safeRecoverySit,expandAvail);
+            expandAdv.survival(new RecipePriorities(),Map.of(),true);
+            expandAdv.sustainableFarming(true,fr,32,true,PastureRules.safeToExpandFarm(18f,10,false,false),mainPt.coords(),4,1,0);
+            expandAdv.plan("rxdr",false);
+            assert expandAvail.contains("farm:till") && expandAvail.contains("farm:plant")
+                && expandAvail.getFirst().equals("farm:harvest")
+                && expandAvail.indexOf("farm:plant")<expandAvail.indexOf("hunt:sheep")
+                && expandAvail.indexOf("farm:till")<expandAvail.indexOf("gather:logs")
+                : "Safe visit under nutrition<12 must harvest, plant, and expand before walking away: "+expandAvail;
+
+            // (c) Emergency escape (HP<=9, food<=6, night, danger) ALWAYS interrupts farm expansion!
+            assert !PastureRules.safeToExpandFarm(9f,14,false,false);
+            assert !PastureRules.safeToExpandFarm(18f,6,false,false);
+            assert !PastureRules.safeToExpandFarm(18f,14,true,false);
+            assert !PastureRules.safeToExpandFarm(18f,14,false,true);
+            var emergAvail=new ArrayList<>(List.of("farm:till","farm:plant","move:land","interact:bed"));
+            var emergAdv=new ProjectAdvisor(sustBook,new ProjectAdvisor.Situation(mainPt,92,8,5,0,3,1,true,true,40,10,false,false),emergAvail);
+            emergAdv.survival(new RecipePriorities(),Map.of(),true);
+            emergAdv.sustainableFarming(true,fr,32,true,false,mainPt.coords(),4,1,0);
+            emergAdv.plan("rxdr",false);
+            assert emergAvail.getFirst().equals("move:land") && emergAvail.indexOf("interact:bed")<emergAvail.indexOf("farm:till")
+                : "Emergency escape/safety must always interrupt farm expansion: "+emergAvail;
+
+            // (d) Losing a breeder (adults drop to 1) re-protects remaining breeding cow & prioritizes herd:cow even without LLM saying 'ranch'!
+            var lossAvail=new ArrayList<>(List.of("hunt:cow","herd:cow","move:explore"));
+            var lossAdv=new ProjectAdvisor(sustBook,new ProjectAdvisor.Situation(mainPt,92,20,18,3,3,1,true,false,40,10,false,false),lossAvail);
+            lossAdv.ranching(true,"-150, 62, -85",1,0,4,false,true,15,"");
+            var lossRep=lossAdv.plan("rxdr",false);
+            assert lossAvail.getFirst().equals("herd:cow") && lossAvail.indexOf("herd:cow")<lossAvail.indexOf("hunt:cow")
+                && String.valueOf(lossRep.get("herdStatus")).contains("need 1 more adult cow")
+                : "Losing a breeder must protect remaining cow and prioritize herd:cow: "+lossAvail;
             System.out.println("Closed-loop objective, respawn guard, and strategy-switch tests passed");
         } finally {
             Files.deleteIfExists(file);

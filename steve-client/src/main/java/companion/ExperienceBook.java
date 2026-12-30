@@ -93,6 +93,7 @@ final class ExperienceBook {
     final Map<String,Craft> crafts=new LinkedHashMap<>();
     final Set<Point> unstable=new LinkedHashSet<>();
     final Map<String,Point> camps=new LinkedHashMap<>();
+    Map<String,Point> mainFarms=new LinkedHashMap<>();
     record Encounter(String friend,String activity,long day,Point at,String biome) {}
     final List<Encounter> encounters=new ArrayList<>();
     /** Bounded rolling episode summary generated strictly from observed actions/outcomes during Ponder (separate from live facts!). */
@@ -127,6 +128,7 @@ final class ExperienceBook {
         for(var l:places) {
             if(!"farm".equals(l.type) || !here.dimension.equals(l.at.dimension)) continue;
             var stats=l.contents!=null?l.contents:Map.<String,Integer>of();
+            int connected=stats.getOrDefault("connected",stats.getOrDefault("crops",0));
             int crops=stats.getOrDefault("crops",0);
             int mature=stats.getOrDefault("mature",0);
             int maxAge=stats.getOrDefault("maxAge",0);
@@ -136,10 +138,29 @@ final class ExperienceBook {
             double ripeningBonus=(crops>0 && mature==0 && elapsed>0)?Math.min(elapsed,4)*(maxAge>=3?22.0:12.0):0.0;
             double distHere=Math.sqrt(here.distance(l.at));
             double distCamp=(camp!=null && here.dimension.equals(camp.dimension))?Math.sqrt(camp.distance(l.at)):distHere;
-            double score=mature*120.0 + crops*25.0 + maxAge*10.0 + ripeningBonus + Math.min(irrigated,12)*3.0 - distCamp*0.05 - distHere*0.03;
+            double score=mature*120.0 + connected*38.0 + crops*12.0 + maxAge*10.0 + ripeningBonus + Math.min(irrigated,18)*5.0 - distCamp*0.05 - distHere*0.03;
             if(score>bestScore) { bestScore=score; best=l; }
         }
         return best;
+    }
+
+    /** Persists ONE chosen main field per dimension so Alden resumes the SAME field across sleep, combat, hunger & restart! */
+    Landmark selectOrKeepMainFarm(Point here,Point camp,long currentDay) {
+        if(here==null) return null;
+        if(mainFarms==null) mainFarms=new LinkedHashMap<>();
+        Point saved=mainFarms.get(here.dimension);
+        if(saved!=null && !unstable.contains(saved)) {
+            Landmark kept=places.stream()
+                .filter(l->"farm".equals(l.type) && here.dimension.equals(l.at.dimension) && l.at.distance(saved)<=18*18)
+                .findFirst().orElse(null);
+            if(kept!=null) {
+                mainFarms.put(here.dimension,kept.at);
+                return kept;
+            }
+        }
+        Landmark chosen=bestFarm(here,camp,currentDay);
+        if(chosen!=null) mainFarms.put(here.dimension,chosen.at);
+        return chosen;
     }
 
     /** Recalls top relevant past observed episode summaries for Fast (<=2) or Ponder (<=4). Never overrides live facts. */
@@ -215,6 +236,7 @@ final class ExperienceBook {
                 book.risks!=null && book.interests!=null && book.crafts!=null) {
                 if(book.mobDrops==null) book.mobDrops=new LinkedHashMap<>();
                 if(book.episodeSummaries==null) book.episodeSummaries=new ArrayList<>();
+                if(book.mainFarms==null) book.mainFarms=new LinkedHashMap<>();
                 // Migrate positive executor outcomes from pre-history worlds. Never import LLM text.
                 for(var lesson:book.lessons.reversed()) {
                     if(lesson.balance>0) book.recordCraft(lesson.action,lesson.cell,lesson.day);

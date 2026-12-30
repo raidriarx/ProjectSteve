@@ -722,7 +722,8 @@ final class WorldSkills {
         FarmSkill(String mode) {
             String m=Objects.toString(mode,"harvest").toLowerCase(Locale.ROOT).strip();
             this.mode=m.isEmpty()?"harvest":m;
-            this.maxBatch="seeds".equals(this.mode)?10:("till".equals(this.mode)?8:("grow".equals(this.mode)?12:8));
+            // Bounded 2-4 tile adjacent expansion batch per safe visit ("till" tills + immediately plants carried seeds!).
+            this.maxBatch="seeds".equals(this.mode)?10:("till".equals(this.mode)?4:("plant".equals(this.mode)?6:("grow".equals(this.mode)?12:8)));
         }
 
         public String id() { return "farm"; }
@@ -818,15 +819,18 @@ final class WorldSkills {
                     if(!isNearWater(ctx,q)) continue;
                     double sq=(preferAdjacentCluster?center.getSquaredDistance(q):origin.getSquaredDistance(q))+(openSky?0:16);
                     if(preferAdjacentCluster) {
-                        // Strongly reward expanding directly adjacent to existing farmland/crops to form a compact multi-tile plot!
-                        boolean touchesFarm=false;
+                        // Strongly prioritize 4-neighbor edge-adjacent tiles next to existing planted hydrated farmland!
+                        boolean touchesPlanted=false, touchesFarmland=false;
                         for(var d:Direction.Type.HORIZONTAL) {
                             var nb=q.offset(d);
-                            if(w.getBlockState(nb).isOf(Blocks.FARMLAND) || w.getBlockState(nb.up()).getBlock() instanceof CropBlock) {
-                                touchesFarm=true; break;
+                            var nst=w.getBlockState(nb);
+                            if(nst.isOf(Blocks.FARMLAND) || w.getBlockState(nb.up()).getBlock() instanceof CropBlock) {
+                                touchesFarmland=true;
+                                if(w.getBlockState(nb.up()).getBlock() instanceof CropBlock) touchesPlanted=true;
                             }
                         }
-                        if(touchesFarm) sq-=64;
+                        if(touchesPlanted) sq-=1000;
+                        else if(touchesFarmland) sq-=400;
                     }
                     if(sq<bestSq) { bestSq=sq; best=q; }
                 }
@@ -1049,15 +1053,68 @@ final class WorldSkills {
             return new int[]{seen.size(),mature,maxAge,irrigated};
         }
 
+        /**
+         * Scans a real loaded field around center using PastureRules.analyzeField (edge-connected hydrated planted tiles
+         * separated from empty farmland, dry crops, and isolated 1-tile outposts). Returns null when unloaded (unknown!).
+         */
+        static PastureRules.FieldReport fieldReport(SkillContext ctx,BlockPos center,int radius) {
+            var w=ctx.c.world;
+            if(w==null || center==null || !w.isChunkLoaded(center)) return null;
+            int r=Math.min(radius,12);
+            int size=r*2+1;
+            var grid=new PastureRules.PlotState[size][size];
+            for(int gx=0;gx<size;gx++) {
+                for(int gz=0;gz<size;gz++) {
+                    grid[gx][gz]=PastureRules.PlotState.OTHER;
+                    int wx=center.getX()+(gx-r), wz=center.getZ()+(gz-r);
+                    if(!w.isChunkLoaded(new BlockPos(wx,center.getY(),wz))) continue;
+                    // Scan direct 3D band around center.Y so trees/canopies never hide irrigated riverbank tiles!
+                    for(int dy=-3;dy<=4;dy++) {
+                        var ground=new BlockPos(wx,center.getY()+dy,wz);
+                        var gst=w.getBlockState(ground);
+                        var above=ground.up();
+                        var ast=w.getBlockState(above);
+                        if(gst.isOf(Blocks.FARMLAND)) {
+                            boolean hydrated=(gst.contains(FarmlandBlock.MOISTURE) && gst.get(FarmlandBlock.MOISTURE)>0) || isNearWater(ctx,ground);
+                            if(ast.getBlock() instanceof CropBlock crop) {
+                                if(hydrated) {
+                                    grid[gx][gz]=crop.isMature(ast)?PastureRules.PlotState.MATURE_HYDRATED_CROP:PastureRules.PlotState.HYDRATED_CROP;
+                                } else {
+                                    grid[gx][gz]=PastureRules.PlotState.DRY_CROP;
+                                }
+                            } else if(w.isAir(above)) {
+                                grid[gx][gz]=PastureRules.PlotState.EMPTY_FARMLAND;
+                            }
+                            break;
+                        }
+                        if((gst.isOf(Blocks.GRASS_BLOCK) || gst.isOf(Blocks.DIRT) || gst.isOf(Blocks.DIRT_PATH)) &&
+                           !ctx.isRejected(ground) && !ctx.isProtected(ground) &&
+                           w.getFluidState(above).isEmpty() && ast.isReplaceable() &&
+                           (w.isSkyVisible(above) || w.getLightLevel(LightType.SKY,above)>=9) &&
+                           isNearWater(ctx,ground)) {
+                            grid[gx][gz]=PastureRules.PlotState.EXPANDABLE;
+                            break;
+                        }
+                    }
+                }
+            }
+            return PastureRules.analyzeField(grid);
+        }
+
         private static void registerPlantedFarm(SkillContext ctx,BlockPos farmlandPos,String verb) {
             int[] ps=patchStats(ctx,farmlandPos,12);
-            if(ctx.playerMemory!=null) ctx.playerMemory.onCropPlanted(ctx.c,farmlandPos,ps[0],ps[1],ps[2],ps[3]);
-            // Keep ctx.farm anchored to the best consolidated farm (never let a stray 1-tile plot overwrite a larger mature cluster!).
+            var fr=fieldReport(ctx,farmlandPos,12);
+            int connected=fr!=null?fr.connectedPlanted():ps[0];
+            int empty=fr!=null?fr.emptyFarmland():0;
+            int exp=fr!=null?fr.expandableAdjacent():ps[3];
+            if(ctx.playerMemory!=null) ctx.playerMemory.onCropPlanted(ctx.c,farmlandPos,connected,ps[0],ps[1],ps[2],exp,empty);
+            // Keep ctx.farm anchored to the persisted main field (never let a stray 1-tile plot overwrite the chosen main field!).
             BlockPos best=ctx.playerMemory!=null?ctx.playerMemory.rememberedFarm(ctx.c):farmlandPos;
             ctx.farm=best!=null?best:farmlandPos;
             ctx.b.memory.setProperty("farm",ctx.farm.toShortString());
             int[] stats=cropStats(ctx,48);
-            System.out.println("FARM "+verb+" at "+farmlandPos.toShortString()+" (patch="+ps[0]+", total="+stats[0]+", mature="+stats[1]+", maxAge="+stats[2]+")");
+            System.out.println("FARM "+verb+" at "+farmlandPos.toShortString()+" (connected="+connected+", patch="+ps[0]+
+                ", total="+stats[0]+", mature="+stats[1]+", empty="+empty+", expandable="+exp+", maxAge="+stats[2]+")");
         }
 
         public Status tick(SkillContext ctx) {
@@ -1121,6 +1178,7 @@ final class WorldSkills {
                     boolean reaches=endCell!=null && Math.abs(endCell.getY()-targetPlot.getY())<=3 &&
                         Vec3d.ofBottomCenter(endCell).add(0,1.62,0).distanceTo(targetCenter)<=4.2;
                     if(!planned || !reaches) {
+                        System.out.println("FARM "+mode+"_blocked at "+targetPlot.toShortString()+" reason=unreachable_plot (trying adjacent tile)");
                         ctx.nav.clear();
                         ctx.reject(targetPlot); targetPlot=null;
                         if(++replans>8) {

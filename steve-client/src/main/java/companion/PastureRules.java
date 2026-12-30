@@ -96,4 +96,103 @@ final class PastureRules {
         return low.contains("cow") || low.contains("ranch") || low.contains("pasture") ||
                low.contains("pen") || low.contains("livestock") || low.contains("herd") || low.contains("barn");
     }
+
+    // -------------------------------------------------------------------------
+    // Edge-connected hydrated crop field verifier (Codex 17:56 Work Order)
+    // Counts edge-connected planted hydrated tiles separately from empty soil,
+    // dry crops, and isolated 1-tile outposts. Unloaded always = unknown!
+    // -------------------------------------------------------------------------
+    static final int FARM_CHECKPOINT_CROPS=8;
+    static final int FARM_SOFT_TARGET_CROPS=18;
+
+    enum PlotState { OTHER, EMPTY_FARMLAND, DRY_CROP, HYDRATED_CROP, MATURE_HYDRATED_CROP, EXPANDABLE }
+
+    record FieldReport(int connectedPlanted,int connectedMature,int isolatedPlanted,
+                       int emptyFarmland,int dryCrops,int expandableAdjacent,boolean terrainLimited) {}
+
+    /** True only when safe to run a bounded 2-4 tile riverside expansion batch during a visit. */
+    static boolean safeToExpandFarm(float hp,int food,boolean night,boolean danger) {
+        return hp>9f && food>6 && !night && !danger;
+    }
+
+    /** Unloaded = unknown (NEVER marks farm expansion complete when chunk is unloaded!). */
+    static boolean farmTargetMet(boolean loaded,int connectedPlanted,int target) {
+        return loaded && connectedPlanted>=target;
+    }
+
+    /**
+     * Analyzes a scanned field grid via 4-neighbor edge-connected flood-fill:
+     * - connectedPlanted / connectedMature: largest 4-neighbor cluster of hydrated planted tiles ONLY.
+     * - isolatedPlanted: hydrated planted tiles outside that main connected cluster.
+     * - emptyFarmland: tilled unplanted soil (never inflates connectedPlanted!).
+     * - dryCrops: unhydrated crops (never counted as thriving connected crops!).
+     * - expandableAdjacent: EXPANDABLE tiles touching the main cluster (or any EXPANDABLE tile if cluster empty).
+     */
+    static FieldReport analyzeField(PlotState[][] grid) {
+        if(grid==null || grid.length==0 || grid[0]==null || grid[0].length==0)
+            return new FieldReport(0,0,0,0,0,0,false);
+        int sx=grid.length, sz=grid[0].length;
+        boolean[][] seen=new boolean[sx][sz];
+        int totalHydrated=0, emptyFarmland=0, dryCrops=0;
+        List<int[]> bestComp=List.of();
+        int bestMature=0;
+
+        for(int x=0;x<sx;x++) {
+            for(int z=0;z<sz;z++) {
+                PlotState ps=grid[x][z];
+                if(ps==PlotState.EMPTY_FARMLAND) { emptyFarmland++; continue; }
+                if(ps==PlotState.DRY_CROP) { dryCrops++; continue; }
+                if(ps!=PlotState.HYDRATED_CROP && ps!=PlotState.MATURE_HYDRATED_CROP) continue;
+                totalHydrated++;
+                if(seen[x][z]) continue;
+                var comp=new ArrayList<int[]>();
+                var q=new ArrayDeque<int[]>();
+                seen[x][z]=true;
+                q.add(new int[]{x,z});
+                int compMature=0;
+                while(!q.isEmpty()) {
+                    int[] cur=q.poll();
+                    comp.add(cur);
+                    if(grid[cur[0]][cur[1]]==PlotState.MATURE_HYDRATED_CROP) compMature++;
+                    for(int[] d:DIRS) {
+                        int nx=cur[0]+d[0], nz=cur[1]+d[1];
+                        if(nx<0 || nz<0 || nx>=sx || nz>=sz || seen[nx][nz]) continue;
+                        PlotState ns=grid[nx][nz];
+                        if(ns==PlotState.HYDRATED_CROP || ns==PlotState.MATURE_HYDRATED_CROP) {
+                            seen[nx][nz]=true;
+                            q.add(new int[]{nx,nz});
+                        }
+                    }
+                }
+                if(comp.size()>bestComp.size() || (comp.size()==bestComp.size() && compMature>bestMature)) {
+                    bestComp=comp;
+                    bestMature=compMature;
+                }
+            }
+        }
+
+        int connected=bestComp.size();
+        int isolated=Math.max(0,totalHydrated-connected);
+        var expSeen=new HashSet<Integer>();
+        if(!bestComp.isEmpty()) {
+            // Count expandable tiles touching the main connected cluster (within 2 Manhattan steps along bank).
+            for(int[] cell:bestComp) {
+                for(int dx=-2;dx<=2;dx++) {
+                    for(int dz=-2;dz<=2;dz++) {
+                        if(Math.abs(dx)+Math.abs(dz)>2) continue;
+                        int nx=cell[0]+dx, nz=cell[1]+dz;
+                        if(nx>=0 && nz>=0 && nx<sx && nz<sz && grid[nx][nz]==PlotState.EXPANDABLE) {
+                            expSeen.add(nx*1024+nz);
+                        }
+                    }
+                }
+            }
+        } else {
+            for(int x=0;x<sx;x++) for(int z=0;z<sz;z++)
+                if(grid[x][z]==PlotState.EXPANDABLE) expSeen.add(x*1024+z);
+        }
+        int expandable=expSeen.size();
+        boolean terrainLimited=connected<FARM_SOFT_TARGET_CROPS && expandable==0;
+        return new FieldReport(connected,bestMature,isolated,emptyFarmland,dryCrops,expandable,terrainLimited);
+    }
 }

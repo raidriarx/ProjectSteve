@@ -166,37 +166,90 @@ final class ProjectAdvisor {
         book.progress.describeCommitment(report);
     }
 
-    /** Surfaces verified bounded pasture herd status, boosts ranching when chosen/ready, and protects the last <=2 breeding cows! */
-    void ranching(boolean hasVerifiedPen,String penCoords,int adultsInside,int calvesInside,int wheatHeld,boolean ranchChosen) {
+    /** Surfaces verified bounded pasture herd status, boosts ranching when ready/chosen, and protects the last <=2 breeding cows! */
+    void ranching(boolean hasVerifiedPen,String penCoords,int adultsInside,int calvesInside,int wheatHeld,
+                  boolean ranchActive,boolean stableFieldReady,int safeNutrition,String cowCoverage) {
+        boolean fed=safeNutrition>=12 && s.food>6;
         if(hasVerifiedPen) {
             String loc=penCoords==null || penCoords.isEmpty()?"nearby":penCoords;
             if(adultsInside<2) {
                 report.put("herdStatus","Verified bounded cow pasture at "+loc+": "+adultsInside+" adult, "+calvesInside+
-                    " calf inside — carry wheat ("+wheatHeld+" held) and use herd:cow to lure "+(2-adultsInside)+" more cow(s) inside!");
+                    " calf inside — need "+(2-adultsInside)+" more adult cow(s) lured with wheat ("+wheatHeld+" held) via herd:cow!"+
+                    (cowCoverage!=null && !cowCoverage.isEmpty()?" Search coverage: "+cowCoverage:""));
             } else if(adultsInside<4) {
                 report.put("herdStatus","Verified bounded cow pasture at "+loc+": "+adultsInside+" adults, "+calvesInside+
-                    " calves — use breed:cow with wheat ("+wheatHeld+" held) to grow herd; conserve breeding pair!");
+                    " calves — breed with wheat ("+wheatHeld+" held) via breed:cow; conserve breeding pair!");
             } else {
                 report.put("herdStatus","Thriving cow ranch at "+loc+": "+adultsInside+" adults, "+calvesInside+
                     " calves — keep >=2 breeders alive and harvest surplus for renewable beef & leather!");
             }
-            // Only offer ranching priority when not in acute food/health emergency (hunger > 6 and hp > 10).
+            // Only prioritize ranching when safe, daylight, and not in acute food/health emergency (hunger > 6 and hp > 10).
             if(s.food>6 && s.hp>10 && !s.night) {
-                if(allowed.contains("breed:cow") && wheatHeld>=2) {
-                    offer("breed:cow",ranchChosen?109:101,"breed penned cows with wheat to expand herd");
+                if(allowed.contains("breed:cow") && wheatHeld>=2 && (fed || wheatHeld>=4)) {
+                    offer("breed:cow",(ranchActive || stableFieldReady)?109:101,"breed penned cows with wheat to expand herd");
                 }
-                if(allowed.contains("herd:cow") && adultsInside<4 && wheatHeld>=1) {
-                    offer("herd:cow",ranchChosen?107:99,"lure wild cow safely into bounded pasture");
+                if(allowed.contains("herd:cow") && adultsInside<4 && wheatHeld>=1 && (fed || adultsInside<2)) {
+                    offer("herd:cow",(ranchActive || stableFieldReady || adultsInside<2)?108:99,"lure wild cow safely into bounded pasture");
                 }
             }
-            // Herd conservation: protect the last <=2 breeding cows inside/near the pasture unless starving!
+            // Herd conservation: ALWAYS protect the last <=2 breeding cows (including after losing a breeder!) unless starving!
             if(adultsInside<=2 && s.food>6 && allowed.contains("hunt:cow")) {
                 cautions.add("hunt:cow risks wiping out your last <=2 breeding cows — lure/breed first");
                 var cur=options.get("hunt:cow");
-                options.put("hunt:cow",new Step("hunt:cow",Math.min(cur!=null?cur.score:0,-25),"conserve breeding pair"));
+                options.put("hunt:cow",new Step("hunt:cow",Math.min(cur!=null?cur.score:0,-35),"conserve breeding pair"));
             }
-        } else if(wheatHeld>=2 || ranchChosen) {
-            report.put("herdStatus","No verified bounded fenced pasture yet — design a 1-layer fence + fence_gate pen on flat grass (no step-out ledges) to start a cow ranch!");
+        } else if(ranchActive || (stableFieldReady && fed) || wheatHeld>=2) {
+            report.put("herdStatus","Sustainable livestock phase: no verified bounded fenced pen near main field yet — "+
+                (stableFieldReady?"field is stable; design/build a 1-layer fence + fence_gate pen on flat grass nearby (no step-outs), lure 2 adult cows, and breed!"
+                    :"expand main field to >=8 contiguous crops first, then build a nearby fenced cow pen!")+
+                (cowCoverage!=null && !cowCoverage.isEmpty()?" "+cowCoverage:""));
+        }
+    }
+
+    /** Legacy 6-arg overload for existing callers/tests. */
+    void ranching(boolean hasVerifiedPen,String penCoords,int adultsInside,int calvesInside,int wheatHeld,boolean ranchChosen) {
+        ranching(hasVerifiedPen,penCoords,adultsInside,calvesInside,wheatHeld,ranchChosen,ranchChosen,14,"");
+    }
+
+    /**
+     * Codex 17:56 Work Order: Sustainable main-field tracking & bounded 2-4 tile expansion during safe visits.
+     * - Unloaded = unknown (never marks expansion complete).
+     * - Keeps farm:plant and farm:till eligible during ordinary food_recovery at HP>9, hunger>6, daylight, safe.
+     * - Ready meals & ripe harvest stay first; suppresses walking away mid-batch; critical safety always interrupts!
+     */
+    void sustainableFarming(boolean loaded,PastureRules.FieldReport field,int seeds,boolean hasHoe,boolean safeExpand,
+                            String mainCoords,int dist,int wheatHeld,int safeNutrition) {
+        String loc=mainCoords==null || mainCoords.isEmpty()?"chosen main field":mainCoords+(dist>=0?" ("+dist+"m away)":"");
+        if(!loaded || field==null) {
+            report.put("mainField","Main field at "+loc+" is UNLOADED (status unknown — never assume complete; revisit when safe).");
+            return;
+        }
+        String limitNote=field.terrainLimited()?" [terrain-limited: 0 adjacent hydrated bank tiles left — extend nearby]":"";
+        report.put("mainField","Main field at "+loc+": "+field.connectedPlanted()+"/"+PastureRules.FARM_SOFT_TARGET_CROPS+
+            " edge-connected hydrated crops (checkpoint "+PastureRules.FARM_CHECKPOINT_CROPS+
+            ", mature="+field.connectedMature()+", emptyFarmland="+field.emptyFarmland()+
+            ", isolated="+field.isolatedPlanted()+", dry="+field.dryCrops()+
+            ", expandable="+field.expandableAdjacent()+")"+limitNote);
+
+        boolean atField=dist>=0 && dist<=36;
+        boolean needsPlant=seeds>0 && field.emptyFarmland()>0 && allowed.contains("farm:plant");
+        boolean needsExpand=seeds>0 && hasHoe && field.connectedPlanted()<PastureRules.FARM_SOFT_TARGET_CROPS &&
+            field.expandableAdjacent()>0 && allowed.contains("farm:till");
+        if(safeExpand && atField && (needsPlant || needsExpand || allowed.contains("farm:harvest"))) {
+            if(allowed.contains("farm:harvest")) offer("farm:harvest",116,"harvest ripe crops and replant main field");
+            if(needsPlant) offer("farm:plant",114,"plant carried seeds on empty hydrated farmland");
+            if(needsExpand) offer("farm:till",112,"expand main riverside field (+2-4 adjacent hydrated tiles)");
+            // No walking away to gather logs, build walls, or hunt while a safe local farm expansion batch is underway!
+            for(String a:allowed) {
+                if(a.equals("build:work") || a.equals("gather:logs") || a.startsWith("hunt:") || a.equals("move:explore")) {
+                    var cur=options.get(a);
+                    int curScore=cur!=null?cur.score:0;
+                    options.put(a,new Step(a,Math.min(curScore,40),"finish safe riverside farm batch first"));
+                }
+            }
+        }
+        if(safeNutrition>=12 && field.connectedPlanted()>=PastureRules.FARM_CHECKPOINT_CROPS && wheatHeld>=2) {
+            report.put("surplusWheat","Immediate food covered ("+safeNutrition+" nutrition) with "+wheatHeld+" wheat held — reserve >=2 surplus wheat for luring/breeding cows!");
         }
     }
 
@@ -454,8 +507,8 @@ final class ProjectAdvisor {
         foodDetour=canSource && s.food<=12;
         if(foodDetour) allowed.removeIf(a->a.equals("build:work") || a.equals("build:scout") || a.equals("mine:descend"));
         if(foodDetour && s.food<=6) {
-            // A starving player cannot sprint. Avoid exhausting the remaining hunger
-            // on unrelated gathering. Keep ready-meal craft/workbench prerequisites & harvest open!
+            // A starving player (food <= 6) cannot sprint or stop to till soil.
+            // Keep ready-meal craft/workbench prerequisites & harvest open!
             var urgent=new HashSet<>(List.of("move:land","escape","mine:surface","farm:harvest",
                 "store:withdraw","smelt:collect","move:furnace","move:farm","continue","interact:bed"));
             if(s.night || s.hp<=9) urgent.add("move:camp");

@@ -54,11 +54,23 @@ final class PlayerMemoryBridge {
         book.progress.confirm(name,at.dimension()+" "+at.coords(),done,total,home,habitable);
         book.save(file);
     }
-    /** Immediately registers & persists a real planted farm landmark with observed cluster stats. */
+    /** Immediately registers & persists a real planted farm landmark with observed edge-connected & cluster stats. */
     void onCropPlanted(MinecraftClient c,BlockPos farmlandPos,int crops,int mature,int maxAge,int irrigated) {
+        onCropPlanted(c,farmlandPos,crops,crops,mature,maxAge,irrigated,0);
+    }
+    void onCropPlanted(MinecraftClient c,BlockPos farmlandPos,int connected,int crops,int mature,int maxAge,int irrigated,int emptyFarmland) {
         if(!ready(c) || farmlandPos==null) return;
         var at=point(c,farmlandPos);
-        book.see("farm",at,day(c),Map.of("crops",crops,"mature",mature,"maxAge",maxAge,"irrigated",irrigated));
+        var stats=new LinkedHashMap<String,Integer>();
+        stats.put("connected",connected);
+        stats.put("crops",crops);
+        stats.put("mature",mature);
+        stats.put("maxAge",maxAge);
+        stats.put("irrigated",irrigated);
+        stats.put("emptyFarmland",emptyFarmland);
+        book.see("farm",at,day(c),stats);
+        if(book.mainFarms==null) book.mainFarms=new LinkedHashMap<>();
+        book.mainFarms.putIfAbsent(at.dimension(),at);
         book.save(file);
     }
     /** Persists a collision-verified bounded pasture landmark with observed herd counts. */
@@ -324,13 +336,13 @@ final class PlayerMemoryBridge {
             .map(l->new BlockPos(l.at().x(),l.at().y(),l.at().z()))
             .orElse(null);
     }
-    /** Returns the highest-ranked consolidated farm landmark in the current dimension (by maturity, crop count, age, ripening & irrigation). */
+    /** Returns the persisted main field landmark in the current dimension (resumed across sleep, combat, hunger & restart!). */
     BlockPos rememberedFarm(MinecraftClient c) {
         if(!ready(c)) return null;
         var here=point(c,c.player.getBlockPos());
         var camp=book.camps.get(here.dimension());
-        var best=book.bestFarm(here,camp,day(c));
-        return best!=null?new BlockPos(best.at().x(),best.at().y(),best.at().z()):null;
+        var main=book.selectOrKeepMainFarm(here,camp,day(c));
+        return main!=null?new BlockPos(main.at().x(),main.at().y(),main.at().z()):null;
     }
     /** Returns the nearest remembered station/landmark of the given type in the current dimension. */
     BlockPos rememberedStation(MinecraftClient c,String type) {
@@ -538,26 +550,47 @@ final class PlayerMemoryBridge {
             book.places.stream().anyMatch(l->"bed".equals(l.type()) && dim.equals(l.at().dimension()));
         boolean ownsBed=knownBed || index.beds.stream().anyMatch(bag::containsKey);
         var bedRoute=ownsBed?null:index.bed(bag);
-        // Always surface high-value direct farming affordances & crop growth status (prioritizing best consolidated farm!).
-        var bestFarmLandmark=book.bestFarm(point(c,c.player.getBlockPos()),book.camps.get(dim),day(c));
-        BlockPos knownFarmPos=bestFarmLandmark!=null
-            ?new BlockPos(bestFarmLandmark.at().x(),bestFarmLandmark.at().y(),bestFarmLandmark.at().z())
+        // Always surface high-value direct farming affordances & persisted main-field status (Codex 17:56 Work Order!).
+        var herePt=point(c,c.player.getBlockPos());
+        var mainFarmLandmark=book.selectOrKeepMainFarm(herePt,book.camps.get(dim),day(c));
+        BlockPos knownFarmPos=mainFarmLandmark!=null
+            ?new BlockPos(mainFarmLandmark.at().x(),mainFarmLandmark.at().y(),mainFarmLandmark.at().z())
             :(skills!=null?skills.ctx.farm:null);
         int[] cStats=skills!=null?WorldSkills.FarmSkill.cropStats(skills.ctx,64):new int[]{0,0,0};
         int liveCrops=cStats[0], matureCrops=cStats[1], maxCropAge=cStats[2];
         int farmDist=knownFarmPos!=null?(int)Math.round(Math.sqrt(c.player.getBlockPos().getSquaredDistance(knownFarmPos))):-1;
-        // Only mark "verified empty" when within close observation range (<=48m) AND loaded!
+        // Unloaded = unknown! Only analyze connected hydrated tiles when loaded and within close observation range (<=48m).
         boolean farmLoaded=knownFarmPos!=null && c.world.isChunkLoaded(knownFarmPos) && farmDist<=48;
-        // Avoid move:farm <-> move:explore yo-yo: only prioritize returning to a farm if it may have ripened (unloaded/earlier day),
-        // has mature crops, or we carry seeds/bonemeal to expand/fertilize it!
-        boolean checkedTodayImmature=bestFarmLandmark!=null && bestFarmLandmark.day()==day(c) &&
-            bestFarmLandmark.contents()!=null && bestFarmLandmark.contents().getOrDefault("mature",0)==0 &&
+        PastureRules.FieldReport fieldReport=(farmLoaded && skills!=null)?WorldSkills.FarmSkill.fieldReport(skills.ctx,knownFarmPos,12):null;
+        int connectedPlanted=fieldReport!=null?fieldReport.connectedPlanted():0;
+        int seedsHeld=skills!=null?skills.ctx.countPlantableSeeds():0;
+        boolean hasHoe=skills!=null && skills.ctx.hasHoe();
+        boolean nightPhase=context.get("self") instanceof Map<?,?> sm && Set.of("sunset","night").contains(String.valueOf(sm.get("phase")));
+        boolean safeExpand=PastureRules.safeToExpandFarm(c.player.getHealth(),foodLvl,nightPhase,false);
+        int wheatHeld=bag.getOrDefault("wheat",0);
+        // Refresh main field landmark stats whenever observed loaded so saved counts stay grounded in reality!
+        if(fieldReport!=null && knownFarmPos!=null && (fieldReport.connectedPlanted()>0 || fieldReport.emptyFarmland()>0)) {
+            var fStats=new LinkedHashMap<String,Integer>();
+            fStats.put("connected",fieldReport.connectedPlanted());
+            fStats.put("crops",fieldReport.connectedPlanted()+fieldReport.isolatedPlanted());
+            fStats.put("mature",fieldReport.connectedMature());
+            fStats.put("maxAge",maxCropAge);
+            fStats.put("irrigated",fieldReport.expandableAdjacent());
+            fStats.put("emptyFarmland",fieldReport.emptyFarmland());
+            book.see("farm",point(c,knownFarmPos),day(c),fStats);
+        }
+        boolean checkedTodayImmature=mainFarmLandmark!=null && mainFarmLandmark.day()==day(c) &&
+            mainFarmLandmark.contents()!=null && mainFarmLandmark.contents().getOrDefault("mature",0)==0 &&
             matureCrops==0;
-        boolean hasFarmWork=matureCrops>0 || bag.getOrDefault("bone_meal",0)>0 ||
-            (skills!=null && skills.ctx.countPlantableSeeds()>0 && liveCrops<8);
+        int rememberedConnected=mainFarmLandmark!=null && mainFarmLandmark.contents()!=null
+            ?mainFarmLandmark.contents().getOrDefault("connected",mainFarmLandmark.contents().getOrDefault("crops",0)):0;
+        boolean wantsFieldGrowth=seedsHeld>0 && hasHoe && rememberedConnected<PastureRules.FARM_SOFT_TARGET_CROPS && safeExpand;
+        boolean hasFarmWork=matureCrops>0 || bag.getOrDefault("bone_meal",0)>0 || wantsFieldGrowth;
         boolean farmWorthReturning=knownFarmPos!=null && farmDist>36 && farmDist<=380 && (!checkedTodayImmature || hasFarmWork);
         if(liveCrops>0 || knownFarmPos!=null) {
             advisor.farmStatus(liveCrops,matureCrops,maxCropAge,knownFarmPos!=null?knownFarmPos.toShortString():"",farmDist,farmLoaded);
+            advisor.sustainableFarming(farmLoaded,fieldReport,seedsHeld,hasHoe,safeExpand,
+                knownFarmPos!=null?knownFarmPos.toShortString():"",farmDist,wheatHeld,safeNutrition);
         }
         if(allowed.contains("farm:harvest")) {
             advisor.offer("farm:harvest",118,"harvest mature crops for wheat/bread");
@@ -567,15 +600,16 @@ final class PlayerMemoryBridge {
             advisor.offer("farm:grow",115,"bonemeal planted crops to harvest faster");
         } else if(allowed.contains("craft:bone_meal") && liveCrops>0 && matureCrops==0 && bag.getOrDefault("bone",0)>0) {
             advisor.offer("craft:bone_meal",113,"craft bone meal to ripen crops now");
-        } else if(allowed.contains("farm:plant") && skills!=null && skills.ctx.countPlantableSeeds()>0) {
-            advisor.offer("farm:plant",112,"plant carried seeds on irrigated farmland");
-        } else if(allowed.contains("farm:till") && skills!=null && skills.ctx.countPlantableSeeds()>0 && (liveCrops<6 || foodLvl>=10)) {
-            advisor.offer("farm:till",106,"expand renewable irrigated crop plot");
+        } else if(allowed.contains("farm:plant") && seedsHeld>0 && safeExpand) {
+            advisor.offer("farm:plant",114,"plant carried seeds on irrigated farmland");
+        } else if(allowed.contains("farm:till") && seedsHeld>0 && hasHoe && safeExpand &&
+                  (!farmLoaded || fieldReport==null || fieldReport.connectedPlanted()<PastureRules.FARM_SOFT_TARGET_CROPS)) {
+            advisor.offer("farm:till",111,"expand main riverside crop field (+2-4 adjacent hydrated tiles)");
         } else if(allowed.contains("move:farm") && farmWorthReturning) {
-            advisor.offer("move:farm",107,"return to remembered farm to check/tend/harvest crops");
+            advisor.offer("move:farm",107,"return to main field to harvest/expand crops");
         }
 
-        // Optional livestock ranching status (verified bounded pasture via collision-aware flood fill — never 12 loose fences!):
+        // Explicit sustainable livestock phase (verified bounded pasture via collision-aware flood fill — never 12 loose fences!):
         var verifiedPen=skills!=null?WorldSkills.HerdSkill.scanVerifiedPen(skills.ctx):null;
         int[] penCows=verifiedPen!=null?WorldSkills.HerdSkill.countInsidePen(c.world,verifiedPen,"cow"):new int[]{0,0};
         if(verifiedPen!=null) {
@@ -585,18 +619,25 @@ final class PlayerMemoryBridge {
         String projText=(context.get("mindset") instanceof Map<?,?> mm
             ? Objects.toString(mm.get("project"),"")+" "+Objects.toString(mm.get("projectTitle"),"")
             : book.project);
-        boolean ranchChosen=PastureRules.isRanchProjectText(projText);
-        int wheatHeld=bag.getOrDefault("wheat",0);
+        // Verified stable field (>=8 contiguous hydrated crops observed loaded, or terrain-limited) unlocks explicit livestock phase!
+        boolean stableFieldNow=PastureRules.farmTargetMet(farmLoaded,connectedPlanted,PastureRules.FARM_CHECKPOINT_CROPS)
+            || (fieldReport!=null && fieldReport.terrainLimited() && connectedPlanted>=4);
+        boolean ranchActive=PastureRules.isRanchProjectText(projText) || stableFieldNow || verifiedPen!=null;
+        String cowCoverage=(verifiedPen!=null && penCows[0]<2 && !allowed.contains("herd:cow"))
+            ?book.coverage(herePt,c.world.getTime()):"";
         advisor.ranching(verifiedPen!=null,verifiedPen!=null?verifiedPen.center().toShortString():"",
-            penCows[0],penCows[1],wheatHeld,ranchChosen);
+            penCows[0],penCows[1],wheatHeld,ranchActive,stableFieldNow,safeNutrition,cowCoverage);
 
-        // Sync reusable closed-loop objective with unified prerequisite dependency chains:
-        // 1. Food recovery stays active whenever actual safe nutrition < 12 (even for 2+ low-nutrition items totaling <12!).
-        // 2. Next gate: Bed setup when no known bed exists in this dimension and carrying wool (or frequent deaths).
-        // 3. Renewable farm gate: Establish a real verified renewable crop plot (>=6 live crops in world) when carrying seeds + hoe/farmland.
-        // 4. Optional self-chosen ranching loop: ONLY tracked when the bot itself chose a cow-ranch/pasture project (leaves room for iron!).
-        // 5. Otherwise: Non-food gear upgrade (ore upgrades -> torch prep + mining; animal-drop upgrades -> bound producer hunt/rescore!).
-        boolean farmEstablished=liveCrops>=6 || (book.progress.achievements.stream().anyMatch(m->m.contains("Plant a renewable crop plot")) && liveCrops>=3);
+        // Sync reusable closed-loop objective with unified prerequisite dependency chains (NO old-achievement bypass!):
+        // 1. Food recovery stays active whenever actual safe nutrition < 12 — while keeping safe 2-4 tile main-field expansion eligible!
+        // 2. Bed setup when no known bed exists in this dimension.
+        // 3. Sustainable main field expansion: checkpoint >=8, soft target 18 edge-connected hydrated crops (unloaded = unknown!).
+        // 4. Explicit livestock ranching phase: bounded pen + >=2 distinct adult cows + verified calf inside.
+        // 5. Otherwise: Non-food gear upgrade (iron armor, diamond pickaxe, etc.).
+        int farmTarget=(fieldReport!=null && fieldReport.connectedPlanted()>=PastureRules.FARM_CHECKPOINT_CROPS)
+            ?PastureRules.FARM_SOFT_TARGET_CROPS:PastureRules.FARM_CHECKPOINT_CROPS;
+        boolean farmTargetComplete=PastureRules.farmTargetMet(farmLoaded,connectedPlanted,PastureRules.FARM_SOFT_TARGET_CROPS)
+            || (fieldReport!=null && fieldReport.terrainLimited() && connectedPlanted>=PastureRules.FARM_CHECKPOINT_CROPS);
         int ranchStage=(verifiedPen!=null?1:0)+(penCows[0]>=2?1:0)+(penCows[1]>=1?1:0)+(penCows[0]>=4?1:0);
         if(safeNutrition<12) {
             var prereqs=new ArrayList<String>();
@@ -605,6 +646,14 @@ final class PlayerMemoryBridge {
             if(mealOpt!=null && !prereqs.contains(mealOpt.action())) prereqs.add(mealOpt.action());
             if(allowed.contains("craft:bread") && !prereqs.contains("craft:bread")) prereqs.add("craft:bread");
             if(allowed.contains("farm:harvest")) prereqs.add("farm:harvest");
+            // Safe bounded expansion batch during ordinary food recovery (HP>9, food>6, daylight, seeds+hoe at main field)!
+            if(safeExpand && seedsHeld>0 && farmDist>=0 && farmDist<=36) {
+                if(allowed.contains("farm:plant")) prereqs.add("farm:plant");
+                if(hasHoe && allowed.contains("farm:till") && (!farmLoaded || fieldReport==null ||
+                   (fieldReport.connectedPlanted()<PastureRules.FARM_SOFT_TARGET_CROPS && fieldReport.expandableAdjacent()>0))) {
+                    prereqs.add("farm:till");
+                }
+            }
             if(liveCrops>0 && matureCrops==0) {
                 if(allowed.contains("farm:grow")) prereqs.add("farm:grow");
                 else if(allowed.contains("craft:bone_meal") && bag.getOrDefault("bone",0)>0) prereqs.add("craft:bone_meal");
@@ -677,21 +726,24 @@ final class PlayerMemoryBridge {
             lastViableApproaches=List.of();
             book.progress.syncObjective("bed_setup","Craft and place a bed",
                 "bed placed at home",4,4,0,foodLvl,book.totalDeaths,day(c),List.of(),"",List.of(),"place:white_bed",true);
-        } else if(!farmEstablished && skills!=null && skills.ctx.countPlantableSeeds()>0 &&
-                  (allowed.contains("farm:plant") || allowed.contains("farm:till"))) {
+        } else if(!farmTargetComplete && safeExpand && seedsHeld>0 &&
+                  (allowed.contains("farm:plant") || allowed.contains("farm:till") || (farmWorthReturning && allowed.contains("move:farm")))) {
             var prereqs=new ArrayList<String>();
+            if(allowed.contains("farm:harvest")) prereqs.add("farm:harvest");
             if(allowed.contains("farm:plant")) prereqs.add("farm:plant");
-            if(allowed.contains("farm:till")) prereqs.add("farm:till");
+            if(hasHoe && allowed.contains("farm:till")) prereqs.add("farm:till");
+            if(prereqs.isEmpty() && allowed.contains("move:farm")) prereqs.add("move:farm");
             String exactNext=prereqs.getFirst();
             lastViableApproaches=List.of("farm");
-            book.progress.syncObjective("farm_setup","Plant a renewable crop plot",
-                "crops>=6 planted near water",liveCrops,6,0,foodLvl,book.totalDeaths,day(c),
-                List.of("farm"),exactNext,prereqs,"farm:plant",liveCrops>=6);
-        } else if(liveCrops>=6 && book.progress.activeObjective!=null && "farm_setup".equals(book.progress.activeObjective.id)) {
+            book.progress.syncObjective("farm_setup","Expand main irrigated riverside field",
+                "connected hydrated crops>="+farmTarget+" (loaded verified)",connectedPlanted,farmTarget,0,foodLvl,book.totalDeaths,day(c),
+                List.of("farm"),exactNext,prereqs,"farm:till",farmTargetComplete);
+        } else if(farmTargetComplete && book.progress.activeObjective!=null && "farm_setup".equals(book.progress.activeObjective.id)) {
             lastViableApproaches=List.of();
-            book.progress.syncObjective("farm_setup","Plant a renewable crop plot",
-                "crops>=6 planted near water",liveCrops,6,0,foodLvl,book.totalDeaths,day(c),List.of(),"",List.of(),"farm:plant",true);
-        } else if(ranchChosen && ranchStage<3) {
+            book.progress.syncObjective("farm_setup","Expand main irrigated riverside field",
+                "connected hydrated crops>="+PastureRules.FARM_SOFT_TARGET_CROPS+" (loaded verified)",
+                connectedPlanted,PastureRules.FARM_SOFT_TARGET_CROPS,0,foodLvl,book.totalDeaths,day(c),List.of(),"",List.of(),"farm:till",true);
+        } else if(ranchActive && ranchStage<3) {
             var prereqs=new ArrayList<String>();
             if(verifiedPen==null && allowed.contains("build:work")) prereqs.add("build:work");
             if(verifiedPen!=null && penCows[0]>=2 && allowed.contains("breed:cow")) prereqs.add("breed:cow");

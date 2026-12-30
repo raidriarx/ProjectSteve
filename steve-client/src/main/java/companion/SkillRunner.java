@@ -288,7 +288,7 @@ final class SkillRunner {
                 for(String act:playerMemory.priorityObjectiveActions())
                     if(list.contains(act) && !mustKeep.contains(act)) mustKeep.add(act);
             }
-            for(String essential:List.of("interact:bed","move:bed","shelter","move:furnace","farm:harvest","farm:grow","craft:bread","move:farm","breed:cow","herd:cow","mine:surface","mine:vein","smelt:collect","move:explore")) {
+            for(String essential:List.of("interact:bed","move:bed","shelter","move:furnace","farm:harvest","farm:plant","farm:till","farm:grow","craft:bread","move:farm","breed:cow","herd:cow","mine:surface","mine:vein","smelt:collect","move:explore")) {
                 if(list.contains(essential) && !mustKeep.contains(essential)) mustKeep.add(essential);
             }
             var trimmed=new ArrayList<>(list.subList(0,18));
