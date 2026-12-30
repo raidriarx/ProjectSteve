@@ -1106,11 +1106,17 @@ final class WorldSkills {
                 aimTicks=0;
                 Vec3d targetCenter=targetPlot.toCenterPos();
                 if(p.getEyePos().distanceTo(targetCenter)>3.8 || p.getBlockPos().equals(targetPlot.up())) {
-                    // Use exact eye-height reach (q.y + 1.62), |dy|<=2, and stand on solid non-farmland ground so we NEVER trample crops!
+                    // Prefer same-level riverbank stand (|dy|<=2) so drops are collected right away; fallback to |dy|<=3!
                     boolean planned=ctx.nav.plan(w,p.getBlockPos(),
-                        q->!q.equals(targetPlot.up()) && Math.abs(q.getY()-targetPlot.getY())<=3 &&
+                        q->!q.equals(targetPlot.up()) && Math.abs(q.getY()-targetPlot.getY())<=2 &&
                            !w.getBlockState(q.down()).isOf(Blocks.FARMLAND) && !(w.getBlockState(q).getBlock() instanceof CropBlock) &&
-                           Vec3d.ofBottomCenter(q).add(0,1.62,0).distanceTo(targetCenter)<=3.8,targetPlot,4500,96);
+                           Vec3d.ofBottomCenter(q).add(0,1.62,0).distanceTo(targetCenter)<=3.6,targetPlot,4500,96);
+                    if(!planned) {
+                        planned=ctx.nav.plan(w,p.getBlockPos(),
+                            q->!q.equals(targetPlot.up()) && Math.abs(q.getY()-targetPlot.getY())<=3 &&
+                               !w.getBlockState(q.down()).isOf(Blocks.FARMLAND) && !(w.getBlockState(q).getBlock() instanceof CropBlock) &&
+                               Vec3d.ofBottomCenter(q).add(0,1.62,0).distanceTo(targetCenter)<=3.8,targetPlot,4500,96);
+                    }
                     BlockPos endCell=planned?ctx.nav.route.peekLast():null;
                     boolean reaches=endCell!=null && Math.abs(endCell.getY()-targetPlot.getY())<=3 &&
                         Vec3d.ofBottomCenter(endCell).add(0,1.62,0).distanceTo(targetCenter)<=4.2;
@@ -1140,13 +1146,13 @@ final class WorldSkills {
 
             if("seeds".equals(mode)) {
                 var st=w.getBlockState(targetPlot);
-                if(st.isAir()) { done++; targetPlot=null; pickupTicks=1; return Status.RUNNING; }
+                if(st.isAir()) { done++; targetPlot=null; aimTicks=0; pickupTicks=1; return Status.RUNNING; }
                 ctx.label("Gathering seeds ("+done+"/"+maxBatch+")");
                 Walk.face(ctx.c,targetPlot.toCenterPos());
-                if(ctx.c.crosshairTarget instanceof BlockHitResult hit && hit.getBlockPos().equals(targetPlot)) {
-                    ctx.c.options.attackKey.setPressed(true);
-                    aimTicks=0;
-                } else if(++aimTicks>25) { ctx.reject(targetPlot); targetPlot=null; aimTicks=0; }
+                ctx.c.interactionManager.attackBlock(targetPlot,Direction.UP);
+                p.swingHand(Hand.MAIN_HAND);
+                ctx.waitUntil=ctx.ticks+3;
+                if(++aimTicks>10) { ctx.reject(targetPlot); targetPlot=null; aimTicks=0; }
                 return Status.RUNNING;
             }
 
@@ -1270,10 +1276,11 @@ final class WorldSkills {
                 }
                 ctx.label("Harvesting crops ("+done+"/"+maxBatch+")");
                 Walk.face(ctx.c,targetPlot.toCenterPos());
-                if(ctx.c.crosshairTarget instanceof BlockHitResult hit && hit.getBlockPos().equals(targetPlot)) {
-                    ctx.c.options.attackKey.setPressed(true);
-                    aimTicks=0;
-                } else if(++aimTicks>25) { ctx.reject(targetPlot); targetPlot=null; aimTicks=0; }
+                // Instant-break mature crops directly via interactionManager.attackBlock (never stalls on END_CLIENT_TICK attackKey timing!).
+                ctx.c.interactionManager.attackBlock(targetPlot,Direction.UP);
+                p.swingHand(Hand.MAIN_HAND);
+                ctx.waitUntil=ctx.ticks+3;
+                if(++aimTicks>10) { ctx.reject(targetPlot); targetPlot=null; aimTicks=0; }
                 return Status.RUNNING;
             }
 

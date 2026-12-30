@@ -401,7 +401,7 @@ final class Mindset {
         for(String entry:diary) {
             boolean dup=false;
             for(String kept:dedupDiary) {
-                if(Mind.similar(kept,entry,0.50)) { dup=true; break; }
+                if(Mind.similar(kept,entry,0.35)) { dup=true; break; }
             }
             if(!dup) dedupDiary.add(entry);
         }
@@ -439,7 +439,7 @@ final class Mindset {
             if(diary==null) diary=new ArrayList<>();
             boolean dup=false;
             for(var old:diary) {
-                if(Mind.similar(old,reflection,0.50)) { dup=true; break; }
+                if(Mind.similar(old,reflection,0.35)) { dup=true; break; }
             }
             if(!dup) diary.add(reflection);
         }
