@@ -58,27 +58,32 @@ def main() -> int:
 
     client = ROOT / f"build/record/client{suffix}"
     server = ROOT / f"build/record/server{suffix}"
+    render_dist = 6 if modpack else 8
+    view_dist = 6 if modpack else 8
+    sim_dist = 5 if modpack else 6
+    win_w, win_h = (960, 540) if modpack else (1280, 720)
     options = (
         "pauseOnLostFocus:false\njoinedFirstServer:true\nskipMultiplayerWarning:true\n"
-        "onboardAccessibility:false\nrenderDistance:8\nmaxFps:60\nfullscreen:false\n"
+        f"onboardAccessibility:false\nrenderDistance:{render_dist}\nmaxFps:60\nfullscreen:false\n"
         "guiScale:2\ntutorialStep:none\n"
     )
     difficulty = os.environ.get("STEVE_DIFFICULTY", "hard")
     server_props = (
         f"server-ip=127.0.0.1\nserver-port={PORT}\nonline-mode=false\n"
         f"enforce-secure-profile=false\nlevel-type=minecraft:normal\nlevel-seed={args.seed}\n"
-        f"spawn-protection=0\ndifficulty={difficulty}\nview-distance=8\nsimulation-distance=6\n"
+        f"spawn-protection=0\ndifficulty={difficulty}\nview-distance={view_dist}\nsimulation-distance={sim_dist}\n"
     )
 
     if modpack:
         game, loader = prepare_modded_client(client, options, include_viewer=True)
         prepare_modded_server(server, server_props)
-        server_xmx = os.environ.get("STEVE_SERVER_XMX", "4G")
+        server_xmx = os.environ.get("STEVE_SERVER_XMX", "2560M")
         server_cmd = [
-            JAVAW, "-Xms1G", f"-Xmx{server_xmx}", "-XX:+UseG1GC", "-XX:MaxGCPauseMillis=50",
+            JAVAW, "-Xms512M", f"-Xmx{server_xmx}", "-XX:+UseG1GC", "-XX:MaxGCPauseMillis=40",
+            "-XX:+UseStringDeduplication",
             "-jar", str(server / "fabric-server-launch.jar"), "nogui",
         ]
-        client_xmx = os.environ.get("STEVE_CLIENT_XMX", "4G")
+        client_xmx = os.environ.get("STEVE_CLIENT_XMX", "2816M")
         boot_timeout = 240
     else:
         game, loader = prepare_client(client, options, include_viewer=True)
@@ -129,7 +134,7 @@ def main() -> int:
             threading.Thread(target=watch_server_commands, args=(srv, cmd_file), daemon=True).start()
             with (client / "live-console.txt").open("w") as out:
                 run = subprocess.run(
-                    client_cmd(JAVAW, client_xmx, jvm_args, game, loader, client, bot_name, 1280, 720, PORT),
+                    client_cmd(JAVAW, client_xmx, jvm_args, game, loader, client, bot_name, win_w, win_h, PORT),
                     cwd=client, stdout=out, stderr=subprocess.STDOUT, timeout=None,
                 )
             print("Client exit", run.returncode)

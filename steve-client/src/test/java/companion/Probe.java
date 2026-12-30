@@ -30,6 +30,10 @@ public class Probe implements ClientModInitializer {
     long started;
     Process encoder;
     byte[] rgba;
+    final java.util.concurrent.ExecutorService pngPool=java.util.concurrent.Executors.newSingleThreadExecutor(r->{
+        var t=new Thread(r,"steve-frame-encode"); t.setDaemon(true); return t;
+    });
+    final java.util.concurrent.atomic.AtomicBoolean encodingFrame=new java.util.concurrent.atomic.AtomicBoolean(false);
     void frame(net.minecraft.client.MinecraftClient c) {
         String ffmpeg=System.getProperty("steve.ffmpeg");
         if(ffmpeg==null) return;
@@ -74,11 +78,18 @@ public class Probe implements ClientModInitializer {
                     c.options.setPerspective(net.minecraft.client.option.Perspective.THIRD_PERSON_BACK);
                     KeyBinding.onKeyPressed(InputUtil.Type.KEYSYM.createFromCode(297));
                 }
-                if(live && ticks%4==0) {
-                    try(var shot=net.minecraft.client.util.ScreenshotRecorder.takeScreenshot(c.getFramebuffer())) {
-                        picture=shot.getBytes();
-                        Mind.gameFrame=picture;
-                    } catch(java.io.IOException ex) { throw new RuntimeException(ex); }
+                if(live && ticks%10==0 && encodingFrame.compareAndSet(false,true)) {
+                    var shot=net.minecraft.client.util.ScreenshotRecorder.takeScreenshot(c.getFramebuffer());
+                    pngPool.execute(()->{
+                        try(shot) {
+                            byte[] bytes=shot.getBytes();
+                            picture=bytes;
+                            Mind.gameFrame=bytes;
+                        } catch(java.io.IOException ignored) {
+                        } finally {
+                            encodingFrame.set(false);
+                        }
+                    });
                 }
                 frame(c);
                 if(ticks==1) {
