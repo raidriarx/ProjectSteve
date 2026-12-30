@@ -796,7 +796,8 @@ final class WorldSkills {
                     planted++;
                 }
             }
-            return PastureRules.canExtendBank(planted,sources,w.isSkyVisible(q.up()),ctx.isProtected(q))
+            boolean lit=w.isSkyVisible(q.up()) || w.getLightLevel(LightType.SKY,q.up())>=9;
+            return PastureRules.canExtendBank(planted,sources,lit,ctx.isProtected(q))
                 ?support:null;
         }
 
@@ -807,18 +808,21 @@ final class WorldSkills {
             int planted=0;
             var w=ctx.c.world;
             for(int dx=-10;dx<=10;dx++) for(int dz=-10;dz<=10;dz++) {
-                var q=center.add(dx,0,dz);
-                if(!w.isChunkLoaded(q) || !w.getBlockState(q).isOf(Blocks.FARMLAND) ||
-                   !(w.getBlockState(q.up()).getBlock() instanceof CropBlock)) continue;
-                if(++planted>=PastureRules.FARM_SOFT_TARGET_CROPS) return null;
-                for(var dir:Direction.Type.HORIZONTAL) {
-                    var edge=q.offset(dir);
-                    if(bankSupport(ctx,edge)==null) continue;
-                    double score=edge.getSquaredDistance(center);
-                    // Prefer joining fragments across a corner over a long thin line.
-                    for(var side:Direction.Type.HORIZONTAL)
-                        if(w.getBlockState(edge.offset(side)).isOf(Blocks.FARMLAND)) score-=200;
-                    if(score<bestScore) {best=edge;bestScore=score;}
+                for(int dy=-2;dy<=2;dy++) {
+                    var q=center.add(dx,dy,dz);
+                    if(!w.isChunkLoaded(q) || !w.getBlockState(q).isOf(Blocks.FARMLAND) ||
+                       !(w.getBlockState(q.up()).getBlock() instanceof CropBlock)) continue;
+                    if(++planted>=PastureRules.FARM_SOFT_TARGET_CROPS) return null;
+                    for(var dir:Direction.Type.HORIZONTAL) {
+                        var edge=q.offset(dir);
+                        if(bankSupport(ctx,edge)==null) continue;
+                        double score=edge.getSquaredDistance(center);
+                        // Prefer joining fragments across a corner over a long thin line.
+                        for(var side:Direction.Type.HORIZONTAL)
+                            if(w.getBlockState(edge.offset(side)).isOf(Blocks.FARMLAND)) score-=200;
+                        if(score<bestScore) {best=edge;bestScore=score;}
+                    }
+                    break;
                 }
             }
             return best;
@@ -862,35 +866,47 @@ final class WorldSkills {
                     if(d2>256 && ((dx&1)!=0 || (dz&1)!=0)) continue;
                     int x=center.getX()+dx, z=center.getZ()+dz;
                     if(!w.isChunkLoaded(new BlockPos(x,center.getY(),z))) continue;
+                    var candidates=new ArrayList<BlockPos>(2);
                     int topY=w.getTopY(net.minecraft.world.Heightmap.Type.MOTION_BLOCKING_NO_LEAVES,x,z);
                     int dy=topY-1-center.getY();
-                    if(dy<-18 || dy>10) continue;
-                    var q=new BlockPos(x,topY-1,z);
-                    if(w.getBlockState(q).isReplaceable()) q=q.down();
-                    if(ctx.isRejected(q) || ctx.isProtected(q)) continue;
-                    var st=w.getBlockState(q);
-                    if(!(st.isOf(Blocks.GRASS_BLOCK) || st.isOf(Blocks.DIRT) || st.isOf(Blocks.DIRT_PATH))) continue;
-                    // Never pick submerged riverbed blocks (WATER is replaceable!); allow forested riverbanks with sky light >= 9.
-                    if(!w.getFluidState(q.up()).isEmpty() || !w.getBlockState(q.up()).isReplaceable()) continue;
-                    boolean openSky=w.isSkyVisible(q.up());
-                    if(!openSky && w.getLightLevel(LightType.SKY,q.up())<9) continue;
-                    if(!isNearWater(ctx,q)) continue;
-                    double sq=(preferAdjacentCluster?center.getSquaredDistance(q):origin.getSquaredDistance(q))+(openSky?0:16);
-                    if(preferAdjacentCluster) {
-                        // Strongly prioritize 4-neighbor edge-adjacent tiles next to existing planted hydrated farmland!
-                        boolean touchesPlanted=false, touchesFarmland=false;
-                        for(var d:Direction.Type.HORIZONTAL) {
-                            var nb=q.offset(d);
-                            var nst=w.getBlockState(nb);
-                            if(nst.isOf(Blocks.FARMLAND) || w.getBlockState(nb.up()).getBlock() instanceof CropBlock) {
-                                touchesFarmland=true;
-                                if(w.getBlockState(nb.up()).getBlock() instanceof CropBlock) touchesPlanted=true;
-                            }
-                        }
-                        if(touchesPlanted) sq-=1000;
-                        else if(touchesFarmland) sq-=400;
+                    if(dy>=-18 && dy<=10) {
+                        var topPos=new BlockPos(x,topY-1,z);
+                        if(w.getBlockState(topPos).isReplaceable()) topPos=topPos.down();
+                        candidates.add(topPos);
                     }
-                    if(sq<bestSq) { bestSq=sq; best=q; }
+                    // Also check direct 3D band around center.Y so overhanging birch branches/ledges never hide riverbank soil!
+                    if(radius<=16 || d2<=256) {
+                        for(int bdy=-3;bdy<=4;bdy++) {
+                            var bp=new BlockPos(x,center.getY()+bdy,z);
+                            if(!candidates.contains(bp)) candidates.add(bp);
+                        }
+                    }
+                    for(var q:candidates) {
+                        if(ctx.isRejected(q) || ctx.isProtected(q)) continue;
+                        var st=w.getBlockState(q);
+                        if(!(st.isOf(Blocks.GRASS_BLOCK) || st.isOf(Blocks.DIRT) || st.isOf(Blocks.DIRT_PATH))) continue;
+                        // Never pick submerged riverbed blocks (WATER is replaceable!); allow forested riverbanks with sky light >= 9.
+                        if(!w.getFluidState(q.up()).isEmpty() || !w.getBlockState(q.up()).isReplaceable()) continue;
+                        boolean openSky=w.isSkyVisible(q.up());
+                        if(!openSky && w.getLightLevel(LightType.SKY,q.up())<9) continue;
+                        if(!isNearWater(ctx,q)) continue;
+                        double sq=(preferAdjacentCluster?center.getSquaredDistance(q):origin.getSquaredDistance(q))+(openSky?0:16);
+                        if(preferAdjacentCluster) {
+                            // Strongly prioritize 4-neighbor edge-adjacent tiles next to existing planted hydrated farmland!
+                            boolean touchesPlanted=false, touchesFarmland=false;
+                            for(var d:Direction.Type.HORIZONTAL) {
+                                var nb=q.offset(d);
+                                var nst=w.getBlockState(nb);
+                                if(nst.isOf(Blocks.FARMLAND) || w.getBlockState(nb.up()).getBlock() instanceof CropBlock) {
+                                    touchesFarmland=true;
+                                    if(w.getBlockState(nb.up()).getBlock() instanceof CropBlock) touchesPlanted=true;
+                                }
+                            }
+                            if(touchesPlanted) sq-=1000;
+                            else if(touchesFarmland) sq-=400;
+                        }
+                        if(sq<bestSq) { bestSq=sq; best=q; }
+                    }
                 }
             }
             return best;
@@ -899,8 +915,9 @@ final class WorldSkills {
         static BlockPos findEmptyFarmland(SkillContext ctx) {
             var w=ctx.c.world;
             var origin=ctx.c.player.getBlockPos();
-            if(ctx.farm!=null && origin.getSquaredDistance(ctx.farm)<=96*96 && w.isChunkLoaded(ctx.farm)) {
-                BlockPos nearFarm=scanEmptyFarmlandAround(ctx,ctx.farm,10);
+            var mainFarm=ctx.mainFarmTarget();
+            if(mainFarm!=null && origin.getSquaredDistance(mainFarm)<=96*96 && w.isChunkLoaded(mainFarm)) {
+                BlockPos nearFarm=scanEmptyFarmlandAround(ctx,mainFarm,10);
                 if(nearFarm!=null) return nearFarm;
             }
             return scanEmptyFarmlandAround(ctx,origin,44);

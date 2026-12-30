@@ -27,7 +27,7 @@ final class CompostSkill implements Skill {
         if(!ctx.allowWorldModify || ctx.count(Items.BONE_MEAL)>0 || ctx.count(Items.BONE)>0 ||
            ctx.count(Items.WHEAT)>=3 || ctx.c.player.getInventory().getEmptySlot()<0) return "";
         BlockPos field=ctx.mainFarmTarget();
-        if(field==null || ctx.c.player.getBlockPos().getSquaredDistance(field)>12*12) return "";
+        if(field==null || ctx.c.player.getBlockPos().getSquaredDistance(field)>20*20) return "";
         BlockPos pos=known(ctx);
         if(pos!=null){
             if(!ctx.c.world.isChunkLoaded(pos)) return "";
