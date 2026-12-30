@@ -21,22 +21,56 @@ final class Walk {
             b.isIn(BlockTags.CAMPFIRES) || b.isOf(Blocks.WITHER_ROSE);
     }
 
-    /** True if a block's collision box extends above 1.05m (fences, closed fence gates, walls) — cannot be jumped onto or walked over. */
+    static boolean openablePassage(BlockState st) {
+        if(st.getBlock() instanceof FenceGateBlock) return true;
+        return st.getBlock() instanceof DoorBlock db && db.getBlockSetType().canOpenByHand();
+    }
+
+    static boolean isClosedPassage(BlockState st) {
+        if(st.getBlock() instanceof FenceGateBlock) return !st.get(FenceGateBlock.OPEN);
+        if(st.getBlock() instanceof DoorBlock db && db.getBlockSetType().canOpenByHand()) return !st.get(DoorBlock.OPEN);
+        return false;
+    }
+
+    /** True if a block's collision box extends above 1.05m (fences, walls, non-openable tall blocks) — cannot be jumped onto from ground level. */
     static boolean tallObstacle(ClientWorld w,BlockPos pos) {
         if(!w.isChunkLoaded(pos)) return false;
         var st=w.getBlockState(pos);
+        if(openablePassage(st)) return false;
         if(st.getBlock() instanceof FenceBlock || st.getBlock() instanceof WallBlock) return true;
-        if(st.getBlock() instanceof FenceGateBlock && !st.get(FenceGateBlock.OPEN)) return true;
         var shape=st.getCollisionShape(w,pos);
         return !shape.isEmpty() && shape.getMax(Direction.Axis.Y)>1.05;
     }
 
-    /** True if a player can safely stand with feet at p (supports full blocks, slabs, and stairs; rejects 1.5m fences/walls). */
+    /** True if a fence/wall at fencePos has an adjacent full block (e.g. hay bale / stair) allowing a legal +0.5m horizontal hop-over. */
+    static boolean fenceHopTop(ClientWorld w,BlockPos p) {
+        if(!w.isChunkLoaded(p) || !w.getWorldBorder().contains(p)) return false;
+        var belowPos=p.down();
+        if(!tallObstacle(w,belowPos) || hazard(w.getBlockState(belowPos))) return false;
+        boolean hasStep=false;
+        for(int i=0;i<4;i++) {
+            var nb=belowPos.add(AStar.DX[i],0,AStar.DZ[i]);
+            if(!w.isChunkLoaded(nb) || tallObstacle(w,nb)) continue;
+            var st=w.getBlockState(nb);
+            if(hazard(st)) continue;
+            var sh=st.getCollisionShape(w,nb);
+            if(!sh.isEmpty() && sh.getMax(Direction.Axis.Y)>=0.85 && sh.getMax(Direction.Axis.Y)<=1.05) { hasStep=true; break; }
+        }
+        if(!hasStep) return false;
+        for(int i=0;i<=1;i++) {
+            var q=p.up(i);
+            var b=w.getBlockState(q);
+            if(hazard(b) || !b.getCollisionShape(w,q).isEmpty()) return false;
+        }
+        return true;
+    }
+
+    /** True if a player can safely stand with feet at p (supports full blocks, slabs, stairs, doors & fence gates; rejects 1.5m fences/walls). */
     static boolean safe(ClientWorld w,BlockPos p) {
         if(!w.isChunkLoaded(p) || !w.getWorldBorder().contains(p)) return false;
         var belowPos=p.down();
         var below=w.getBlockState(belowPos);
-        if(hazard(below) || tallObstacle(w,belowPos)) return false;
+        if(hazard(below) || tallObstacle(w,belowPos) || openablePassage(below)) return false;
         boolean solidSupport=below.isSideSolidFullSquare(w,belowPos,Direction.UP) ||
             below.getBlock() instanceof SlabBlock ||
             below.getBlock() instanceof StairsBlock ||
@@ -48,7 +82,8 @@ final class Walk {
         for(int i=0;i<=1;i++) {
             var q=p.up(i);
             var b=w.getBlockState(q);
-            if(hazard(b) || !b.getCollisionShape(w,q).isEmpty()) return false;
+            if(hazard(b)) return false;
+            if(!b.getCollisionShape(w,q).isEmpty() && !openablePassage(b)) return false;
         }
         return true;
     }
@@ -57,7 +92,7 @@ final class Walk {
         if(!w.isChunkLoaded(p)) return false;
         if(tallObstacle(w,p.down())) return false;
         var b=w.getBlockState(p);
-        return !hazard(b) && b.getCollisionShape(w,p).isEmpty();
+        return !hazard(b) && (b.getCollisionShape(w,p).isEmpty() || openablePassage(b));
     }
 
     static boolean waterSurface(ClientWorld w,BlockPos p) {
@@ -75,12 +110,13 @@ final class Walk {
         return new AStar.Grid() {
             public boolean isSafe(int x,int y,int z) {
                 var p=new BlockPos(x,y,z);
-                return safe(w,p) || (allowWater && waterSurface(w,p));
+                return safe(w,p) || (allowWater && waterSurface(w,p)) || fenceHopTop(w,p);
             }
             public boolean canLand(int x,int y,int z) {
-                // A costly landing is still chosen when no detour exists. Walk over
-                // crops on the level only, never plan a drop or jump onto them.
-                return !w.getBlockState(new BlockPos(x,y-1,z)).isOf(Blocks.FARMLAND);
+                // Never jump up from ground onto a 1.5m fence/wall or trample farmland!
+                // Horizontal (dy==0) step from an adjacent full block (e.g. hay bale) onto a fence top IS allowed when trapped in a pen.
+                var belowPos=new BlockPos(x,y-1,z);
+                return !w.getBlockState(belowPos).isOf(Blocks.FARMLAND) && !tallObstacle(w,belowPos);
             }
             public boolean isClear(int x,int y,int z) {
                 var p=new BlockPos(x,y,z);
@@ -90,6 +126,7 @@ final class Walk {
             public double penalty(int x,int y,int z) {
                 var p=new BlockPos(x,y,z);
                 if(allowWater && !safe(w,p) && waterSurface(w,p)) return 4.5;
+                if(tallObstacle(w,p.down())) return 16.0; // Last-resort pen escape via hay bale / adjacent full block only!
                 double pen=0.0;
                 // Strongly discourage casually climbing up onto tree canopies or trampling planted farmland/crops.
                 if(w.isChunkLoaded(p.down())) {
@@ -97,7 +134,12 @@ final class Walk {
                     if(below.isIn(BlockTags.LEAVES)) pen+=6.0;
                     if(below.isOf(Blocks.FARMLAND)) pen+=8.0;
                 }
-                if(w.isChunkLoaded(p) && w.getBlockState(p).getBlock() instanceof net.minecraft.block.CropBlock) pen+=8.0;
+                if(w.isChunkLoaded(p)) {
+                    var cur=w.getBlockState(p);
+                    if(cur.getBlock() instanceof net.minecraft.block.CropBlock) pen+=8.0;
+                    if(cur.getBlock() instanceof FenceGateBlock) pen+=3.0;
+                    else if(cur.getBlock() instanceof DoorBlock) pen+=1.5;
+                }
                 for(int i=0;i<4;i++) {
                     var adj=new BlockPos(x+AStar.DX[i],y-1,z+AStar.DZ[i]);
                     if(!w.isChunkLoaded(adj)) continue;
@@ -178,7 +220,8 @@ final class Walk {
         final Deque<BlockPos> route=new ArrayDeque<>();
         final Map<BlockPos,Integer> blockedUntil=new HashMap<>();
         private Vec3d lastProgressPos;
-        private int tickCount, stuckTicks, recoverTicks, strafeSign=1;
+        private int tickCount, stuckTicks, recoverTicks, strafeSign=1, lastGateTick=-20;
+        private BlockPos openedGate;
 
         boolean active() { return !route.isEmpty(); }
         int remaining() { return route.size(); }
@@ -238,6 +281,36 @@ final class Walk {
             }
 
             var next=route.peek();
+            // Automatically open closed wooden doors & fence gates along the planned path (and re-close fence gates behind us!).
+            if(openedGate!=null && tickCount-lastGateTick>=8) {
+                double gDist=p.getPos().distanceTo(openedGate.toCenterPos());
+                var gSt=c.world.isChunkLoaded(openedGate)?c.world.getBlockState(openedGate):null;
+                if(gSt==null || !(gSt.getBlock() instanceof FenceGateBlock) || !gSt.get(FenceGateBlock.OPEN) || gDist>4.2) {
+                    openedGate=null;
+                } else if(gDist>=1.65 && gDist<=3.6) {
+                    face(c,openedGate.toCenterPos());
+                    c.interactionManager.interactBlock(p,net.minecraft.util.Hand.MAIN_HAND,
+                        new net.minecraft.util.hit.BlockHitResult(openedGate.toCenterPos(),Direction.UP,openedGate,false));
+                    p.swingHand(net.minecraft.util.Hand.MAIN_HAND);
+                    lastGateTick=tickCount;
+                    openedGate=null;
+                }
+            }
+            if(tickCount-lastGateTick>=8) {
+                BlockPos gatePos=null;
+                if(isClosedPassage(c.world.getBlockState(next))) gatePos=next;
+                else if(isClosedPassage(c.world.getBlockState(next.up()))) gatePos=next.up();
+                else if(isClosedPassage(c.world.getBlockState(p.getBlockPos()))) gatePos=p.getBlockPos();
+                if(gatePos!=null && p.getEyePos().distanceTo(gatePos.toCenterPos())<=3.4) {
+                    face(c,gatePos.toCenterPos());
+                    c.interactionManager.interactBlock(p,net.minecraft.util.Hand.MAIN_HAND,
+                        new net.minecraft.util.hit.BlockHitResult(gatePos.toCenterPos(),Direction.UP,gatePos,false));
+                    p.swingHand(net.minecraft.util.Hand.MAIN_HAND);
+                    lastGateTick=tickCount;
+                    if(c.world.getBlockState(gatePos).getBlock() instanceof FenceGateBlock) openedGate=gatePos;
+                    return StepResult.MOVING;
+                }
+            }
             // In water: only hold jump when submerged or climbing up to a higher block (avoids pinning head on low cave ceilings).
             if(p.isTouchingWater() && (p.isSubmergedInWater() || p.getY()<next.getY()-0.05 || p.horizontalCollision)) {
                 c.options.jumpKey.setPressed(true);
@@ -275,7 +348,7 @@ final class Walk {
                 return route.isEmpty()?StepResult.ARRIVED:StepResult.MOVING;
             }
 
-            if(!safe(c.world,next) && !waterSurface(c.world,next)) {
+            if(!safe(c.world,next) && !waterSurface(c.world,next) && !fenceHopTop(c.world,next)) {
                 markBlocked(next,200);
                 clear();
                 return StepResult.STUCK;
@@ -334,8 +407,10 @@ final class Walk {
                 var dest=BlockPos.ofFloored(target);
                 boolean cropLanding=c.world.getBlockState(dest.down()).isOf(Blocks.FARMLAND) ||
                     c.world.getBlockState(dest).isOf(Blocks.FARMLAND);
-                // Only auto-jump on horizontal collision if stepping up onto a jumpable block (NOT into a 1.5m fence or 2-block wall!).
-                boolean jumpableStep=delta.y>0.45;
+                // Only auto-jump on horizontal collision if stepping up onto a jumpable block (NOT into a 1.5m fence from ground level!).
+                // Legal +0.5m hop from an adjacent full block (e.g. hay bale) onto a fence top IS allowed!
+                boolean hopFenceOver=tallObstacle(c.world,dest.down()) && p.getY()>=dest.getY()-0.15;
+                boolean jumpableStep=delta.y>0.45 || hopFenceOver;
                 if(!jumpableStep && !p.isTouchingWater() && p.horizontalCollision) {
                     var ahead=BlockPos.ofFloored(p.getX()+(delta.x/hLen)*0.8,p.getY(),p.getZ()+(delta.z/hLen)*0.8);
                     jumpableStep=!tallObstacle(c.world,ahead) && !c.world.getBlockState(ahead).getCollisionShape(c.world,ahead).isEmpty()
