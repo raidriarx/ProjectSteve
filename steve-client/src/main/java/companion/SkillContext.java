@@ -248,6 +248,26 @@ final class SkillContext {
         return false;
     }
 
+    // Temporary use only. Do not overwrite the personal bed, home or station memory.
+    boolean freeBed(BlockPos pos) {
+        if(pos==null || !c.world.getDimension().bedWorks() || !c.world.isChunkLoaded(pos)) return false;
+        var st=c.world.getBlockState(pos);
+        return st.isIn(BlockTags.BEDS) && st.contains(net.minecraft.block.BedBlock.OCCUPIED) &&
+            !st.get(net.minecraft.block.BedBlock.OCCUPIED);
+    }
+    BlockPos sleepTarget() {
+        if(hasLocalBed() && freeBed(bed)) return bed;
+        long time=c.world.getTimeOfDay();
+        if(!c.world.getDimension().bedWorks() || !PastureRules.villageBedAvailable(time,false,true,true)) return null;
+        var villagers=c.world.getEntitiesByClass(net.minecraft.entity.passive.VillagerEntity.class,
+            c.player.getBoundingBox().expand(36,10,36),v->v.isAlive());
+        if(villagers.isEmpty()) return null;
+        return findNearestBlockPos((q,st)->st.isIn(BlockTags.BEDS) && freeBed(q) &&
+            st.get(net.minecraft.block.BedBlock.PART)==net.minecraft.block.enums.BedPart.HEAD &&
+            PastureRules.villageBedAvailable(time,false,
+                villagers.stream().anyMatch(v->v.getBlockPos().getSquaredDistance(q)<=16*16),
+                isLocallyAccessible(q,20) && Math.abs(q.getY()-c.player.getBlockY())<=3),20);
+    }
     boolean hasLocalBed() { return hasBedWithin(85); }
     boolean hasBedWithin(int radius) {
         loadLandmarks();

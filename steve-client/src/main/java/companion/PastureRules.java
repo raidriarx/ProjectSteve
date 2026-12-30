@@ -128,6 +128,11 @@ final class PastureRules {
     // Protects village/player structures, station floors, foreign farms,
     // unknown containers, and penned/named/tamed livestock!
     // -------------------------------------------------------------------------
+    static boolean villageBedAvailable(long time,boolean occupied,boolean villagerNearby,boolean accessible) {
+        long t=Math.floorMod(time,24000L);
+        return t>=12542 && t<23460 && !occupied && villagerNearby && accessible;
+    }
+
     static boolean isProtectedPrey(boolean hasCustomName,boolean isTameableOrPet,boolean inEnclosedPen) {
         return hasCustomName || isTameableOrPet || inEnclosedPen;
     }

@@ -146,8 +146,8 @@ final class SkillRunner {
             }
         }
 
-        // 2. Bed interaction locally (bot-owned bed only), OR long-range dusk/night return (`move:bed`) to last verified bed beyond local range!
-        boolean localBedNow=ctx.hasLocalBed();
+        // 2. Personal bed or a temporary village bed at night, OR long-range dusk/night return (`move:bed`) to last verified bed beyond local range!
+        boolean localBedNow=ctx.sleepTarget()!=null;
         if((nightOrSunset || !ctx.bedBound) && localBedNow) {
             choices.add("interact:bed");
         } else if(nightOrSunset && (ctx.bed!=null || (playerMemory!=null && playerMemory.rememberedBed(ctx.c)!=null))) {

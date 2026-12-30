@@ -227,6 +227,67 @@ final class ExperienceBook {
     final ActionHistory history=new ActionHistory();
     final ProjectProgress progress=new ProjectProgress();
 
+    record MobTrait(boolean canBreach,double maxDamage,int encounters,long lastDay) {}
+    Map<String,MobTrait> mobTraits=new LinkedHashMap<>();
+
+    /**
+     * Universal wake-up rule for temporarily ignored melee mobs behind barriers:
+     * wakes immediately on any player damage (modded AoE/teleporter), closing >= 2m,
+     * climbing up to player's Y level, or entering <= 4m danger range.
+     */
+    static boolean shouldWakeFromIgnore(double currentDist,double currentY,double ignoredDist,
+                                        double ignoredY,double playerY,boolean recentlyHurt) {
+        if(recentlyHurt) return true;
+        if(currentDist<=4.0) return true;
+        if(ignoredDist-currentDist>=2.0) return true;
+        return ignoredY<playerY-1.5 && currentY>=playerY-0.8 && currentDist<=12.0;
+    }
+
+    boolean noteMobTrait(String entityId,boolean breached,double hitDamage,long day) {
+        if(entityId==null || entityId.isBlank()) return false;
+        if(mobTraits==null) mobTraits=new LinkedHashMap<>();
+        String key=entityId.toLowerCase(Locale.ROOT);
+        var prev=mobTraits.get(key);
+        boolean newlyBreached=breached && (prev==null || !prev.canBreach);
+        double maxDmg=prev==null?hitDamage:Math.max(prev.maxDamage,hitDamage);
+        int count=prev==null?1:Math.min(999,prev.encounters+1);
+        mobTraits.remove(key);
+        mobTraits.put(key,new MobTrait(breached || (prev!=null && prev.canBreach),maxDmg,count,day));
+        while(mobTraits.size()>32) {
+            var it=mobTraits.keySet().iterator();
+            if(it.hasNext()) { it.next(); it.remove(); } else break;
+        }
+        return newlyBreached;
+    }
+
+    boolean mobCanBreach(String entityId) {
+        if(entityId==null || mobTraits==null) return false;
+        var t=mobTraits.get(entityId.toLowerCase(Locale.ROOT));
+        return t!=null && t.canBreach;
+    }
+
+    boolean mobHitsHard(String entityId) {
+        if(entityId==null || mobTraits==null) return false;
+        var t=mobTraits.get(entityId.toLowerCase(Locale.ROOT));
+        return t!=null && t.maxDamage>=5.0;
+    }
+
+    List<String> dangerousMobNotes() {
+        if(mobTraits==null || mobTraits.isEmpty()) return List.of();
+        var out=new ArrayList<String>();
+        for(var e:mobTraits.entrySet()) {
+            var t=e.getValue();
+            if(!t.canBreach && t.maxDamage<5.0) continue;
+            String shortName=e.getKey().contains(":")?e.getKey().substring(e.getKey().indexOf(':')+1):e.getKey();
+            var traits=new ArrayList<String>();
+            if(t.canBreach) traits.add("breaches barriers");
+            if(t.maxDamage>=5.0) traits.add("heavy hitter ("+String.format(Locale.ROOT,"%.0f",t.maxDamage)+" dmg)");
+            out.add(shortName+": "+String.join(", ",traits));
+            if(out.size()>=6) break;
+        }
+        return out;
+    }
+
     void recordMobDrop(String species,String item) {
         if(species==null || species.isBlank() || item==null || item.isBlank()) return;
         if(mobDrops==null) mobDrops=new LinkedHashMap<>();
@@ -245,6 +306,7 @@ final class ExperienceBook {
             if(book!=null && book.places!=null && book.lessons!=null && book.friends!=null &&
                 book.risks!=null && book.interests!=null && book.crafts!=null) {
                 if(book.mobDrops==null) book.mobDrops=new LinkedHashMap<>();
+                if(book.mobTraits==null) book.mobTraits=new LinkedHashMap<>();
                 if(book.episodeSummaries==null) book.episodeSummaries=new ArrayList<>();
                 if(book.tendedTiles==null) book.tendedTiles=new LinkedHashMap<>();
                 if(book.mainFarms==null) book.mainFarms=new LinkedHashMap<>();
@@ -436,6 +498,8 @@ final class ExperienceBook {
             var entries=new ArrayList<>(progress.verifiedBuilds.entrySet());
             report.put("builtInPast",entries.reversed().stream().limit(3).map(Object::toString).toList());
         }
+        var threats=dangerousMobNotes();
+        if(!threats.isEmpty()) report.put("learnedThreats",threats);
         report.put("observedNow",facts);
     }
     void social(String name,String event,long day) {

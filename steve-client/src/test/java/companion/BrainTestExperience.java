@@ -1463,6 +1463,11 @@ final class BrainTestExperience {
 
             // 33. Codex 20:02 Modpack / Shared-World Ownership Safeguards:
             // (a) Foreign/village farms must NOT count as owned when ownedFarms is empty or far away; own farm accepted!
+            assert PastureRules.villageBedAvailable(14000,false,true,true);
+            assert !PastureRules.villageBedAvailable(14000,true,true,true);
+            assert !PastureRules.villageBedAvailable(14000,false,false,true);
+            assert !PastureRules.villageBedAvailable(14000,false,true,false);
+            assert !PastureRules.villageBedAvailable(26000,false,true,true);
             var tileBook=new ExperienceBook();
             assert !tileBook.tends("local",mainPt,null);
             tileBook.tendedTiles.put(ExperienceBook.tileKey("local",mainPt),"minecraft:wheat");
@@ -1480,6 +1485,26 @@ final class BrainTestExperience {
             assert PastureRules.isForeignStructureProtected(true,false,true) : "Station floors must always be protected";
             assert PastureRules.isForeignStructureProtected(false,true,false) : "Village/structure blocks must be protected";
             assert !PastureRules.isForeignStructureProtected(false,false,false) : "Wild forest/cave blocks remain gatherable";
+
+            // 34. Universal unknown/modded mob close-in, climb, damage wake-up & persistent mob-trait memory:
+            assert !ExperienceBook.shouldWakeFromIgnore(8.5,65.0,9.0,65.0,69.0,false) : "Blocked mob below fence stays ignored";
+            assert ExperienceBook.shouldWakeFromIgnore(6.9,65.0,9.0,65.0,69.0,false) : "Mob closing >=2m wakes immediately";
+            assert ExperienceBook.shouldWakeFromIgnore(8.0,68.5,9.0,65.0,69.0,false) : "Mob climbing to player Y wakes immediately";
+            assert ExperienceBook.shouldWakeFromIgnore(3.9,65.0,5.0,65.0,69.0,false) : "Mob within 4m wakes immediately";
+            assert ExperienceBook.shouldWakeFromIgnore(12.0,65.0,12.0,65.0,69.0,true) : "Any player damage wakes all ignores";
+            var mobBook=new ExperienceBook();
+            assert mobBook.noteMobTrait("modpack:shadow_stalker",true,0.0,1);
+            assert !mobBook.noteMobTrait("modpack:shadow_stalker",true,7.5,2) : "Second breach should not re-trigger newlyBreached";
+            assert mobBook.mobCanBreach("modpack:shadow_stalker") && mobBook.mobHitsHard("modpack:shadow_stalker");
+            assert !mobBook.dangerousMobNotes().isEmpty() && mobBook.dangerousMobNotes().getFirst().contains("shadow_stalker");
+            for(int i=0;i<40;i++) mobBook.noteMobTrait("modpack:mob_"+i,false,6.0,2);
+            assert mobBook.mobTraits.size()<=32 : "Mob trait memory must stay bounded <=32";
+            Path mobFile=file.resolveSibling("mob-traits-test.json");
+            mobBook.save(mobFile);
+            var reloadedMobBook=ExperienceBook.load(mobFile);
+            assert reloadedMobBook.mobTraits!=null && reloadedMobBook.mobTraits.size()==mobBook.mobTraits.size();
+            Files.deleteIfExists(mobFile);
+
             System.out.println("Closed-loop objective, respawn guard, and strategy-switch tests passed");
         } finally {
             Files.deleteIfExists(file);

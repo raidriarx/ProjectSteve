@@ -28,6 +28,7 @@ final class PlayerMemoryBridge {
 
     List<MotivationState.Candidate> lastAspirationCandidates() { return lastAspirationCandidates; }
     long nextMotivationSeq() { return ++motivationEventSeq; }
+    ExperienceBook book() { return book; }
 
     void open(Brain brain) {
         close();

@@ -26,7 +26,8 @@ import net.minecraft.util.math.Vec3d;
  * - Shield timing, strafing/spacing, jump-crits, BetterCombat, Spell Engine casting, and Combat Roll
  */
 final class Combat {
-    private static final java.util.Map<Integer,Long> IGNORED_UNTIL=new java.util.HashMap<>();
+    private record IgnoredMob(long untilTick,double dist,double y,String entityId) {}
+    private static final java.util.Map<Integer,IgnoredMob> IGNORED_UNTIL=new java.util.HashMap<>();
     private static int trackedTargetId=-1;
     private static int unreachableTicks=0;
     private static int evadeStuckTicks=0;
@@ -34,13 +35,14 @@ final class Combat {
 
     record ThreatAssessment(
         LivingEntity threat, int hostileCount, boolean ranged, boolean projectileIncoming,
-        boolean creeperDanger, boolean hasShield, boolean hasWeapon, int armorScore,
+        boolean creeperDanger, boolean heavyHitter, boolean hasShield, boolean hasWeapon, int armorScore,
         int weaponSlot, int foodSlot, int edibleCount
     ) {
         boolean danger() { return threat!=null || projectileIncoming; }
         boolean shouldEvade(float health,float retreatHp) {
             return creeperDanger || health<=retreatHp ||
                 !hasWeapon ||
+                (heavyHitter && armorScore<8 && health<16.0f) ||
                 (hostileCount>=2 && armorScore<6) ||
                 (hostileCount>=3 && health<15.0f && armorScore<8) ||
                 (ranged && !hasShield && health<14.0f);
@@ -57,19 +59,26 @@ final class Combat {
 
     /** Evaluates ALL Monsters (melee, ranged, flying phantoms/ghasts, slimes, modded bosses) up to 20m + projectiles. */
     static ThreatAssessment assess(MinecraftClient c,ClassBrain.Archetype arch,boolean recentlyHurt) {
-        return assess(c,arch,recentlyHurt,false);
+        return assess(c,arch,recentlyHurt,false,null);
     }
 
     static ThreatAssessment assess(MinecraftClient c,ClassBrain.Archetype arch,boolean recentlyHurt,boolean hasKnownFurnace) {
+        return assess(c,arch,recentlyHurt,hasKnownFurnace,null);
+    }
+
+    static ThreatAssessment assess(MinecraftClient c,ClassBrain.Archetype arch,boolean recentlyHurt,boolean hasKnownFurnace,ExperienceBook book) {
         var p=c.player;
         LivingEntity bestThreat=null;
         double bestScore=Double.POSITIVE_INFINITY;
         int hostileCount=0;
         boolean ranged=false;
         boolean projectile=false;
+        boolean heavyHitter=false;
 
         long nowTick=c.world.getTime();
-        if(IGNORED_UNTIL.size()>64) IGNORED_UNTIL.values().removeIf(t->nowTick>=t);
+        long day=c.world.getTimeOfDay()/24000L;
+        if(recentlyHurt && !IGNORED_UNTIL.isEmpty()) IGNORED_UNTIL.clear();
+        if(IGNORED_UNTIL.size()>64) IGNORED_UNTIL.values().removeIf(m->nowTick>=m.untilTick());
         long tod=c.world.getTimeOfDay()%24000;
         boolean night=tod>=12500;
         double meleeRadius=recentlyHurt?15.0:(night?13.0:10.0);
@@ -90,14 +99,28 @@ final class Combat {
             if(!(e instanceof LivingEntity h) || !(e instanceof Monster)) continue;
             boolean aerial=isAerial(h);
             boolean isMobRanged=isRanged(h);
-            double maxRad=aerial?aerialRadius:(isMobRanged?rangedRadius:meleeRadius);
+            String entityId=Registries.ENTITY_TYPE.getId(h.getType()).toString();
+            boolean knownBreacher=book!=null && book.mobCanBreach(entityId);
+            boolean knownHeavy=book!=null && book.mobHitsHard(entityId);
+            double maxRad=(aerial?aerialRadius:(isMobRanged?rangedRadius:meleeRadius))+(knownBreacher?3.0:0.0);
             if(dist>maxRad) continue;
-            // Ignore ground mobs proven unreachable behind cave walls/chasms unless they close in (never ignore swooping aerial mobs!).
-            Long ignoreUntil=IGNORED_UNTIL.get(h.getId());
-            if(!aerial && ignoreUntil!=null && nowTick<ignoreUntil && dist>3.8 && !(recentlyHurt && dist<6.5)) continue;
+            // Ignore ground mobs proven unreachable behind barriers, EXCEPT auto-wake if they close >=2m, climb to our Y, or hurt us!
+            IgnoredMob ignored=IGNORED_UNTIL.get(h.getId());
+            if(!aerial && !knownBreacher && ignored!=null && nowTick<ignored.untilTick()) {
+                if(ExperienceBook.shouldWakeFromIgnore(dist,h.getY(),ignored.dist(),ignored.y(),p.getY(),recentlyHurt)) {
+                    IGNORED_UNTIL.remove(h.getId());
+                    boolean breached=(ignored.dist()-dist>=2.0) || (ignored.y()<p.getY()-1.5 && h.getY()>=p.getY()-0.8);
+                    if(breached && book!=null && book.noteMobTrait(entityId,true,0.0,day)) {
+                        Journal.say("Memory","Noted: "+h.getType().getName().getString()+" got past barriers — won't assume fences stop it.");
+                    }
+                } else {
+                    continue;
+                }
+            }
             if(!p.canSee(h)) continue;
             hostileCount++;
-            double score=dist-(h instanceof CreeperEntity?3.5:0.0)-(isMobRanged?1.5:0.0)-(aerial && dist<12.0?2.5:0.0);
+            if(knownHeavy) heavyHitter=true;
+            double score=dist-(h instanceof CreeperEntity?3.5:0.0)-(isMobRanged?1.5:0.0)-(aerial && dist<12.0?2.5:0.0)-(knownHeavy?2.0:0.0);
             if(score<bestScore) {
                 bestScore=score;
                 bestThreat=h;
@@ -121,7 +144,7 @@ final class Combat {
             p.getHungerManager().getFoodLevel(),p.getHealth(),dangerNow,readySlot>=0,canCook);
         int foodSlot=readySlot>=0?readySlot:(allowRaw?findSafeFood(c,true):-1);
         int edibleCount=countSafeFood(c);
-        return new ThreatAssessment(bestThreat,hostileCount,ranged,projectile,creeperDanger,
+        return new ThreatAssessment(bestThreat,hostileCount,ranged,projectile,creeperDanger,heavyHitter,
             hasShield,hasWeapon,armorScore,weaponSlot,foodSlot,edibleCount);
     }
 
@@ -495,7 +518,8 @@ final class Combat {
         if(!planned || stepRes==Walk.Navigator.StepResult.STUCK || ++unreachableTicks>160) {
             if(!planned) unreachableTicks+=40;
             if(unreachableTicks>=120) {
-                IGNORED_UNTIL.put(target.getId(),c.world.getTime()+400L);
+                String eid=Registries.ENTITY_TYPE.getId(target.getType()).toString();
+                IGNORED_UNTIL.put(target.getId(),new IgnoredMob(c.world.getTime()+400L,dist,target.getY(),eid));
                 nav.clear();
                 unreachableTicks=0;
             }
@@ -569,7 +593,7 @@ final class Combat {
      * Breaks infinite EVADE freezes when perched on a roof/balcony/cliff above melee mobs that cannot reach the player.
      * Returns true when unreachable melee threats were temporarily ignored so the bot can immediately resume normal play.
      */
-    static boolean tickEvadeUnreachable(MinecraftClient c,ThreatAssessment t,boolean recentlyHurt,boolean planned,Walk.Navigator.StepResult stepRes) {
+    static boolean tickEvadeUnreachable(MinecraftClient c,ThreatAssessment t,boolean recentlyHurt,boolean planned,Walk.Navigator.StepResult stepRes,ExperienceBook book) {
         var p=c.player;
         if(p==null || c.world==null || t==null || t.threat()==null || recentlyHurt || t.creeperDanger() || t.projectileIncoming()) {
             evadeStuckTicks=0;
@@ -594,9 +618,11 @@ final class Combat {
         for(var e:c.world.getEntities()) {
             if(!(e instanceof LivingEntity h) || !(e instanceof Monster) || !h.isAlive()) continue;
             if(isAerial(h) || isRanged(h) || h instanceof CreeperEntity) continue;
+            String eid=Registries.ENTITY_TYPE.getId(h.getType()).toString();
+            if(book!=null && book.mobCanBreach(eid)) continue;
             double dist=p.distanceTo(h);
             if(dist>4.2 && dist<=18.0) {
-                IGNORED_UNTIL.put(h.getId(),nowTick+400L);
+                IGNORED_UNTIL.put(h.getId(),new IgnoredMob(nowTick+400L,dist,h.getY(),eid));
                 ignored++;
             }
         }

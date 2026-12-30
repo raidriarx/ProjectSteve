@@ -848,7 +848,8 @@ final class Skills {
     static final class InteractSkill implements Skill {
         private final String query;
         private BlockPos targetPos;
-        private int retries, replans, clicks;
+        private int retries, replans, clicks, started;
+        private boolean borrowed, slept;
         InteractSkill(String target) { this.query=(target==null || target.isBlank())?"bed":target.toLowerCase(Locale.ROOT).strip(); }
         public String id() { return "interact"; }
         public String project() { return "Use "+query; }
@@ -861,15 +862,18 @@ final class Skills {
         }
 
         private BlockPos locate(SkillContext ctx) {
-            if("bed".equals(query) || "sleep".equals(query)) return ctx.hasLocalBed()?ctx.bed:null;
+            if("bed".equals(query) || "sleep".equals(query)) return ctx.sleepTarget();
             return ctx.findNearestBlock(this::matches,32);
         }
 
         public boolean canRun(SkillContext ctx) { return locate(ctx)!=null; }
-        public boolean isSatisfied(SkillContext ctx) { return clicks>0 && !ctx.c.player.isSleeping(); }
+        public boolean isSatisfied(SkillContext ctx) { return clicks>0 && !ctx.c.player.isSleeping() && (!borrowed || slept); }
         public void onStart(SkillContext ctx) {
             retries=0; replans=0; clicks=0;
             targetPos=locate(ctx);
+            started=ctx.ticks;
+            borrowed=("bed".equals(query) || "sleep".equals(query)) && targetPos!=null && !targetPos.equals(ctx.bed);
+            slept=false;
             ctx.nav.clear();
             ctx.intent(project(),"Heading to "+query+" at "+(targetPos!=null?targetPos.toShortString():"nearby")+".");
         }
@@ -880,15 +884,29 @@ final class Skills {
         }
         public Status tick(SkillContext ctx) {
             var p=ctx.c.player;
-            if(p.isSleeping()) { ctx.label("Sleeping until morning"); return Status.RUNNING; }
+            if(p.isSleeping()) { slept=true; ctx.label("Sleeping until morning"); return Status.RUNNING; }
             if(clicks>0) {
                 if("bed".equals(query) || "sleep".equals(query)) {
+                    if(borrowed) {
+                        if(!slept && ctx.c.world.getTimeOfDay()%24000>=12000) {
+                            ctx.markStationUnreachable(targetPos,600);
+                            return Status.FAILED;
+                        }
+                        Journal.say("Memory","Slept in a village bed. My own bed location is unchanged.");
+                        return Status.SUCCEEDED;
+                    }
                     ctx.markBedBound(targetPos);
                     if((ctx.c.world.getTimeOfDay()%24000)<12000) {
                         Journal.say("Memory","Rested and bound respawn point at bed "+targetPos.toShortString()+".");
                     }
                 }
                 return Status.SUCCEEDED;
+            }
+            if(borrowed && (!ctx.freeBed(targetPos) || ctx.ticks-started>300 ||
+                !PastureRules.villageBedAvailable(ctx.c.world.getTimeOfDay(),false,true,true))) {
+                ctx.nav.clear();
+                ctx.markStationUnreachable(targetPos,900);
+                return Status.FAILED;
             }
             if(targetPos==null) return Status.FAILED;
             if(ctx.nav.active()) {
@@ -908,7 +926,11 @@ final class Skills {
             }
             ctx.label("Using "+query);
             Walk.face(ctx.c,targetPos.toCenterPos());
-            var hit=ctx.eyeRaycast(targetPos);
+            var hit=ctx.eyeRaycast(borrowed?targetPos.toCenterPos().add(0,-0.25,0):targetPos.toCenterPos());
+            if(borrowed && (hit==null || !hit.getBlockPos().equals(targetPos))) {
+                if(++retries>12) {ctx.markStationUnreachable(targetPos,900);return Status.FAILED;}
+                return Status.RUNNING;
+            }
             if(hit!=null && matches(ctx.c.world.getBlockState(hit.getBlockPos()))) {
                 ctx.c.interactionManager.interactBlock(p,Hand.MAIN_HAND,hit);
                 p.swingHand(Hand.MAIN_HAND);

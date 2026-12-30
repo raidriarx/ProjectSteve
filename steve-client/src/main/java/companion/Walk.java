@@ -271,7 +271,7 @@ final class Walk {
             if(lastProgressPos==null) lastProgressPos=p.getPos();
             double hProgress=Math.hypot(p.getX()-lastProgressPos.x,p.getZ()-lastProgressPos.z);
             int yDelta=Math.abs(p.getBlockY()-(int)Math.floor(lastProgressPos.y));
-            if(hProgress>0.30 || (yDelta>=1 && !p.isTouchingWater())) {
+            if(hProgress>0.30 || (yDelta>=1 && p.isOnGround() && !p.isTouchingWater())) {
                 lastProgressPos=p.getPos();
                 stuckTicks=0;
             } else {

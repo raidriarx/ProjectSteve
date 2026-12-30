@@ -39,7 +39,8 @@ public final class Steve implements ClientModInitializer {
     private SkillRunner skills;
     private final Walk.Navigator tacticalNav=new Walk.Navigator();
     private Combat.ThreatAssessment combat;
-    private LivingEntity lastEngaged;
+    private int nextStatRequest;
+    private boolean killBaseline;
     private PlayerEntity friend;
     private AnimalEntity animal;
     private int ticks, gesture, nextWave, nextSpeech, hurtTicks, evadeUntil, lastDangerLog=-400, previous=-1;
@@ -453,7 +454,7 @@ public final class Steve implements ClientModInitializer {
         previous=-1;
         if(thought!=null) thought.cancel(false);
         if(longThought!=null) longThought.cancel(false);
-        thought=null; longThought=null; answering=false; b=null; mindset=null; friend=null; animal=null; combat=null; lastEngaged=null;
+        thought=null; longThought=null; answering=false; b=null; mindset=null; friend=null; animal=null; combat=null;
         destination=null; last=null; conversation.clear(); recentCaptions.clear(); nearbyEntities.clear();
         ticks=gesture=nextWave=nextSpeech=hurtTicks=0;
         notice("Manual control.");
@@ -492,6 +493,10 @@ public final class Steve implements ClientModInitializer {
             mindset=Mindset.load(cfgDir.resolve(name+"-"+hash+"-mindset.json"));
             needs=new Needs();
             needs.load(b.memory);
+            // Local counters from older builds included nearby deaths by unrelated players or golems.
+            needs.kills=0;
+            killBaseline=false;
+            nextStatRequest=0;
             currentGoal=b.memory.getProperty("goal",mindset.currentPhase());
             goalSetSec=0; lastProgressSec=0; lastProgressHash=0;
             loopWatch=new LoopWatch();
@@ -512,7 +517,17 @@ public final class Steve implements ClientModInitializer {
 
         float hp=c.player.getHealth();
         if(hp<lastHealth) {
+            float dmg=lastHealth-hp;
             hurtTicks=80;
+            if(dmg>=5.0f && playerMemory.book()!=null && c.world!=null) {
+                LivingEntity attacker=combat!=null && combat.threat()!=null?combat.threat():null;
+                if(attacker!=null && attacker.isAlive() && attacker.distanceTo(c.player)<=18.0) {
+                    String eid=net.minecraft.registry.Registries.ENTITY_TYPE.getId(attacker.getType()).toString();
+                    boolean wasHeavy=playerMemory.book().mobHitsHard(eid);
+                    playerMemory.book().noteMobTrait(eid,false,dmg,c.world.getTimeOfDay()/24000L);
+                    if(!wasHeavy) Journal.say("Memory","Noted: "+attacker.getType().getName().getString()+" hits hard ("+Math.round(dmg)+" dmg) — keeping extra caution.");
+                }
+            }
             if(hp<=6.0f && lastHealth>6.0f) {
                 needs.onCloseCall();
                 needs.save(b.memory);
@@ -521,19 +536,30 @@ public final class Steve implements ClientModInitializer {
         } else if(hurtTicks>0) hurtTicks--;
         lastHealth=hp;
 
-        if(lastEngaged!=null && (!lastEngaged.isAlive() || lastEngaged.isRemoved())) {
-            if(lastEngaged.getHealth()<=0f) {
+        // Use the same server statistics as the vanilla Statistics screen. The death
+        // of an observed threat alone says nothing about who landed the killing blow.
+        if(--nextStatRequest<=0) {
+            c.player.networkHandler.sendPacket(new net.minecraft.network.packet.c2s.play.ClientStatusC2SPacket(
+                net.minecraft.network.packet.c2s.play.ClientStatusC2SPacket.Mode.REQUEST_STATS));
+            nextStatRequest=200;
+        }
+        var stats=c.player.getStatHandler();
+        if(stats.getStat(net.minecraft.stat.Stats.CUSTOM.getOrCreateStat(net.minecraft.stat.Stats.PLAY_TIME))>0) {
+            int confirmed=stats.getStat(net.minecraft.stat.Stats.CUSTOM.getOrCreateStat(net.minecraft.stat.Stats.MOB_KILLS));
+            if(!killBaseline || confirmed<needs.kills) {
+                needs.kills=confirmed;
+                killBaseline=true;
+                needs.save(b.memory);
+            } else if(confirmed>needs.kills) {
+                int delta=confirmed-needs.kills;
+                needs.kills=confirmed-1;
                 needs.onKill();
                 needs.save(b.memory);
-                String mobName=lastEngaged.getType().getName().getString();
-                if(mindset!=null && mindset.motivation!=null) {
-                    mindset.motivation.onStressRelief("kill:"+needs.kills,4.0,5.0);
-                } else {
-                    b.reward(30);
-                }
-                Journal.say("Victory","Defeated a "+mobName.toLowerCase(Locale.ROOT)+" (kills: "+needs.kills+").");
+                if(mindset!=null && mindset.motivation!=null)
+                    mindset.motivation.onStressRelief("kill:"+confirmed,4.0,5.0);
+                else b.reward(30);
+                Journal.say("Victory","Server confirmed "+delta+" mob kill(s). Total "+confirmed+".");
             }
-            lastEngaged=null;
         }
 
         Walk.release(c);
@@ -551,8 +577,7 @@ public final class Steve implements ClientModInitializer {
         boolean hasKnownFurnace=skills!=null && (skills.ctx.hasLocalFurnace() || playerMemory.rememberedStation(c,"furnace")!=null);
         boolean hardMode=c.world.getDifficulty()==net.minecraft.world.Difficulty.HARD;
         if(ticks%4==0 || hurtTicks==79) {
-            combat=Combat.assess(c,archetype,hurtTicks>0,hasKnownFurnace);
-            if(combat.threat()!=null) lastEngaged=combat.threat();
+            combat=Combat.assess(c,archetype,hurtTicks>0,hasKnownFurnace,playerMemory.book());
             if(combat.danger() && b.act!=EVADE && b.act!=DEFEND) {
                 if(longThought!=null) { longThought.cancel(false); longThought=null; }
                 if(skills!=null) skills.stopActive();
@@ -566,8 +591,7 @@ public final class Steve implements ClientModInitializer {
         boolean fastThreatScan=hurtTicks>0 || (combat!=null && combat.danger()) || (c.world.getTimeOfDay()%24000)>=12500;
         if(ticks++%20==0) decide();
         else if(fastThreatScan && ticks%5==0) {
-            combat=Combat.assess(c,archetype,hurtTicks>0,hasKnownFurnace);
-            if(combat.threat()!=null) lastEngaged=combat.threat();
+            combat=Combat.assess(c,archetype,hurtTicks>0,hasKnownFurnace,playerMemory.book());
         }
 
         if(friend!=null && (friend.isRemoved() || !c.player.canSee(friend))) friend=null;
@@ -604,7 +628,6 @@ public final class Steve implements ClientModInitializer {
         friend=null; animal=null;
         boolean hasKnownFurnace=skills!=null && (skills.ctx.hasLocalFurnace() || playerMemory.rememberedStation(c,"furnace")!=null);
         combat=Combat.assess(c,archetype,hurtTicks>0,hasKnownFurnace);
-        if(combat.threat()!=null) lastEngaged=combat.threat();
 
         int progHash=computeProgressHash();
         if(progHash!=lastProgressHash) {
@@ -793,7 +816,7 @@ public final class Steve implements ClientModInitializer {
                     planned=Combat.planFlee(c,tacticalNav,combat,retreatAnchor);
                 }
                 var stepRes=tacticalNav.follow(c,true);
-                if(Combat.tickEvadeUnreachable(c,combat,hurtTicks>0,planned,stepRes)) {
+                if(Combat.tickEvadeUnreachable(c,combat,hurtTicks>0,planned,stepRes,playerMemory.book())) {
                     evadeUntil=0;
                     tacticalNav.clear();
                     b.choose(REST,0);
