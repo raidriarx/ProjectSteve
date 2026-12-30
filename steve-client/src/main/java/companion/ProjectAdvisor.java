@@ -730,6 +730,22 @@ final class ProjectAdvisor {
         if(cost<=0 || held<=0) return;
         report.put("reserve",Math.min(cost,held)+"/"+cost+" "+resource+" for "+goal);
     }
+    // A failed journey can be useful evidence even if the destination still matters.
+    // Rotate only recently exhausted approaches, and only when a different exit exists.
+    void retryElsewhere(List<String> failed) {
+        if(s.addressed || s.night || s.hp<=9 || s.food<=8 || failed.size()<2 ||
+            allowed.contains("move:land") || allowed.contains("escape") || allowed.contains("continue")) return;
+        var exits=List.of("move:explore","move:north","move:east","move:south","move:west");
+        var fresh=exits.stream().filter(a->allowed.contains(a) && !failed.contains(a)).toList();
+        if(fresh.isEmpty()) return;
+        var exhausted=allowed.stream().filter(a->failed.contains(a) && recentFailure(a) &&
+            (a.startsWith("hunt:") || a.equals("move:camp") || exits.contains(a))).toList();
+        if(exhausted.isEmpty()) return;
+        allowed.removeAll(exhausted);
+        for(String route:fresh) offer(route,101,"try a different route after repeated failures here");
+        report.put("blockedHere",exhausted);
+    }
+
     Map<String,Object> plan(String friend,boolean ponder) {
         book.progress.describe(report,ponder);
         var repeat=book.progress.repetitive();
@@ -786,6 +802,7 @@ final class ProjectAdvisor {
         // Escalate only when several independent strategies keep failing in this same area.
         var failed=book.lessons.stream().filter(l->!(advancing && l.action().equals("build:work")) && l.cell().equals(s.here.cell()) && l.balance()<=-3 &&
             s.day>=l.day() && s.day-l.day()<=1).map(ExperienceBook.Lesson::action).toList();
+        retryElsewhere(failed);
         if(!s.addressed && failed.size()>=2 && book.progress.attempts>=12) {
             report.put("failedHere",failed.stream().limit(4).toList());
             if(!vulnerable) {

@@ -177,9 +177,63 @@ public final class Steve implements ClientModInitializer {
         return rep.toMap(mindset.activeBuild);
     }
 
+    private final MotionWindow motion=new MotionWindow();
+    private java.util.concurrent.atomic.AtomicReference<Map<String,Object>> observation;
+    private net.minecraft.util.math.BlockPos surveyOrigin;
+    private int lastBlockedSurvey=-100, routineBudget;
+    private Map<String,Object> latestMotion=Map.of();
+
+    private void observeMovement() {
+        if(skills==null) return;
+        var p=c.player;
+        var pos=p.getBlockPos();
+        boolean insideBarrier=Walk.tallObstacle(c.world,pos);
+        boolean walking=(skills.ctx.nav.active() || (insideBarrier && skills.hasActiveSkill() && !skills.isResting())) &&
+            !skills.isIdleExpected() && !p.isSleeping();
+        var update=new LinkedHashMap<>(motion.sample(b.seconds,p.getX(),p.getY(),p.getZ(),
+            walking,p.horizontalCollision,skills.observedAction()));
+        update.put("pos",pos.toShortString());
+        update.put("hp",Math.ceil(p.getHealth()));
+        update.put("food",p.getHungerManager().getFoodLevel());
+        update.put("phase",dayPhase(c.world.getTimeOfDay()));
+        update.put("feetBlock",net.minecraft.registry.Registries.BLOCK.getId(c.world.getBlockState(pos).getBlock()).toString());
+        if(insideBarrier) update.put("nearestWalkableStart",Walk.resolveStart(c.world,pos).toShortString());
+        var edges=new ArrayList<String>();
+        for(var dir:net.minecraft.util.math.Direction.Type.HORIZONTAL){
+            var q=pos.offset(dir);
+            if(Walk.tallObstacle(c.world,q) || !Walk.safe(c.world,q))
+                edges.add(dir+"="+net.minecraft.registry.Registries.BLOCK.getId(c.world.getBlockState(q).getBlock()));
+        }
+        update.put("unsafeSides",edges);
+        update.put("current",skills.observedAction());
+        update.put("lastResult",skills.lastOutcome);
+        latestMotion=Map.copyOf(update);
+        if(longThought!=null && observation!=null){
+            update.put("inventory",compactInventory(16));
+            observation.set(Map.copyOf(update));
+        }
+    }
+
+    private void continueRoutine(List<String> allowed,boolean night) {
+        if(skills==null || skills.hasActiveSkill() || routineBudget<=0 || b.tagging || b.act==EAT ||
+           c.player.currentScreenHandler!=c.player.playerScreenHandler || c.player.getHealth()<=9 ||
+           c.player.isTouchingWater() || combat==null || combat.danger()) return;
+        routineBudget--;
+        for(String full:allowed) {
+            if(!MotionWindow.routine(full,night,motion.stuck)) continue;
+            int sep=full.indexOf(':');
+            if(skills.direct(full.substring(0,sep),full.substring(sep+1),archetype,needs.caution,loopWatch,b.seconds,false)){
+                planner.chosen(full);
+                b.choose(SCOUT,20);
+                Journal.say("Working","Continuing "+full+" while reviewing my surroundings.");
+                return;
+            }
+        }
+    }
+
     boolean startLongThink(String reason) {
         if(longThought!=null || b==null || c.player==null || c.world==null) return false;
-        if(combat!=null && combat.danger()) return false;
+        if(c.player.isTouchingWater() || (combat!=null && combat.danger())) return false;
         if(thought!=null) { thought.cancel(false); thought=null; answering=false; }
         var p=c.player;
         var pos=p.getBlockPos();
@@ -223,9 +277,14 @@ public final class Steve implements ClientModInitializer {
         playerMemory.enrich(c,context,allowed,b,skills,mindset);
         context.put("available",allowed);
 
-        if(skills!=null) skills.direct("ponder","",archetype,needs.caution,loopWatch,b.seconds,true);
-        Journal.say("Long Think","Pausing to look around and think deeply ("+reason+")...");
-        longThought=Mind.askLongThink(context);
+        surveyOrigin=pos;
+        observation=new java.util.concurrent.atomic.AtomicReference<>(latestMotion);
+        context.put("movement",latestMotion);
+        context.put("navigationRule","Use actual displacement and feetBlock to detect a blocked path. Jumping in place is not travel. Never break a fence to escape.");
+        Journal.say("Long Think","Reviewing the surroundings in the background ("+reason+").");
+        longThought=Mind.askLongThink(context,observation);
+        routineBudget=1;
+        continueRoutine(allowed,nightOrSunset);
         if(mindset!=null) mindset.lastPonderSec=b.seconds;
         return true;
     }
@@ -236,9 +295,15 @@ public final class Steve implements ClientModInitializer {
             var res=longThought.join();
             Journal.model="Online";
             var pos=c.player.getBlockPos();
+            boolean stale=surveyOrigin!=null && pos.getSquaredDistance(surveyOrigin)>16*16;
+            if(stale && (res.blueprint()!=null || res.abandonBuild())) {
+                Journal.say("Long Think","The site changed while I was moving. I need a fresh survey.");
+                nextIdea=b.seconds+1;
+                return;
+            }
             var prevBuild=mindset!=null?mindset.activeBuild:null;
             if(mindset!=null) {
-                mindset.applyPonder(res,b.seconds,pos.getX(),pos.getY(),pos.getZ(),
+                mindset.applyPonder(res,b.seconds,surveyOrigin.getX(),surveyOrigin.getY(),surveyOrigin.getZ(),
                     playerMemory.lastAspirationCandidates(),playerMemory.nextMotivationSeq());
                 currentGoal=mindset.currentPhase();
                 goalSetSec=b.seconds;
@@ -257,7 +322,10 @@ public final class Steve implements ClientModInitializer {
             }
             boolean danger=combat!=null && combat.danger();
             if(skills!=null && skills.isPondering()) skills.stopActive();
-            if(!danger && !res.nextAction().isBlank() && !"continue".equals(res.nextAction()) && !"ponder".equals(res.nextAction())) {
+            if(!danger && !stale && !b.tagging && b.act!=EAT && b.seconds>=b.quietUntil && skills!=null && !skills.hasActiveSkill() &&
+               skills.availableActions(archetype,needs.caution,loopWatch,b.seconds,
+                   Set.of("sunset","night").contains(dayPhase(c.world.getTimeOfDay()))).contains(res.nextAction()) &&
+               !res.nextAction().isBlank() && !"continue".equals(res.nextAction()) && !"ponder".equals(res.nextAction())) {
                 String full=res.nextAction();
                 int colon=full.indexOf(':');
                 String act=colon>0?full.substring(0,colon):full;
@@ -454,6 +522,7 @@ public final class Steve implements ClientModInitializer {
         previous=-1;
         if(thought!=null) thought.cancel(false);
         if(longThought!=null) longThought.cancel(false);
+        motion.clear(); latestMotion=Map.of(); lastBlockedSurvey=-100; observation=null;
         thought=null; longThought=null; answering=false; b=null; mindset=null; friend=null; animal=null; combat=null;
         destination=null; last=null; conversation.clear(); recentCaptions.clear(); nearbyEntities.clear();
         ticks=gesture=nextWave=nextSpeech=hurtTicks=0;
@@ -722,17 +791,24 @@ public final class Steve implements ClientModInitializer {
             alert=loopWatch.checkMacro(b.seconds,nightOrSunset,b.boredom,campDirection());
         }
 
+        observeMovement();
         finishLongThink();
         finishThought();
-        // Gentle natural Long Think triggers: only on dry ground when safe & idle (never while swimming/drowning in water!).
+        if(longThought!=null && routineBudget>0 && skills!=null && !skills.hasActiveSkill() && b.seconds>=b.quietUntil){
+            var work=new ArrayList<>(skills.availableActions(archetype,needs.caution,loopWatch,b.seconds,nightOrSunset));
+            continueRoutine(work,nightOrSunset);
+        }
+        boolean blockedReview=motion.stuck && b.seconds-lastBlockedSurvey>=30;
+        // Background Long Think triggers: only on dry ground when safe (never while swimming/drowning in water!).
         boolean naturalPonder=mindset!=null && longThought==null && thought==null && !combat.danger() && !p.isTouchingWater() && !b.tagging && b.seconds>=b.quietUntil && (
-            (mindset.ponderCount==0 && b.seconds>=12) ||
+            blockedReview || (mindset.ponderCount==0 && b.seconds>=12) ||
             (skills!=null && skills.lastOutcome.startsWith("Scout homestead site -> OK") && b.seconds-mindset.lastPonderSec>=15) ||
             (skills!=null && skills.lastOutcome.startsWith("Build:") && skills.lastOutcome.endsWith("-> OK") && mindset.activeBuild==null && b.seconds-mindset.lastPonderSec>=20) ||
-            (skills!=null && !skills.hasActiveSkill() && b.seconds-mindset.lastPonderSec>=mindset.tuning.ponderIntervalSec)
+            (skills!=null && b.seconds-mindset.lastPonderSec>=mindset.tuning.ponderIntervalSec)
         );
         if(naturalPonder) {
-            startLongThink(mindset.ponderCount==0?"first_survey":skills!=null && !skills.lastOutcome.isEmpty()?skills.lastOutcome:"periodic_reflection");
+            if(blockedReview) lastBlockedSurvey=b.seconds;
+            startLongThink(blockedReview?"movement blocked: "+latestMotion.get("feetBlock"):mindset.ponderCount==0?"first_survey":skills!=null && !skills.lastOutcome.isEmpty()?skills.lastOutcome:"periodic_reflection");
         } else if(!alert.isEmpty() && thought==null && longThought==null && !b.tagging && b.seconds>=b.quietUntil) {
             Journal.say("Self-Check","Loop detected — asking "+Mind.BOT_NAME+" to adapt.");
             think("LOOP_ALERT: "+alert);

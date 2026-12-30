@@ -28,6 +28,7 @@ final class SkillRunner {
         this.ctx=new SkillContext(client,brain,allowWorldModify);
     }
 
+    String observedAction(){return active==null?"idle":activeKey.isEmpty()?active.id():activeKey;}
     boolean hasActiveSkill() { return active!=null; }
     String activeSkillId() { return active==null?"idle":active.id(); }
     boolean isResting() { return active instanceof Skills.RestSkill; }

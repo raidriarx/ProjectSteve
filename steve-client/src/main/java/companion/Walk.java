@@ -180,7 +180,8 @@ final class Walk {
                 for(int dy=0;dy<=1;dy++) {
                     var cand=start.add(dx,dy,dz);
                     if(!safe(w,cand)) continue;
-                    double sq=Vec3d.ofBottomCenter(cand).squaredDistanceTo(pos);
+                    boolean cardinal=(dx==0 || dz==0);
+                    double sq=Vec3d.ofBottomCenter(cand).squaredDistanceTo(pos)-(cardinal?0.20:0.0);
                     boolean sameSide=(dx==0 || dx*ox>=-0.05) && (dz==0 || dz*oz>=-0.05);
                     if(sameSide && sq<bestSameSq) { bestSameSq=sq; bestSameSide=cand; }
                     if(sq<bestAnySq) { bestAnySq=sq; bestAny=cand; }
@@ -383,9 +384,10 @@ final class Walk {
 
             var target=Vec3d.ofBottomCenter(next);
             double horiz=Math.hypot(target.x-p.getX(),target.z-p.getZ());
-            // Tighten arrival radius near fences/walls/corners so we reach tile center before turning instead of clipping fence posts!
-            boolean tightCorner=route.size()>1 && hasAdjacentObstacle(c.world,next);
-            double arrivalRadius=tightCorner?0.34:0.55;
+            // Never pop a waypoint early while feet still straddle a fence/wall block, or when rounding an obstacle corner!
+            boolean inObstacle=!c.world.getBlockState(p.getBlockPos()).getCollisionShape(c.world,p.getBlockPos()).isEmpty();
+            boolean tightCorner=inObstacle || (route.size()>1 && hasAdjacentObstacle(c.world,next));
+            double arrivalRadius=inObstacle?0.24:(tightCorner?0.32:0.52);
             if(horiz<arrivalRadius && Math.abs(target.y-p.getY())<1.45) {
                 route.removeFirst();
                 stuckTicks=0;

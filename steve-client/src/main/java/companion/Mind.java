@@ -306,9 +306,13 @@ final class Mind {
      * Stage 1: Freeform deep reflection with Vision screenshot + 2D terrain map + think:true (fast & creative, ~10-15s).
      * Stage 2: Structured schema-constrained JSON synthesis from those exact thoughts (~3-5s, never truncates!).
      */
-    static CompletableFuture<PonderResult> askLongThink(Map<String,Object> context) {
-        byte[] scaled=downscaleFrame(gameFrame);
-        return CompletableFuture.supplyAsync(()->requestLongThinkReflect(context,scaled))
+    static CompletableFuture<PonderResult> askLongThink(Map<String,Object> input,
+            java.util.concurrent.atomic.AtomicReference<Map<String,Object>> updates) {
+        // Freeze mutable game data on the client thread. Background workers never read the world.
+        Map<String,Object> context=new LinkedHashMap<>();
+        input.forEach((k,v)->context.put(k,JSON.toJsonTree(v)));
+        byte[] initial=gameFrame;
+        return CompletableFuture.supplyAsync(()->requestLongThinkReflect(context,downscaleFrame(initial)))
             .thenCompose(request->HTTP.sendAsync(request,HttpResponse.BodyHandlers.ofString()))
             .thenCompose(r->{
                 if(r.statusCode()!=200) throw new IllegalStateException("Ollama LongThink reflect HTTP "+r.statusCode());
@@ -319,7 +323,12 @@ final class Mind {
                 long ms1=result.has("total_duration")?result.get("total_duration").getAsLong()/1_000_000L:0L;
                 String combined=(!content.isBlank()?content:thinking);
                 if(combined.length()>4200) combined=combined.substring(combined.length()-4200);
-                var req2=requestLongThink(context,null,false,combined);
+                var latest=updates.get();
+                var fresh=new LinkedHashMap<>(context);
+                fresh.put("latestObservation",latest);
+                fresh.put("updateRule","Latest observation and new image supersede the first snapshot. If blocked, identify the obstacle and change approach. Preserve productive ongoing work with continue.");
+                byte[] now=gameFrame;
+                var req2=requestLongThink(fresh,now!=initial?downscaleFrame(now):null,false,combined);
                 return HTTP.sendAsync(req2,HttpResponse.BodyHandlers.ofString()).thenApply(r2->{
                     if(r2.statusCode()!=200) throw new IllegalStateException("Ollama LongThink synthesize HTTP "+r2.statusCode());
                     var res2=JsonParser.parseString(r2.body()).getAsJsonObject();
@@ -337,7 +346,7 @@ final class Mind {
     static HttpRequest requestLongThinkReflect(Map<String,Object> context,byte[] frame) {
         String sys="You are "+BOT_NAME+", a real, thoughtful, imaginative Minecraft player taking a quiet, unhurried pause to look out over the world and think deeply — NOT a robot rattling off a task list. " +
             "Look at your first-person screenshot, your 2D terrainMap, your recent diary, your inventory, and your memories of this world and your friend rxdr. " +
-            "Take your time and think deeply across these layers:\n" +
+            "Check movement first. If attempts show no displacement, use feetBlock and unsafeSides to identify collisions. Preserve useful work already underway. Consider these layers:\n" +
             "1. EXPERIENCE & ATMOSPHERE: What does the place around you actually look and feel like right now? How are you feeling about your journey so far — the close calls, small victories, frustrations, and the story of your life in this world?\n" +
             "2. IDENTITY, CURIOSITY & DREAMS: Who are you becoming as a player? What architectural styles, landscapes, or adventures excite you? What genuine mysteries or horizons are you curious about (beyond mundane chores)? What big multi-day dreams do you want to work toward, and what would you love to show or tell rxdr next time they visit?\n" +
             "3. HONEST SELF-CRITIQUE & CREATIVE VISION: Stepping back like a real human player, are you getting tunnel-visioned on anything silly or repetitive? What would genuinely make life here richer, safer, more beautiful, or more adventurous?\n" +
