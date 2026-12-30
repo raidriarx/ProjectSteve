@@ -185,13 +185,8 @@ final class SkillRunner {
                 for(int i=0;i<Math.min(4,gatherable.size());i++) choices.add("gather:"+gatherable.get(i));
             }
 
-            // 6. Universal underground mining affordances (genuinely underground — NEVER strip-mine under forest leaves at Y=78!)
-            boolean underSurfaceCover=p!=null && w!=null && (
-                w.isSkyVisible(p.getBlockPos()) ||
-                w.isSkyVisible(p.getBlockPos().north(3)) || w.isSkyVisible(p.getBlockPos().south(3)) ||
-                w.isSkyVisible(p.getBlockPos().east(3)) || w.isSkyVisible(p.getBlockPos().west(3))
-            );
-            boolean trulyUnderground=!sky && !underSurfaceCover;
+            // 6. Universal underground mining affordances (genuinely underground — NEVER fire mine:surface under birch canopies at Y=74!)
+            boolean trulyUnderground=ctx.isTrulyUnderground();
             int pickTier=ctx.bestPickaxeTier();
             if(pickTier>0) {
                 if(trulyUnderground && WorldSkills.MineSkill.findNearbyOre(ctx,12)!=null) choices.add("mine:vein");

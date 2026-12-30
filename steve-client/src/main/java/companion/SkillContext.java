@@ -239,8 +239,51 @@ final class SkillContext {
     }
 
     PlayerMemoryBridge playerMemory;
+
+    /**
+     * Distinguishes a genuine underground cave/mine shaft from standing under a forest tree canopy (birch/oak/dark oak)
+     * or inside a small surface structure! Prevents false mine:surface calls at Y=63..76 under trees.
+     */
+    boolean isTrulyUnderground() {
+        if(c.world==null || c.player==null) return false;
+        var w=c.world;
+        var pos=c.player.getBlockPos();
+        if(w.isSkyVisible(pos)) return false;
+        int skyLight=w.getLightLevel(net.minecraft.world.LightType.SKY,pos);
+        if(skyLight>=7 && pos.getY()>=56) return false;
+        for(int dy=1;dy<=12;dy++) {
+            var q=pos.up(dy);
+            if(!w.isChunkLoaded(q)) break;
+            var st=w.getBlockState(q);
+            if(st.isAir() || st.isReplaceable()) continue;
+            if(st.isIn(BlockTags.LEAVES) || st.isIn(BlockTags.LOGS)) return false;
+            if(pos.getY()>=58 && (w.isSkyVisible(q.up()) || w.isSkyVisible(q.up(2)))) return false;
+            break;
+        }
+        if(pos.getY()>=56) {
+            for(int r=2;r<=5;r+=3) {
+                if(w.isSkyVisible(pos.north(r)) || w.isSkyVisible(pos.south(r)) ||
+                   w.isSkyVisible(pos.east(r)) || w.isSkyVisible(pos.west(r))) return false;
+            }
+        }
+        return true;
+    }
+
     BlockPos campAnchor() {
         loadLandmarks();
+        // Prefer active operational cluster (remembered farm with nearby bed/furnace/table) over a stale faraway scouted site!
+        BlockPos activeFarm=playerMemory!=null?playerMemory.rememberedFarm(c):farm;
+        if(activeFarm!=null) {
+            BlockPos activeStation=null;
+            if(bed!=null && bed.getSquaredDistance(activeFarm)<=64*64) activeStation=bed;
+            else if(furnace!=null && furnace.getSquaredDistance(activeFarm)<=64*64) activeStation=furnace;
+            else if(table!=null && table.getSquaredDistance(activeFarm)<=64*64) activeStation=table;
+            if(activeStation!=null) {
+                boolean siteFar=mindset==null || !mindset.hasScoutedSite ||
+                    activeFarm.getSquaredDistance(mindset.siteX,mindset.siteY,mindset.siteZ)>96*96;
+                if(siteFar) return activeStation;
+            }
+        }
         // If the player has moved to a newer scouted homestead with stations/builds >20m away from an old starter box, anchor camp there!
         if(mindset!=null && mindset.hasScoutedSite && mindset.siteY>=55) {
             var site=new BlockPos(mindset.siteX,mindset.siteY,mindset.siteZ);

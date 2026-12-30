@@ -947,7 +947,13 @@ final class Skills {
                 if(goalPos==null) {
                     double a;
                     var camp=ctx.campAnchor();
-                    if(camp!=null && p.getSquaredDistance(camp)>240*240) {
+                    BlockPos prodFarm=ctx.playerMemory!=null?ctx.playerMemory.rememberedFarm(ctx.c):ctx.farm;
+                    // While acquiring food reserve near a productive growing farm, stay within simulation-distance (~85m)
+                    // so crops keep ticking while hunting — leave freely once provisioned!
+                    if(needFood && prodFarm!=null && p.getSquaredDistance(prodFarm)>85*85 && p.getSquaredDistance(prodFarm)<=220*220) {
+                        double toward=Math.atan2(prodFarm.getZ()-p.getZ(),prodFarm.getX()-p.getX());
+                        a=toward+(Math.random()-0.5)*1.2;
+                    } else if(camp!=null && p.getSquaredDistance(camp)>240*240) {
                         // Far from home (>240m): arc gently back toward the home valley instead of marching 800m out into open ocean!
                         double toward=Math.atan2(camp.getZ()-p.getZ(),camp.getX()-p.getX());
                         a=toward+(Math.random()-0.5)*1.4;
@@ -964,7 +970,8 @@ final class Skills {
                     }
                     ctx.lastExploreAngle=a;
                     ctx.lastExploreTick=ctx.ticks;
-                    goalPos=p.add((int)Math.round(Math.cos(a)*64),0,(int)Math.round(Math.sin(a)*64));
+                    int legLen=(needFood && prodFarm!=null && p.getSquaredDistance(prodFarm)<=96*96)?42:64;
+                    goalPos=p.add((int)Math.round(Math.cos(a)*legLen),0,(int)Math.round(Math.sin(a)*legLen));
                     foodScouting=needFood;
                 } else {
                     ctx.lastExploreAngle=Math.atan2(goalPos.getZ()-p.getZ(),goalPos.getX()-p.getX());

@@ -28,7 +28,7 @@ final class WorldSkills {
     static final class MineSkill implements Skill {
         private final String mode;
         private Direction heading=Direction.NORTH;
-        private int stepsDone, maxSteps, aimTicks, settleTicks, replans, bestY, staleTicks, startY;
+        private int stepsDone, maxSteps, aimTicks, settleTicks, replans, bestY, staleTicks, startY, startTick;
         private boolean surfaceDigFallback, walledOpenPit, inlineVein;
         private BlockPos activeBreak, lastStepPos, dryStartTarget;
         private final Deque<BlockPos> veinQueue=new ArrayDeque<>();
@@ -50,7 +50,10 @@ final class WorldSkills {
         private Status finishMine(SkillContext ctx,Status status,String reason) {
             if(status==Status.FAILED) failReason=reason;
             int endY=ctx.c.player!=null?ctx.c.player.getBlockPos().getY():startY;
-            System.out.println("MINE stop mode="+mode+" status="+status+" reason="+reason+" startY="+startY+" endY="+endY+" steps="+stepsDone);
+            int elapsedSec=Math.max(0,(ctx.ticks-startTick)/20);
+            int tier=ctx.bestPickaxeTier();
+            System.out.println("MINE stop mode="+mode+" status="+status+" reason="+reason+
+                " startY="+startY+" minY="+bestY+" endY="+endY+" steps="+stepsDone+" sec="+elapsedSec+" pickTier="+tier);
             return status;
         }
 
@@ -139,7 +142,9 @@ final class WorldSkills {
 
         public boolean canRun(SkillContext ctx) {
             if(!ctx.allowWorldModify) return false;
-            if("surface".equals(mode)) return !Skills.EscapeSkill.onOpenSurface(ctx.c.world,ctx.c.player.getBlockPos());
+            if("surface".equals(mode)) {
+                return ctx.isTrulyUnderground() || (ctx.c.player.getBlockY()<56 && !Skills.EscapeSkill.onOpenSurface(ctx.c.world,ctx.c.player.getBlockPos()));
+            }
             int pickTier=ctx.bestPickaxeTier();
             if(pickTier<=0) return false;
             if("vein".equals(mode)) return findNearbyOre(ctx,12)!=null;
@@ -164,6 +169,7 @@ final class WorldSkills {
             lastStepPos=pos;
             bestY=pos.getY();
             startY=pos.getY();
+            startTick=ctx.ticks;
             heading=pickDryHeading(ctx,pos,p.getHorizontalFacing());
             if("descend".equals(mode)) {
                 maxSteps=32;

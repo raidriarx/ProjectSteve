@@ -497,13 +497,23 @@ final class PlayerMemoryBridge {
         boolean ownsBed=knownBed || index.beds.stream().anyMatch(bag::containsKey);
         var bedRoute=ownsBed?null:index.bed(bag);
         // Always surface high-value direct farming affordances & crop growth status (prioritizing best consolidated farm!).
-        BlockPos knownFarmPos=rememberedFarm(c);
-        if(knownFarmPos==null && skills!=null) knownFarmPos=skills.ctx.farm;
+        var bestFarmLandmark=book.bestFarm(point(c,c.player.getBlockPos()),book.camps.get(dim),day(c));
+        BlockPos knownFarmPos=bestFarmLandmark!=null
+            ?new BlockPos(bestFarmLandmark.at().x(),bestFarmLandmark.at().y(),bestFarmLandmark.at().z())
+            :(skills!=null?skills.ctx.farm:null);
         int[] cStats=skills!=null?WorldSkills.FarmSkill.cropStats(skills.ctx,64):new int[]{0,0,0};
         int liveCrops=cStats[0], matureCrops=cStats[1], maxCropAge=cStats[2];
         int farmDist=knownFarmPos!=null?(int)Math.round(Math.sqrt(c.player.getBlockPos().getSquaredDistance(knownFarmPos))):-1;
         // Only mark "verified empty" when within close observation range (<=48m) AND loaded!
         boolean farmLoaded=knownFarmPos!=null && c.world.isChunkLoaded(knownFarmPos) && farmDist<=48;
+        // Avoid move:farm <-> move:explore yo-yo: only prioritize returning to a farm if it may have ripened (unloaded/earlier day),
+        // has mature crops, or we carry seeds/bonemeal to expand/fertilize it!
+        boolean checkedTodayImmature=bestFarmLandmark!=null && bestFarmLandmark.day()==day(c) &&
+            bestFarmLandmark.contents()!=null && bestFarmLandmark.contents().getOrDefault("mature",0)==0 &&
+            matureCrops==0;
+        boolean hasFarmWork=matureCrops>0 || bag.getOrDefault("bone_meal",0)>0 ||
+            (skills!=null && skills.ctx.countPlantableSeeds()>0 && liveCrops<8);
+        boolean farmWorthReturning=knownFarmPos!=null && farmDist>36 && farmDist<=380 && (!checkedTodayImmature || hasFarmWork);
         if(liveCrops>0 || knownFarmPos!=null) {
             advisor.farmStatus(liveCrops,matureCrops,maxCropAge,knownFarmPos!=null?knownFarmPos.toShortString():"",farmDist,farmLoaded);
         }
@@ -519,7 +529,7 @@ final class PlayerMemoryBridge {
             advisor.offer("farm:plant",112,"plant carried seeds on irrigated farmland");
         } else if(allowed.contains("farm:till") && skills!=null && skills.ctx.countPlantableSeeds()>0 && (liveCrops<6 || foodLvl>=10)) {
             advisor.offer("farm:till",106,"expand renewable irrigated crop plot");
-        } else if(allowed.contains("move:farm") && knownFarmPos!=null && farmDist>36 && farmDist<=380) {
+        } else if(allowed.contains("move:farm") && farmWorthReturning) {
             advisor.offer("move:farm",107,"return to remembered farm to check/tend/harvest crops");
         }
 
@@ -563,7 +573,7 @@ final class PlayerMemoryBridge {
             var viable=new ArrayList<String>();
             if(!exactNext.isEmpty()) viable.add(ProjectProgress.approachOf(exactNext));
             if(!carriedCanCloseGap) {
-                if(allowed.stream().anyMatch(a->a.equals("farm:harvest") || a.equals("farm:grow") || a.equals("farm:plant") || a.equals("farm:till") || a.equals("move:farm")))
+                if(allowed.stream().anyMatch(a->a.equals("farm:harvest") || a.equals("farm:grow") || a.equals("farm:plant") || a.equals("farm:till") || (farmWorthReturning && a.equals("move:farm"))))
                     viable.add("farm");
                 if(allowed.stream().anyMatch(a->a.startsWith("hunt:"))) viable.add("hunt");
                 if(allowed.stream().anyMatch(a->a.equals("move:explore") || a.equals("move:north") || a.equals("move:east") ||
