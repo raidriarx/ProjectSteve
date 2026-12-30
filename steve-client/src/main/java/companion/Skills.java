@@ -242,11 +242,12 @@ final class Skills {
             }
             ctx.label("Gathering "+query+" ("+gathered+"/"+batchGoal+")");
             Walk.face(ctx.c,targetBlock.toCenterPos());
-            if(ctx.c.crosshairTarget instanceof BlockHitResult hit) {
+            var hit=ctx.eyeRaycast(targetBlock);
+            if(hit!=null) {
                 var hitPos=hit.getBlockPos();
                 var hitSt=w.getBlockState(hitPos);
                 if(hitPos.equals(targetBlock) || matchesBlock(ctx,hitSt) || hitSt.isIn(BlockTags.LEAVES) || hitSt.isReplaceable()) {
-                    ctx.c.options.attackKey.setPressed(true);
+                    ctx.mineBlock(hitPos,hit.getSide());
                     aimTicks=0;
                     return Status.RUNNING;
                 }
@@ -395,11 +396,12 @@ final class Skills {
             ctx.label("Using workbench for "+stepPlan.output().getName().getString().toLowerCase(Locale.ROOT));
             ctx.pendingRecipe=stepPlan;
             Walk.face(ctx.c,tableCenter);
-            if(ctx.c.crosshairTarget instanceof BlockHitResult hit && hit.getBlockPos().equals(ctx.table)) {
+            var hit=ctx.eyeRaycast(ctx.table);
+            if(hit!=null && hit.getBlockPos().equals(ctx.table)) {
                 ctx.benchTicks=0; retries=0;
                 ctx.c.interactionManager.interactBlock(p,Hand.MAIN_HAND,hit);
                 ctx.waitUntil=ctx.ticks+12;
-            } else if(++retries==16 && p.getEyePos().distanceTo(tableCenter)<=3.8) {
+            } else if(++retries==8 && p.getEyePos().distanceTo(tableCenter)<=3.8) {
                 // Direct top-face interact fallback when hillside grass/corner occludes crosshair raycast!
                 ctx.benchTicks=0;
                 ctx.c.interactionManager.interactBlock(p,Hand.MAIN_HAND,new BlockHitResult(tableCenter.add(0,0.45,0),Direction.UP,ctx.table,false));
@@ -507,8 +509,9 @@ final class Skills {
                     ctx.b.remember("Placed a bed at "+placedPos.toShortString()+".");
                     // Right-click once to bind respawn point right away!
                     Walk.face(ctx.c,placedPos.toCenterPos());
-                    if(ctx.c.crosshairTarget instanceof BlockHitResult hit && w.getBlockState(hit.getBlockPos()).isIn(BlockTags.BEDS))
-                        ctx.c.interactionManager.interactBlock(p,Hand.MAIN_HAND,hit);
+                    var bhit=ctx.eyeRaycast(placedPos);
+                    if(bhit!=null && w.getBlockState(bhit.getBlockPos()).isIn(BlockTags.BEDS))
+                        ctx.c.interactionManager.interactBlock(p,Hand.MAIN_HAND,bhit);
                 }
                 ctx.b.reward(35);
                 return Status.SUCCEEDED;
@@ -532,15 +535,22 @@ final class Skills {
             var center=Vec3d.ofBottomCenter(p.getBlockPos());
             if(center.subtract(p.getPos()).horizontalLength()>0.28) { Walk.moveToward(ctx.c,center,false); return Status.RUNNING; }
             Walk.face(ctx.c,Vec3d.ofBottomCenter(q));
-            if(ctx.c.crosshairTarget instanceof BlockHitResult hit &&
+            var hit=ctx.eyeRaycast(Vec3d.ofBottomCenter(q));
+            if(hit!=null &&
                (hit.getBlockPos().equals(q.down()) && hit.getSide()==Direction.UP || hit.getBlockPos().equals(q))) {
                 placedPos=q;
                 ctx.c.interactionManager.interactBlock(p,Hand.MAIN_HAND,hit);
                 p.swingHand(Hand.MAIN_HAND);
                 ctx.waitUntil=ctx.ticks+12;
                 return Status.RUNNING;
+            } else if(++retries==6 && p.getEyePos().distanceTo(Vec3d.ofBottomCenter(q))<=4.0) {
+                placedPos=q;
+                ctx.c.interactionManager.interactBlock(p,Hand.MAIN_HAND,new BlockHitResult(Vec3d.ofBottomCenter(q),Direction.UP,q.down(),false));
+                p.swingHand(Hand.MAIN_HAND);
+                ctx.waitUntil=ctx.ticks+12;
+                return Status.RUNNING;
             }
-            if(++retries>45) { ctx.reject(q); retries=0; }
+            if(retries>35) { ctx.reject(q); retries=0; }
             return Status.RUNNING;
         }
     }
@@ -596,11 +606,16 @@ final class Skills {
             }
             ctx.label("Using furnace");
             Walk.face(ctx.c,ctx.furnace.toCenterPos());
-            if(ctx.c.crosshairTarget instanceof BlockHitResult hit && hit.getBlockPos().equals(ctx.furnace)) {
+            var hit=ctx.eyeRaycast(ctx.furnace);
+            if(hit!=null && hit.getBlockPos().equals(ctx.furnace)) {
                 ctx.furnaceTicks=0;
                 ctx.c.interactionManager.interactBlock(p,Hand.MAIN_HAND,hit);
                 ctx.waitUntil=ctx.ticks+15;
-            } else if(++retries>40) return Status.FAILED;
+            } else if(++retries==8 && p.getEyePos().distanceTo(fCenter)<=3.8) {
+                ctx.furnaceTicks=0;
+                ctx.c.interactionManager.interactBlock(p,Hand.MAIN_HAND,new BlockHitResult(fCenter,Direction.UP,ctx.furnace,false));
+                ctx.waitUntil=ctx.ticks+15;
+            } else if(retries>36) return Status.FAILED;
             return Status.RUNNING;
         }
     }
@@ -883,12 +898,18 @@ final class Skills {
             }
             ctx.label("Using "+query);
             Walk.face(ctx.c,targetPos.toCenterPos());
-            if(ctx.c.crosshairTarget instanceof BlockHitResult hit && matches(ctx.c.world.getBlockState(hit.getBlockPos()))) {
+            var hit=ctx.eyeRaycast(targetPos);
+            if(hit!=null && matches(ctx.c.world.getBlockState(hit.getBlockPos()))) {
                 ctx.c.interactionManager.interactBlock(p,Hand.MAIN_HAND,hit);
                 p.swingHand(Hand.MAIN_HAND);
                 clicks++;
                 ctx.waitUntil=ctx.ticks+25;
-            } else if(++retries>40) return Status.FAILED;
+            } else if(++retries==8 && p.getEyePos().distanceTo(targetPos.toCenterPos())<=3.8) {
+                ctx.c.interactionManager.interactBlock(p,Hand.MAIN_HAND,new BlockHitResult(targetPos.toCenterPos(),Direction.UP,targetPos,false));
+                p.swingHand(Hand.MAIN_HAND);
+                clicks++;
+                ctx.waitUntil=ctx.ticks+25;
+            } else if(retries>36) return Status.FAILED;
             return Status.RUNNING;
         }
     }
@@ -1364,8 +1385,9 @@ final class Skills {
                 ctx.label("Clearing canopy branch to climb down (Y="+cur.getY()+")");
                 ctx.selectBestToolFor(st);
                 Walk.face(ctx.c,under.toCenterPos());
-                if(ctx.c.crosshairTarget instanceof BlockHitResult hit && hit.getBlockPos().equals(under)) {
-                    ctx.c.options.attackKey.setPressed(true);
+                var hit=ctx.eyeRaycast(under);
+                if(hit!=null && hit.getBlockPos().equals(under)) {
+                    ctx.mineBlock(under,hit.getSide());
                     digTicks=0;
                 } else {
                     if(++digTicks>12) Walk.moveToward(ctx.c,Vec3d.ofBottomCenter(cur),false);
@@ -1424,8 +1446,9 @@ final class Skills {
             ctx.selectBestToolFor(w.getBlockState(nextBlock));
             if(!nextBlock.equals(digTarget)) { digTarget=nextBlock; digTicks=0; }
             Walk.face(ctx.c,digTarget.toCenterPos());
-            if(ctx.c.crosshairTarget instanceof BlockHitResult hit && (hit.getBlockPos().equals(digTarget) || w.getBlockState(hit.getBlockPos()).isReplaceable())) {
-                ctx.c.options.attackKey.setPressed(true); digTicks=0;
+            var hit=ctx.eyeRaycast(digTarget);
+            if(hit!=null && (hit.getBlockPos().equals(digTarget) || w.getBlockState(hit.getBlockPos()).isReplaceable())) {
+                ctx.mineBlock(hit.getBlockPos(),hit.getSide()); digTicks=0;
             } else if(++digTicks>45) {
                 Walk.moveToward(ctx.c,Vec3d.ofBottomCenter(cur),false);
                 if(digTicks>90) { stairDir=stairDir.rotateYClockwise(); digTarget=null; digTicks=0; if(++replans>12) return Status.FAILED; }
@@ -1484,13 +1507,20 @@ final class Skills {
                 var anchor=i==15?q.north():q.down();
                 var side=i==15?Direction.SOUTH:Direction.UP;
                 if(i==14 && p.isOnGround()) ctx.c.options.jumpKey.setPressed(true);
-                Walk.face(ctx.c,anchor.toCenterPos().offset(side,0.5));
-                if(ctx.c.crosshairTarget instanceof BlockHitResult hit && hit.getBlockPos().equals(anchor) && hit.getSide()==side) {
+                Vec3d aimPos=anchor.toCenterPos().offset(side,0.5);
+                Walk.face(ctx.c,aimPos);
+                var hit=ctx.eyeRaycast(aimPos);
+                if(hit!=null && hit.getBlockPos().equals(anchor) && hit.getSide()==side) {
                     ctx.c.interactionManager.interactBlock(p,Hand.MAIN_HAND,hit);
                     p.swingHand(Hand.MAIN_HAND);
                     ctx.waitUntil=ctx.ticks+7;
                     retries=0;
-                } else if(++retries>80) return Status.FAILED;
+                } else if(++retries==6 && p.getEyePos().distanceTo(aimPos)<=4.2) {
+                    ctx.c.interactionManager.interactBlock(p,Hand.MAIN_HAND,new BlockHitResult(aimPos,side,anchor,false));
+                    p.swingHand(Hand.MAIN_HAND);
+                    ctx.waitUntil=ctx.ticks+7;
+                    retries=0;
+                } else if(retries>60) return Status.FAILED;
                 return Status.RUNNING;
             }
             ctx.home=site;

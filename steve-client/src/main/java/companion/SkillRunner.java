@@ -49,7 +49,7 @@ final class SkillRunner {
                (!ctx.nav.active() && (active instanceof Skills.CraftSkill ||
                 active instanceof Skills.SmeltSkill || active instanceof Skills.InteractSkill ||
                 active instanceof CompostSkill || active instanceof WorldSkills.StoreSkill)) ||
-               (ctx.c.options.attackKey.isPressed() &&
+               ((ctx.c.options.attackKey.isPressed() || ctx.isActivelyMining()) &&
                 (active instanceof Skills.GatherSkill || active instanceof WorldSkills.MineSkill ||
                  active instanceof WorldSkills.FarmSkill || active instanceof Skills.EscapeSkill ||
                  active instanceof ArchitectSkill));

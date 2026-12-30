@@ -239,8 +239,9 @@ final class ArchitectSkill implements Skill {
             ctx.selectBestToolFor(st);
             ctx.label("Clearing site for "+bp.name);
             Walk.face(ctx.c,currentCell.toCenterPos());
-            if(ctx.c.crosshairTarget instanceof BlockHitResult hit && hit.getBlockPos().equals(currentCell)) {
-                ctx.c.options.attackKey.setPressed(true);
+            var hit=ctx.eyeRaycast(currentCell);
+            if(hit!=null && hit.getBlockPos().equals(currentCell)) {
+                ctx.mineBlock(currentCell,hit.getSide());
                 retries=0;
             } else if(++retries>45) {
                 passSkipped.add(currentCell);
@@ -259,7 +260,8 @@ final class ArchitectSkill implements Skill {
             ctx.selectBestToolFor(st);
             ctx.label("Clearing block for "+bp.name);
             Walk.face(ctx.c,currentCell.toCenterPos());
-            ctx.c.options.attackKey.setPressed(true);
+            var hit=ctx.eyeRaycast(currentCell);
+            ctx.mineBlock(currentCell,hit!=null?hit.getSide():Direction.UP);
             if(++retries>60) { passSkipped.add(currentCell); currentCell=null; }
             return Status.RUNNING;
         }
@@ -283,12 +285,13 @@ final class ArchitectSkill implements Skill {
         if(currentCell.getY()>=p.getBlockY()+3 && p.isOnGround()) ctx.c.options.jumpKey.setPressed(true);
         Vec3d aim=support.anchor.toCenterPos().offset(support.side,0.5);
         Walk.face(ctx.c,aim);
-        if(ctx.c.crosshairTarget instanceof BlockHitResult hit && hit.getBlockPos().equals(support.anchor) && hit.getSide()==support.side) {
+        var hit=ctx.eyeRaycast(aim);
+        if(hit!=null && hit.getBlockPos().equals(support.anchor) && hit.getSide()==support.side) {
             ctx.c.interactionManager.interactBlock(p,Hand.MAIN_HAND,hit);
             p.swingHand(Hand.MAIN_HAND);
             ctx.waitUntil=ctx.ticks+6;
             retries=0;
-        } else if(++retries>18) {
+        } else if(++retries>6) {
             // Try direct interactBlock fallback when crosshair is grazed by an adjacent roof/wall corner
             var fallbackHit=new BlockHitResult(aim,support.side,support.anchor,false);
             ctx.c.interactionManager.interactBlock(p,Hand.MAIN_HAND,fallbackHit);

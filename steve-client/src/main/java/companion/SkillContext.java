@@ -50,6 +50,7 @@ final class SkillContext {
     final Map<BlockPos,Map<String,Integer>> chestCache=new HashMap<>();
 
     int ticks, waitUntil, trips;
+    int lastMineTick=-100;
     double lastExploreAngle=Double.NaN;
     int lastExploreTick=-9999;
     int emptyFoodExplores=0;
@@ -559,6 +560,34 @@ final class SkillContext {
             System.out.println("OUTING "+phase+" at "+c.player.getBlockPos().toShortString());
         }
         if(ticks%10==1) c.inGameHud.setOverlayMessage(Text.literal(Mind.BOT_NAME+"  |  "+phase),false);
+    }
+
+    /** Camera-independent eye raycast toward a block (100% immune to ShoulderSurfing / third-person crosshair shift!). */
+    net.minecraft.util.hit.BlockHitResult eyeRaycast(BlockPos target) {
+        if(c.player==null || c.world==null || target==null) return null;
+        return eyeRaycast(target.toCenterPos());
+    }
+
+    net.minecraft.util.hit.BlockHitResult eyeRaycast(net.minecraft.util.math.Vec3d dst) {
+        if(c.player==null || c.world==null || dst==null) return null;
+        var eye=c.player.getEyePos();
+        var hit=c.world.raycast(new net.minecraft.world.RaycastContext(
+            eye, dst, net.minecraft.world.RaycastContext.ShapeType.OUTLINE,
+            net.minecraft.world.RaycastContext.FluidHandling.NONE, c.player));
+        return hit.getType()==net.minecraft.util.hit.HitResult.Type.BLOCK?hit:null;
+    }
+
+    boolean isActivelyMining() { return ticks-lastMineTick<=4; }
+
+    /** Camera-independent survival block breaking via interactionManager (respects tool speed & mining time, immune to ShoulderSurfing!). */
+    boolean mineBlock(BlockPos pos,net.minecraft.util.math.Direction side) {
+        if(c.player==null || c.interactionManager==null || pos==null) return false;
+        var s=side!=null?side:net.minecraft.util.math.Direction.UP;
+        boolean ok=c.interactionManager.updateBlockBreakingProgress(pos,s);
+        if(!ok) ok=c.interactionManager.attackBlock(pos,s);
+        c.player.swingHand(net.minecraft.util.Hand.MAIN_HAND);
+        lastMineTick=ticks;
+        return ok;
     }
 
     void intent(String task,String caption) {

@@ -687,12 +687,13 @@ final class WorldSkills {
             }
             ctx.label(label);
             Walk.face(ctx.c,q.toCenterPos());
-            if(ctx.c.crosshairTarget instanceof BlockHitResult hit) {
+            var hit=ctx.eyeRaycast(q);
+            if(hit!=null) {
                 var hp=hit.getBlockPos();
                 if(hp.equals(q) || w.getBlockState(hp).isReplaceable()) {
                     // Gravel / sand overhead guard: if breaking under a FallingBlock, step back immediately after!
                     boolean fallingAbove=w.getBlockState(q.up()).getBlock() instanceof FallingBlock;
-                    ctx.c.options.attackKey.setPressed(true);
+                    ctx.mineBlock(hp,hit.getSide());
                     aimTicks=0;
                     if(fallingAbove && w.getBlockState(q).getHardness(w,q)<=0.8f) settleTicks=12;
                     return Status.RUNNING;
@@ -715,6 +716,24 @@ final class WorldSkills {
     // -------------------------------------------------------------------------
     static final class FarmSkill implements Skill {
         private final String mode;
+        private BlockPos hoeAttempt;
+        private static boolean ownSoil(SkillContext ctx,BlockPos soil) {
+            return ctx.playerMemory!=null && ctx.playerMemory.tends(ctx.c,soil,null);
+        }
+        private static boolean ownCrop(SkillContext ctx,BlockPos crop) {
+            var block=ctx.c.world.getBlockState(crop).getBlock();
+            return ctx.playerMemory!=null && block instanceof CropBlock &&
+                ctx.playerMemory.tends(ctx.c,crop.down(),Registries.BLOCK.getId(block).toString());
+        }
+        private void sow(SkillContext ctx,BlockPos soil,Vec3d top) {
+            var p=ctx.c.player;
+            if(!ownSoil(ctx,soil) || !ctx.c.world.isAir(soil.up()) ||
+               !(p.getMainHandStack().getItem() instanceof BlockItem seed) ||
+               !(seed.getBlock() instanceof CropBlock)) return;
+            var result=ctx.c.interactionManager.interactBlock(p,Hand.MAIN_HAND,new BlockHitResult(top,Direction.UP,soil,false));
+            if(result.isAccepted()) ctx.playerMemory.recordTile(ctx.c,soil,Registries.BLOCK.getId(seed.getBlock()).toString());
+            p.swingHand(Hand.MAIN_HAND);
+        }
         private BlockPos targetPlot;
         private int done, maxBatch, aimTicks, replans, pickupTicks;
         private String failReason="";
@@ -807,7 +826,7 @@ final class WorldSkills {
             for(int dx=-12;dx<=12;dx++) for(int dz=-12;dz<=12;dz++) for(int dy=-3;dy<=4;dy++) {
                 var q=center.add(dx,dy,dz);
                 if(w.isChunkLoaded(q) && w.getBlockState(q).isOf(Blocks.FARMLAND) &&
-                   w.getBlockState(q.up()).getBlock() instanceof CropBlock) planted.add(q);
+                   ownCrop(ctx,q.up())) planted.add(q);
             }
             planted.sort(Comparator.comparingDouble(q->q.getSquaredDistance(center)));
             return PastureRules.primaryPlot(planted,q->List.of(q.north(),q.south(),q.east(),q.west()));
@@ -949,7 +968,7 @@ final class WorldSkills {
                     int dyTop=topY-1-center.getY();
                     if(dyTop>=-18 && dyTop<=10) {
                         var q=new BlockPos(x,topY-1,z);
-                        if(!ctx.isRejected(q) && w.getBlockState(q).isOf(Blocks.FARMLAND) && w.isAir(q.up())) {
+                        if(!ctx.isRejected(q) && w.getBlockState(q).isOf(Blocks.FARMLAND) && w.isAir(q.up()) && ownSoil(ctx,q)) {
                             double sq=origin.getSquaredDistance(q);
                             if(sq<bestSq) { bestSq=sq; best=q; }
                         }
@@ -959,7 +978,7 @@ final class WorldSkills {
                         for(int dy=-3;dy<=4;dy++) {
                             var q=new BlockPos(x,center.getY()+dy,z);
                             if(ctx.isRejected(q)) continue;
-                            if(w.getBlockState(q).isOf(Blocks.FARMLAND) && w.isAir(q.up())) {
+                            if(w.getBlockState(q).isOf(Blocks.FARMLAND) && w.isAir(q.up()) && ownSoil(ctx,q)) {
                                 double sq=origin.getSquaredDistance(q);
                                 if(sq<bestSq) { bestSq=sq; best=q; }
                             }
@@ -983,6 +1002,7 @@ final class WorldSkills {
                 countCropsAround(w,ctx.farm,14,seen);
             int mature=0, maxAge=0;
             for(var q:seen) {
+                if(!ownCrop(ctx,q)) continue;
                 var st=w.getBlockState(q);
                 if(st.getBlock() instanceof CropBlock crop) {
                     int age=crop.getAge(st);
@@ -1079,7 +1099,7 @@ final class WorldSkills {
                     int dyTop=topY-center.getY();
                     if(dyTop>=-18 && dyTop<=10) {
                         var q=new BlockPos(x,topY,z);
-                        if(!ctx.isRejected(q) && matchesCropState(w.getBlockState(q),wantMature)) {
+                        if(!ctx.isRejected(q) && matchesCropState(w.getBlockState(q),wantMature) && ownCrop(ctx,q)) {
                             double sq=origin.getSquaredDistance(q);
                             if(sq<bestSq) { bestSq=sq; best=q; }
                         }
@@ -1089,7 +1109,7 @@ final class WorldSkills {
                         for(int dy=-3;dy<=5;dy++) {
                             var q=new BlockPos(x,center.getY()+dy,z);
                             if(ctx.isRejected(q)) continue;
-                            if(matchesCropState(w.getBlockState(q),wantMature)) {
+                            if(matchesCropState(w.getBlockState(q),wantMature) && ownCrop(ctx,q)) {
                                 double sq=origin.getSquaredDistance(q);
                                 if(sq<bestSq) { bestSq=sq; best=q; }
                             }
@@ -1121,6 +1141,7 @@ final class WorldSkills {
             }
             int mature=0, maxAge=0;
             for(var q:seen) {
+                if(!ownCrop(ctx,q)) continue;
                 var st=w.getBlockState(q);
                 if(st.getBlock() instanceof CropBlock crop) {
                     int age=crop.getAge(st);
@@ -1173,6 +1194,7 @@ final class WorldSkills {
                         var above=ground.up();
                         var ast=w.getBlockState(above);
                         if(gst.isOf(Blocks.FARMLAND)) {
+                            if(!ownSoil(ctx,ground) || (ast.getBlock() instanceof CropBlock && !ownCrop(ctx,above))) break;
                             boolean hydrated=(gst.contains(FarmlandBlock.MOISTURE) && gst.get(FarmlandBlock.MOISTURE)>0) || isNearWater(ctx,ground);
                             if(ast.getBlock() instanceof CropBlock crop) {
                                 if(hydrated) {
@@ -1345,6 +1367,11 @@ final class WorldSkills {
                     return Status.RUNNING; // Require a block update before tilling or crediting any crop.
                 }
                 if(w.getBlockState(targetPlot).isOf(Blocks.FARMLAND)) {
+                    if(targetPlot.equals(hoeAttempt) && w.isAir(targetPlot.up()) && ctx.playerMemory!=null) {
+                        ctx.playerMemory.recordTile(ctx.c,targetPlot,"");
+                        hoeAttempt=null;
+                    }
+                    if(!ownSoil(ctx,targetPlot)) return Status.FAILED;
                     if(ctx.farm==null || p.getBlockPos().getSquaredDistance(ctx.farm)>128*128) {
                         ctx.farm=targetPlot;
                         ctx.b.memory.setProperty("farm",targetPlot.toShortString());
@@ -1359,13 +1386,12 @@ final class WorldSkills {
                         }
                         Vec3d top=Vec3d.ofCenter(targetPlot).add(0,0.47,0);
                         Walk.face(ctx.c,top);
-                        ctx.c.interactionManager.interactBlock(p,Hand.MAIN_HAND,new BlockHitResult(top,Direction.UP,targetPlot,false));
-                        p.swingHand(Hand.MAIN_HAND);
+                        sow(ctx,targetPlot,top);
                         ctx.waitUntil=ctx.ticks+5;
                         aimTicks++;
                         return Status.RUNNING;
                     }
-                    if(w.getBlockState(targetPlot.up()).getBlock() instanceof CropBlock) {
+                    if(ownCrop(ctx,targetPlot.up())) {
                         registerPlantedFarm(ctx,targetPlot,"tilled+planted");
                     } else if(ctx.hasPlantableSeeds()) {
                         ctx.reject(targetPlot);
@@ -1394,7 +1420,7 @@ final class WorldSkills {
                 Vec3d top=Vec3d.ofCenter(targetPlot).add(0,0.5,0);
                 Walk.face(ctx.c,top);
                 // Direct Direction.UP interactBlock guarantees tilling succeeds even when standing at a shallow angle!
-                ctx.c.interactionManager.interactBlock(p,Hand.MAIN_HAND,new BlockHitResult(top,Direction.UP,targetPlot,false));
+                if(ctx.c.interactionManager.interactBlock(p,Hand.MAIN_HAND,new BlockHitResult(top,Direction.UP,targetPlot,false)).isAccepted()) hoeAttempt=targetPlot;
                 p.swingHand(Hand.MAIN_HAND);
                 ctx.waitUntil=ctx.ticks+8;
                 if(++aimTicks>12) { ctx.reject(targetPlot); targetPlot=null; aimTicks=0; }
@@ -1402,7 +1428,7 @@ final class WorldSkills {
             }
 
             if("plant".equals(mode)) {
-                if(w.getBlockState(targetPlot.up()).getBlock() instanceof CropBlock) {
+                if(ownCrop(ctx,targetPlot.up())) {
                     registerPlantedFarm(ctx,targetPlot,"planted");
                     done++; targetPlot=null; aimTicks=0;
                     return done>=maxBatch?Status.SUCCEEDED:Status.RUNNING;
@@ -1416,14 +1442,14 @@ final class WorldSkills {
                 Vec3d top=Vec3d.ofCenter(targetPlot).add(0,0.47,0);
                 Walk.face(ctx.c,top);
                 // Direct Direction.UP hit on top of FARMLAND (side-face clicks on 15/16-tall farmland do nothing in Minecraft!).
-                ctx.c.interactionManager.interactBlock(p,Hand.MAIN_HAND,new BlockHitResult(top,Direction.UP,targetPlot,false));
-                p.swingHand(Hand.MAIN_HAND);
+                sow(ctx,targetPlot,top);
                 ctx.waitUntil=ctx.ticks+6;
                 if(++aimTicks>12) { ctx.reject(targetPlot); targetPlot=null; aimTicks=0; }
                 return Status.RUNNING;
             }
 
             if("grow".equals(mode)) {
+                if(!ownCrop(ctx,targetPlot)) return Status.FAILED;
                 var st=w.getBlockState(targetPlot);
                 if(!(st.getBlock() instanceof CropBlock crop) || crop.isMature(st)) {
                     System.out.println("FARM bonemealed_mature at "+targetPlot.toShortString());
@@ -1453,9 +1479,9 @@ final class WorldSkills {
                     if(w.getBlockState(below).isOf(Blocks.FARMLAND) && ctx.selectMatching(SkillContext::isCropSeed)) {
                         Vec3d top=Vec3d.ofCenter(below).add(0,0.47,0);
                         Walk.face(ctx.c,top);
-                        ctx.c.interactionManager.interactBlock(p,Hand.MAIN_HAND,new BlockHitResult(top,Direction.UP,below,false));
-                        p.swingHand(Hand.MAIN_HAND);
-                        registerPlantedFarm(ctx,below,"harvested+replanted");
+                        sow(ctx,below,top);
+                        // Report the replant only after the matching block has appeared.
+                        if(ownCrop(ctx,targetPlot)) registerPlantedFarm(ctx,below,"harvested+replanted");
                     } else {
                         System.out.println("FARM harvested at "+targetPlot.toShortString());
                     }
@@ -1464,6 +1490,7 @@ final class WorldSkills {
                     pickupTicks=1;
                     return Status.RUNNING;
                 }
+                if(!ownCrop(ctx,targetPlot)) return Status.FAILED;
                 // Strict mature-only guard: NEVER break an immature crop!
                 boolean isMature=(st.getBlock() instanceof CropBlock crop && crop.isMature(st)) ||
                     (st.isOf(Blocks.NETHER_WART) && st.get(NetherWartBlock.AGE)>=3);
@@ -2009,7 +2036,8 @@ final class WorldSkills {
             }
             ctx.label("Opening chest ("+mode+")");
             Walk.face(ctx.c,ctx.chest.toCenterPos());
-            if(ctx.c.crosshairTarget instanceof BlockHitResult hit && hit.getBlockPos().equals(ctx.chest)) {
+            var hit=ctx.eyeRaycast(ctx.chest);
+            if(hit!=null && hit.getBlockPos().equals(ctx.chest)) {
                 ctx.chestTicks=0;
                 ctx.c.interactionManager.interactBlock(p,Hand.MAIN_HAND,hit);
                 ctx.waitUntil=ctx.ticks+15;
@@ -2018,7 +2046,11 @@ final class WorldSkills {
                     ctx.reject(ctx.chest);
                     return Status.FAILED;
                 }
-            } else if(++retries>40) return Status.FAILED;
+            } else if(++retries==8 && p.getEyePos().distanceTo(ctx.chest.toCenterPos())<=3.8) {
+                ctx.chestTicks=0;
+                ctx.c.interactionManager.interactBlock(p,Hand.MAIN_HAND,new BlockHitResult(ctx.chest.toCenterPos(),Direction.UP,ctx.chest,false));
+                ctx.waitUntil=ctx.ticks+15;
+            } else if(retries>36) return Status.FAILED;
             return Status.RUNNING;
         }
     }
