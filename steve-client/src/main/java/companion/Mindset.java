@@ -482,8 +482,12 @@ final class Mindset {
             activeBuild=null;
         }
         if(res.blueprint()!=null) {
-            if(activeBuild!=null && activeBuild.valid()) {
-                // Keep in-progress build intact unless Long Think explicitly requested abandonBuild=true!
+            boolean distantActive=activeBuild!=null && activeBuild.hasAnchor &&
+                ((long)(fallbackX-activeBuild.anchorX)*(fallbackX-activeBuild.anchorX)+
+                 (long)(fallbackZ-activeBuild.anchorZ)*(fallbackZ-activeBuild.anchorZ))>100L*100L;
+            boolean localRanchPen=!res.blueprint().isHome && PastureRules.isRanchProjectText(res.blueprint().name);
+            if(activeBuild!=null && activeBuild.valid() && !(localRanchPen && distantActive)) {
+                // Keep nearby/in-progress build intact unless Long Think explicitly requested abandonBuild=true!
                 System.out.println(Mind.BOT_NAME+" LONG_THINK kept existing activeBuild '"+activeBuild.name+
                     "' (ignoring unsolicited replacement '"+res.blueprint().name+"'; set abandonBuild=true to scrap)");
             } else {

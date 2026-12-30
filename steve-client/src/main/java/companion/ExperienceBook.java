@@ -275,7 +275,9 @@ final class ExperienceBook {
         }
         // An unopened container is unknown. Never manufacture a new inventory snapshot.
         var stock=contents!=null ? Map.copyOf(contents) : previous.map(Landmark::contents).orElse(Map.of());
-        places.addFirst(new Landmark(type,at,day,stock));
+        // Re-observing an edge plant updates the patch, not its geographic anchor.
+        Point anchor="farm".equals(type) && previous.isPresent()?previous.get().at:at;
+        places.addFirst(new Landmark(type,anchor,day,stock));
         if(places.size()>96) {
             // Preserve durable home, bed, farm & pasture landmarks when evicting oldest field stations.
             int evict=places.size()-1;

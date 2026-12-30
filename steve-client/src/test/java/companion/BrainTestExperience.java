@@ -1351,6 +1351,8 @@ final class BrainTestExperience {
             assert !PastureRules.canCompost(37,-1) && PastureRules.canCompost(38,0);
             assert PastureRules.canCompost(19,6) && !PastureRules.canCompost(18,6);
             assert PastureRules.canCompost(0,8);
+            assert PastureRules.primaryPlot(List.of(1,2,8,9,10,16),i->List.of(i-1,i+1)).equals(Set.of(8,9,10));
+            assert PastureRules.primaryPlot(List.of(10,9,2,1),i->List.of(i-1,i+1)).equals(Set.of(9,10));
             // 31. Codex 17:56 Work Order — Sustainable Farm & Livestock Regressions:
             // (a) Edge-connected hydrated crop counter separates connected vs isolated vs empty soil vs dry crops!
             var fieldGrid=new PastureRules.PlotState[7][7];
@@ -1384,6 +1386,8 @@ final class BrainTestExperience {
             var outpostPt=new ExperienceBook.Point("minecraft:overworld",-192,60,-78);
             sustBook.see("farm",mainPt,90,Map.of("connected",4,"crops",4,"mature",1,"maxAge",7,"irrigated",6));
             sustBook.selectOrKeepMainFarm(mainPt,mainPt,90);
+            sustBook.see("farm",new ExperienceBook.Point("minecraft:overworld",-147,62,-94),90,Map.of("crops",6));
+            assert sustBook.selectOrKeepMainFarm(mainPt,mainPt,90).at().equals(mainPt);
             // Interruption / restart persistence: reload JSON and add an outpost -> STILL keeps mainPt!
             Path farmFile=Files.createTempDirectory("steve-mainfarm").resolve("exp.json");
             try {

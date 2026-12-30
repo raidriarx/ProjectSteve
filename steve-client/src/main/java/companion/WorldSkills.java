@@ -801,29 +801,41 @@ final class WorldSkills {
                 ?support:null;
         }
 
-        private static BlockPos bankEdge(SkillContext ctx,BlockPos center) {
-            if(!bankSupplies(ctx)) return null;
+        private static Set<BlockPos> primaryPlot(SkillContext ctx,BlockPos center) {
+            var w=ctx.c.world;
+            var planted=new ArrayList<BlockPos>();
+            for(int dx=-12;dx<=12;dx++) for(int dz=-12;dz<=12;dz++) for(int dy=-3;dy<=4;dy++) {
+                var q=center.add(dx,dy,dz);
+                if(w.isChunkLoaded(q) && w.getBlockState(q).isOf(Blocks.FARMLAND) &&
+                   w.getBlockState(q.up()).getBlock() instanceof CropBlock) planted.add(q);
+            }
+            planted.sort(Comparator.comparingDouble(q->q.getSquaredDistance(center)));
+            return PastureRules.primaryPlot(planted,q->List.of(q.north(),q.south(),q.east(),q.west()));
+        }
+
+        // Search only the perimeter of the main component. A wider search after a failed
+        // edge placement used to silently turn the next seed into a new outpost.
+        private static BlockPos expandPlot(SkillContext ctx,BlockPos center,Set<BlockPos> plot) {
+            if(plot.size()>=PastureRules.FARM_SOFT_TARGET_CROPS) return null;
+            var w=ctx.c.world;
+            boolean supplies=bankSupplies(ctx);
             BlockPos best=null;
             double bestScore=Double.MAX_VALUE;
-            int planted=0;
-            var w=ctx.c.world;
-            for(int dx=-10;dx<=10;dx++) for(int dz=-10;dz<=10;dz++) {
-                for(int dy=-2;dy<=2;dy++) {
-                    var q=center.add(dx,dy,dz);
-                    if(!w.isChunkLoaded(q) || !w.getBlockState(q).isOf(Blocks.FARMLAND) ||
-                       !(w.getBlockState(q.up()).getBlock() instanceof CropBlock)) continue;
-                    if(++planted>=PastureRules.FARM_SOFT_TARGET_CROPS) return null;
-                    for(var dir:Direction.Type.HORIZONTAL) {
-                        var edge=q.offset(dir);
-                        if(bankSupport(ctx,edge)==null) continue;
-                        double score=edge.getSquaredDistance(center);
-                        // Prefer joining fragments across a corner over a long thin line.
-                        for(var side:Direction.Type.HORIZONTAL)
-                            if(w.getBlockState(edge.offset(side)).isOf(Blocks.FARMLAND)) score-=200;
-                        if(score<bestScore) {best=edge;bestScore=score;}
-                    }
-                    break;
-                }
+            for(var q:plot) for(var dir:Direction.Type.HORIZONTAL) {
+                var edge=q.offset(dir);
+                if(plot.contains(edge) || !w.isChunkLoaded(edge) || ctx.isRejected(edge)) continue;
+                var st=w.getBlockState(edge);
+                boolean water=st.isOf(Blocks.WATER);
+                if(water) {
+                    if(!supplies || bankSupport(ctx,edge)==null) continue;
+                } else if(!(st.isOf(Blocks.DIRT) || st.isOf(Blocks.GRASS_BLOCK) || st.isOf(Blocks.DIRT_PATH)) ||
+                    ctx.isProtected(edge) || !w.getFluidState(edge.up()).isEmpty() ||
+                    !w.getBlockState(edge.up()).isReplaceable() || w.getLightLevel(LightType.SKY,edge.up())<9 ||
+                    !isNearWater(ctx,edge)) continue;
+                double score=edge.getSquaredDistance(center)+(water?20:0);
+                for(var side:Direction.Type.HORIZONTAL)
+                    if(w.getBlockState(edge.offset(side)).isOf(Blocks.FARMLAND)) score-=200;
+                if(score<bestScore) {best=edge;bestScore=score;}
             }
             return best;
         }
@@ -832,17 +844,13 @@ final class WorldSkills {
             var w=ctx.c.world;
             var origin=ctx.c.player.getBlockPos();
             // 1. Consolidate: ALWAYS expand strictly adjacent to the best existing farm cluster first!
-            BlockPos bestFarm=ctx.playerMemory!=null?ctx.playerMemory.rememberedFarm(ctx.c):ctx.farm;
-            if(bestFarm==null) bestFarm=ctx.farm;
-            if(bestFarm!=null && origin.getSquaredDistance(bestFarm)<=96*96 && w.isChunkLoaded(bestFarm)) {
-                BlockPos adjFarm=scanTillableAround(ctx,bestFarm,10,true);
-                if(adjFarm!=null) {
-                    for(var dir:Direction.Type.HORIZONTAL)
-                        if(w.getBlockState(adjFarm.offset(dir)).isOf(Blocks.FARMLAND)) return adjFarm;
-                }
-                var edge=bankEdge(ctx,bestFarm);
-                if(edge!=null) return edge;
-                if(adjFarm!=null) return adjFarm;
+            BlockPos bestFarm=ctx.mainFarmTarget();
+            if(bestFarm!=null && origin.getSquaredDistance(bestFarm)<=260*260) {
+                if(!w.isChunkLoaded(bestFarm) || origin.getSquaredDistance(bestFarm)>96*96) return null;
+                var plot=primaryPlot(ctx,bestFarm);
+                if(!plot.isEmpty()) return expandPlot(ctx,bestFarm,plot);
+                // Rebuild a destroyed patch locally. Never relocate solely because the perimeter is blocked.
+                return scanTillableAround(ctx,bestFarm,10,true);
             }
             // 2. Prefer irrigated ground near home/camp (<=80m) so crops stay loaded & ticking inside simulation-distance=6!
             var camp=ctx.campAnchor();
@@ -1174,7 +1182,7 @@ final class WorldSkills {
                 }
             }
             var result=PastureRules.analyzeField(grid);
-            if(result.terrainLimited() && bankEdge(ctx,center)!=null)
+            if(result.terrainLimited() && expandPlot(ctx,center,primaryPlot(ctx,center))!=null)
                 return new PastureRules.FieldReport(result.connectedPlanted(),result.connectedMature(),
                     result.isolatedPlanted(),result.emptyFarmland(),result.dryCrops(),1,false);
             return result;

@@ -8,6 +8,26 @@ import java.util.*;
  * (12 loose fence blocks alone NEVER verify as a pen!).
  */
 final class PastureRules {
+    // Each candidate belongs to a single layer. In a tie, keep the component nearest the anchor.
+    static <T> Set<T> primaryPlot(Collection<T> nearestFirst,java.util.function.Function<T,List<T>> neighbors) {
+        var remaining=new LinkedHashSet<>(nearestFirst);
+        Set<T> best=Set.of();
+        while(!remaining.isEmpty()) {
+            var component=new LinkedHashSet<T>();
+            var queue=new ArrayDeque<T>();
+            T seed=remaining.iterator().next();
+            remaining.remove(seed);
+            queue.add(seed);
+            while(!queue.isEmpty()) {
+                T current=queue.remove();
+                component.add(current);
+                for(T next:neighbors.apply(current)) if(remaining.remove(next)) queue.add(next);
+            }
+            if(component.size()>best.size()) best=component;
+        }
+        return best;
+    }
+
     // Reserve a complete field's worth. Start a new bin only with a plausible batch.
     static boolean canCompost(int seeds,int level) {
         if(level>=7) return true;

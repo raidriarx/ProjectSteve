@@ -764,14 +764,19 @@ final class PlayerMemoryBridge {
                 connectedPlanted,PastureRules.FARM_SOFT_TARGET_CROPS,0,foodLvl,book.totalDeaths,day(c),List.of(),"",List.of(),"farm:till",true);
         } else if(ranchActive && ranchStage<3) {
             var prereqs=new ArrayList<String>();
-            if(verifiedPen==null && allowed.contains("build:work")) prereqs.add("build:work");
+            boolean hasPenBlueprint=activeMindset!=null && activeMindset.activeBuild!=null &&
+                PastureRules.isRanchProjectText(activeMindset.activeBuild.name);
+            if(verifiedPen==null) {
+                if(hasPenBlueprint && allowed.contains("build:work")) prereqs.add("build:work");
+                else if(!hasPenBlueprint && allowed.contains("ponder")) prereqs.add("ponder");
+            }
             if(verifiedPen!=null && penCows[0]>=2 && allowed.contains("breed:cow")) prereqs.add("breed:cow");
             if(verifiedPen!=null && penCows[0]<2 && allowed.contains("herd:cow")) prereqs.add("herd:cow");
             String exactNext=prereqs.isEmpty()?"":prereqs.getFirst();
             var viable=new ArrayList<String>();
             if(!exactNext.isEmpty()) viable.add(ProjectProgress.approachOf(exactNext));
             if(allowed.contains("breed:cow") || allowed.contains("herd:cow")) viable.add("ranch");
-            if(allowed.contains("build:work")) viable.add("build");
+            if(hasPenBlueprint && allowed.contains("build:work")) viable.add("build");
             if(allowed.contains("move:explore")) viable.add("explore");
             lastViableApproaches=List.copyOf(viable);
             book.progress.syncObjective("ranch_setup","Establish a bounded cow ranch",
