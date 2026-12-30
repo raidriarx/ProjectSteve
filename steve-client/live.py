@@ -73,8 +73,9 @@ def main() -> int:
     if modpack:
         game, loader = prepare_modded_client(client, options, include_viewer=True)
         prepare_modded_server(server, server_props)
+        server_xmx = os.environ.get("STEVE_SERVER_XMX", "4G")
         server_cmd = [
-            JAVAW, "-Xms1G", "-Xmx4G", "-XX:+UseG1GC", "-XX:MaxGCPauseMillis=50",
+            JAVAW, "-Xms1G", f"-Xmx{server_xmx}", "-XX:+UseG1GC", "-XX:MaxGCPauseMillis=50",
             "-jar", str(server / "fabric-server-launch.jar"), "nogui",
         ]
         client_xmx = os.environ.get("STEVE_CLIENT_XMX", "4G")

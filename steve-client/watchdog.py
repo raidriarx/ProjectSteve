@@ -132,6 +132,7 @@ def write_digest(
 def main() -> int:
     parser = argparse.ArgumentParser(description="24/7 local companion Live watchdog.")
     parser.add_argument("--modpack", action="store_true", help="Launch modded Dungeon Heroes PLUS Dev world with automatic vanilla fallback.")
+    parser.add_argument("--force-modpack", action="store_true", help="Do not fall back to vanilla on low physical RAM (e.g. when Ollama mmaps weights).")
     parser.add_argument("--name", default=os.environ.get("STEVE_NAME", "Steve"), help="Bot username & persona name.")
     parser.add_argument("--world", default=os.environ.get("STEVE_WORLD", ""), help="Isolated world folder suffix (e.g. alden).")
     parser.add_argument("--seed", default=os.environ.get("STEVE_SEED", "1"), help="World level-seed.")
@@ -178,7 +179,7 @@ def main() -> int:
                             print("[watchdog] Modpack failed twice quickly — automatically falling back to vanilla!", flush=True)
                             active_modpack = False
                     time.sleep(3)
-                if active_modpack:
+                if active_modpack and not args.force_modpack:
                     avail = free_ram_gb()
                     if avail > 0 and avail < MIN_MODPACK_RAM_GB:
                         print(f"[watchdog] Only {avail:.1f} GB RAM free (< {MIN_MODPACK_RAM_GB} GB required for modpack); falling back to vanilla!", flush=True)
