@@ -454,6 +454,27 @@ public class BrainTest {
         assert mineAlert.isEmpty() : "Must NOT interrupt brand-new mine skill for prior gather:stone failures: "+mineAlert;
         assert lw.isBanned(107,"gather:stone") : "Repeatedly failed gather:stone should still be quietly banned";
 
+        // CaveRules pure-Java invariants: Codex 06:33 supply preflight (8 torches, tier>=2 dur>=48, hp>=15, hunger>=14, 2 meals, 12 nutrition),
+        // natural cave geometry vs 1x2 strip-mine tunnel, return torch reserve (<=3), max excursion bounds, and gallery cooldown keys!
+        assert CaveRules.canStart(18f,16,8,2,60,2,12,10) : "Well-supplied player should qualify for natural cave exploration";
+        assert !CaveRules.canStart(18f,16,7,2,60,2,12,10) : "Under-torched (<8 torches) must NOT enter dark caves";
+        assert !CaveRules.canStart(18f,16,8,1,59,2,12,10) : "Wood pick (tier<2) must NOT start cave exploration";
+        assert !CaveRules.canStart(18f,16,8,2,40,2,12,10) : "Worn pickaxe (<48 durability) must NOT start cave exploration";
+        assert !CaveRules.canStart(14f,16,8,2,60,2,12,10) : "Low HP (<15) must NOT start cave exploration";
+        assert !CaveRules.canStart(18f,13,8,2,60,2,12,10) : "Low hunger (<14) must NOT start cave exploration";
+        assert !CaveRules.canStart(18f,16,8,2,60,1,12,10) : "Fewer than 2 safe meals must NOT start cave exploration";
+        assert !CaveRules.canStart(18f,16,8,2,60,2,10,10) : "Under 12 safe nutrition must NOT start cave exploration";
+        assert !CaveRules.hasNaturalCaveGeometry(1,2) : "Narrow 1x2 strip-mine tunnel must not count as natural cave gallery";
+        assert CaveRules.hasNaturalCaveGeometry(2,2) && CaveRules.hasNaturalCaveGeometry(1,3) : "Wide or tall natural gallery should qualify";
+        assert "low_torches".equals(CaveRules.retreatReason(18f,16,3,2,60,10,2,12.0,200)) : "Should retreat when hitting 3-torch return reserve";
+        assert "worn_pickaxe".equals(CaveRules.retreatReason(18f,16,8,2,12,10,2,12.0,200)) : "Should retreat on worn pickaxe (<16 dur)";
+        assert "low_hp".equals(CaveRules.retreatReason(10f,16,8,2,60,10,2,12.0,200)) : "Should retreat on low HP";
+        assert "max_excursion".equals(CaveRules.retreatReason(20f,20,8,2,60,10,2,42.0,200)) : "Should retreat beyond max excursion distance";
+        assert "max_excursion".equals(CaveRules.retreatReason(20f,20,8,2,60,10,8,10.0,200)) : "Should retreat at max frontier budget";
+        assert CaveRules.retreatReason(20f,20,8,2,60,10,3,18.0,600).isEmpty() : "Healthy well-supplied cave run should continue";
+        assert CaveRules.galleryKey(16,32,48)==CaveRules.galleryKey(31,47,63)
+            && CaveRules.galleryKey(16,32,48)!=CaveRules.galleryKey(32,32,48) : "Gallery cooldown keys should bucket by 16x16x16 section";
+
         Files.delete(file); Files.delete(dir);
     }
 }

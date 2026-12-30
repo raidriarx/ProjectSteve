@@ -292,39 +292,66 @@ final class WorldSkills {
         }
 
         static boolean tryPlaceTorch(SkillContext ctx) {
+            return placeVerifiedTorch(ctx,Set.of())!=null;
+        }
+
+        /**
+         * Places a torch on a verified solid dry floor or adjacent solid wall face (rejecting slabs/glass/fluids),
+         * returning the target BlockPos if interaction was accepted so callers (e.g. CaveSkill) can confirm actual
+         * torch block / light-level increase on the next tick!
+         */
+        static BlockPos placeVerifiedTorch(SkillContext ctx,Set<BlockPos> rejectSpots) {
             var p=ctx.c.player;
             var w=ctx.c.world;
-            if(p==null || w==null || ctx.count(Items.TORCH)<=0) return false;
+            if(p==null || w==null || ctx.count(Items.TORCH)<=0) return null;
             var pos=p.getBlockPos();
             boolean sky=w.isSkyVisible(pos);
             boolean night=(w.getTimeOfDay()%24000)>=12500;
             int blockLight=w.getLightLevel(LightType.BLOCK,pos);
-            if(sky && !night) return false;
-            if(blockLight>(sky?2:4)) return false;
-            // Place at feet if replaceable & solid floor underneath (works reliably on flat floors AND staircases!).
+            if(sky && !night) return null;
+            if(blockLight>(sky?2:5)) return null;
+
             BlockPos placeAt=null;
-            if(w.getBlockState(pos).isReplaceable() && !w.getBlockState(pos.down()).getCollisionShape(w,pos.down()).isEmpty()
-               && w.getFluidState(pos).isEmpty()) {
-                placeAt=pos;
-            } else {
-                for(var d:Direction.Type.HORIZONTAL) {
-                    var nb=pos.offset(d);
-                    if(w.getBlockState(nb).isReplaceable() && !w.getBlockState(nb.down()).getCollisionShape(w,nb.down()).isEmpty()
-                       && w.getFluidState(nb).isEmpty()) {
-                        placeAt=nb; break;
+            BlockPos anchor=null;
+            Direction face=Direction.UP;
+
+            // 1. Prefer verified full-square dry floor at feet or adjacent cardinal tiles.
+            List<BlockPos> floorSpots=new ArrayList<>(5);
+            floorSpots.add(pos);
+            for(var d:Direction.Type.HORIZONTAL) floorSpots.add(pos.offset(d));
+            for(var spot:floorSpots) {
+                if(rejectSpots!=null && rejectSpots.contains(spot)) continue;
+                if(!w.isChunkLoaded(spot)) continue;
+                if(w.getBlockState(spot).isReplaceable() && w.getFluidState(spot).isEmpty() &&
+                   w.getBlockState(spot.down()).isSideSolidFullSquare(w,spot.down(),Direction.UP)) {
+                    placeAt=spot; anchor=spot.down(); face=Direction.UP; break;
+                }
+            }
+            // 2. Fallback: wall-mount on an adjacent solid stone/block face at eye/chest height.
+            if(placeAt==null) {
+                BlockPos[] wallSpots={pos.up(),pos};
+                outer:
+                for(var spot:wallSpots) {
+                    if(rejectSpots!=null && rejectSpots.contains(spot)) continue;
+                    if(!w.isChunkLoaded(spot) || !w.getBlockState(spot).isReplaceable() || !w.getFluidState(spot).isEmpty()) continue;
+                    for(var d:Direction.Type.HORIZONTAL) {
+                        var wall=spot.offset(d);
+                        if(w.isChunkLoaded(wall) && w.getBlockState(wall).isSideSolidFullSquare(w,wall,d.getOpposite())) {
+                            placeAt=spot; anchor=wall; face=d.getOpposite(); break outer;
+                        }
                     }
                 }
             }
-            if(placeAt==null) return false;
-            if(!ctx.select(Items.TORCH)) return false;
-            var floor=placeAt.down();
-            Vec3d aim=floor.toCenterPos().add(0,0.5,0);
+            if(placeAt==null || anchor==null) return null;
+            if(!ctx.select(Items.TORCH)) return null;
+            Vec3d aim=anchor.toCenterPos().add(face.getOffsetX()*0.5,face.getOffsetY()*0.5,face.getOffsetZ()*0.5);
             Walk.face(ctx.c,aim);
-            var hit=new BlockHitResult(aim,Direction.UP,floor,false);
-            ctx.c.interactionManager.interactBlock(p,Hand.MAIN_HAND,hit);
+            var hit=new BlockHitResult(aim,face,anchor,false);
+            var result=ctx.c.interactionManager.interactBlock(p,Hand.MAIN_HAND,hit);
+            if(!result.isAccepted()) return null;
             p.swingHand(Hand.MAIN_HAND);
-            ctx.waitUntil=ctx.ticks+8;
-            return true;
+            ctx.waitUntil=ctx.ticks+6;
+            return placeAt;
         }
 
         public Status tick(SkillContext ctx) {
