@@ -898,7 +898,7 @@ final class Skills {
             } else if("death_loot".equals(target)) {
                 goalPos=ctx.deathPos;
             } else if("farm".equals(target)) {
-                goalPos=ctx.farm;
+                goalPos=ctx.farm!=null?ctx.farm:(ctx.playerMemory!=null?ctx.playerMemory.rememberedFarm(ctx.c):null);
             } else if("bed".equals(target)) {
                 goalPos=ctx.bed!=null?ctx.bed:(ctx.playerMemory!=null?ctx.playerMemory.rememberedBed(ctx.c):null);
             } else if("camp".equals(target) || "shelter".equals(target)) {
@@ -989,7 +989,8 @@ final class Skills {
             if(isSatisfied(ctx)) return Status.SUCCEEDED;
             boolean expedition="explore".equals(target) || "north".equals(target) || "south".equals(target) ||
                 "east".equals(target) || "west".equals(target);
-            int maxTicks=expedition?700:300;
+            boolean longTravel=expedition || "farm".equals(target) || "bed".equals(target);
+            int maxTicks=longTravel?700:300;
             if(++moveTicks>maxTicks) return Status.SUCCEEDED;
             // While scouting for food, yield once we've moved >=10m and a reachable live edible animal comes into view!
             if(foodScouting && moveTicks>=20 && moveTicks%10==0 && startPos!=null &&
@@ -1010,12 +1011,16 @@ final class Skills {
             var p=ctx.c.player;
             boolean inWater=p.isTouchingWater() || !ctx.c.world.getFluidState(p.getBlockPos().down()).isEmpty();
             if(inWater) {
-                if(moveTicks%25==0) {
+                boolean fixedDest="farm".equals(target) || "bed".equals(target) || "camp".equals(target) || "death_loot".equals(target);
+                BlockPos swimTarget=goalPos;
+                if(!fixedDest && moveTicks%25==0) {
                     var shore=scanNearestLand(ctx.c.world,p.getBlockPos());
-                    if(shore!=null) { goalPos=shore; heading=Vec3d.ofBottomCenter(shore).subtract(p.getPos()).normalize(); }
+                    if(shore!=null) { goalPos=shore; heading=Vec3d.ofBottomCenter(shore).subtract(p.getPos()).normalize(); swimTarget=shore; }
+                } else if(fixedDest && swimTarget==null) {
+                    swimTarget=scanNearestLand(ctx.c.world,p.getBlockPos());
                 }
-                Vec3d steer=goalPos!=null?Vec3d.ofBottomCenter(goalPos):p.getPos().add(heading.x*20,0,heading.z*20);
-                ctx.label("Swimming toward "+(goalPos!=null?"shore ("+Math.round(p.getPos().distanceTo(steer))+"m)":target));
+                Vec3d steer=swimTarget!=null?Vec3d.ofBottomCenter(swimTarget):p.getPos().add(heading.x*20,0,heading.z*20);
+                ctx.label("Swimming toward "+(fixedDest?target+" ("+Math.round(p.getPos().distanceTo(steer))+"m)":(swimTarget!=null?"shore ("+Math.round(p.getPos().distanceTo(steer))+"m)":target)));
                 Walk.moveToward(ctx.c,steer,true);
                 ctx.c.options.jumpKey.setPressed(true);
                 return Status.RUNNING;

@@ -854,7 +854,7 @@ final class BrainTestExperience {
             assert "".equals(reloadedDusk.progress.commitment.pauseReason)
                 && "Fenced Wheat Garden Base".equals(reloadedDusk.progress.commitment.resumedProject)
                 && !String.valueOf(dawnCtx.get("goal")).toLowerCase(Locale.ROOT).contains("before nightfall")
-                && String.valueOf(dawnRep.get("commitment")).contains("resumedAtDawn=Fenced Wheat Garden Base")
+                && String.valueOf(dawnRep.get("commitment")).contains("resumedProject=Fenced Wheat Garden Base")
                 : "At dawn, dusk pause must resume Fenced Wheat Garden Base and revalidate stale nightfall goal";
 
             // 20. Bounded rolling episode summaries (<=12), relevance recall, and conflicting stale summary loses to live state!
@@ -883,6 +883,99 @@ final class BrainTestExperience {
                 && "".equals(reloadedNotes.progress.commitment.pauseReason)
                 && liveRep.get("commitment").toString().contains("mine:descend")
                 : "Conflicting stale summary must never override live commitment";
+
+            // 21. Codex 11:11 nested pauses & resume-once invariant + move:farm mid-journey travel progress:
+            // Sequence: night bed temporarily unavailable -> food 0 -> 1 snack (<12) -> restart -> dawn (<12) -> replenish (>=12) -> resume ONCE!
+            var nestedBook=new ExperienceBook();
+            var sitePt=new ExperienceBook.Point("minecraft:overworld",120,70,-90);
+            // Step 1: Night with bed temporarily unavailable (only build:work, gather:stone, rest) -> paused dusk_safety, never advertise build:work!
+            var n1Avail=new ArrayList<>(List.of("build:work","gather:stone","rest"));
+            var n1Adv=new ProjectAdvisor(nestedBook,new ProjectAdvisor.Situation(sitePt,56,20,18,2,2,1,true,true,10,0,false,false),n1Avail);
+            n1Adv.duskSafety(false,"",-1);
+            n1Adv.syncCommitment("night","Fenced Wheat Garden Base");
+            var n1Rep=n1Adv.plan("rxdr",false);
+            assert "Fenced Wheat Garden Base".equals(nestedBook.progress.commitment.pausedProject)
+                && "dusk_safety".equals(nestedBook.progress.commitment.pauseReason)
+                && "".equals(nestedBook.progress.commitment.resumedProject)
+                && !nestedBook.progress.commitment.nextAction.startsWith("build:")
+                && !n1Avail.contains("build:work")
+                : "Night pause must suppress build:work even when bed temporarily unavailable: "+n1Rep.get("commitment")+" avail="+n1Avail;
+            // Step 2: Still night + food drops to 0 -> nested pause dusk_safety+food_recovery, move:bed survives food_recovery!
+            nestedBook.progress.syncObjective("food_recovery","Secure safe food reserve","edibleNutrition>=12 without intervening death",
+                0,12,0,10,0,56,List.of("farm","hunt","explore"),"",List.of());
+            var n2Avail=new ArrayList<>(List.of("build:work","move:bed","move:farm","move:explore"));
+            var n2Adv=new ProjectAdvisor(nestedBook,new ProjectAdvisor.Situation(sitePt,56,20,10,0,2,1,true,true,10,0,false,false),n2Avail);
+            n2Adv.duskSafety(true,"22, 74, -22",120);
+            n2Adv.applyObjective();
+            n2Adv.syncCommitment("night","Fenced Wheat Garden Base");
+            n2Adv.plan("rxdr",false);
+            assert n2Avail.contains("move:bed") && !n2Avail.contains("build:work")
+                && "dusk_safety+food_recovery".equals(nestedBook.progress.commitment.pauseReason)
+                && "dawn_or_slept && edibleNutrition>=12".equals(nestedBook.progress.commitment.resumeCondition)
+                && "".equals(nestedBook.progress.commitment.resumedProject)
+                && !"build:work".equals(nestedBook.progress.commitment.nextAction)
+                : "Nested night+food pause must preserve move:bed, suppress build:work, and clear resumedProject: "+n2Avail;
+            // Step 3: Still night, obtains 1 small snack (meals=1, edibleNutrition=4 < 12) -> STILL nested pause (no early food clear)!
+            nestedBook.progress.syncObjective("food_recovery","Secure safe food reserve","edibleNutrition>=12 without intervening death",
+                4,12,0,14,0,56,List.of("farm","hunt","explore"),"",List.of());
+            var n3Avail=new ArrayList<>(List.of("build:work","move:farm","move:explore","rest"));
+            var n3Adv=new ProjectAdvisor(nestedBook,new ProjectAdvisor.Situation(sitePt,56,20,14,1,2,1,true,true,10,0,false,false),n3Avail);
+            n3Adv.duskSafety(false,"",-1);
+            n3Adv.applyObjective();
+            n3Adv.syncCommitment("night","Fenced Wheat Garden Base");
+            n3Adv.plan("rxdr",false);
+            assert "dusk_safety+food_recovery".equals(nestedBook.progress.commitment.pauseReason)
+                && "".equals(nestedBook.progress.commitment.resumedProject)
+                && !n3Avail.contains("build:work")
+                : "1 snack (<12) at night must keep BOTH dusk_safety and food_recovery active and suppress build:work";
+            // Persist across restart before dawn!
+            nestedBook.save(file);
+            var reloadedNested=ExperienceBook.load(file);
+            assert "dusk_safety+food_recovery".equals(reloadedNested.progress.commitment.pauseReason)
+                && "Fenced Wheat Garden Base".equals(reloadedNested.progress.commitment.pausedProject)
+                && "".equals(reloadedNested.progress.commitment.resumedProject);
+            // Step 4: Dawn arrives, STILL carrying only 1 snack (edibleNutrition=4 < 12) -> dusk clears, food_recovery STILL pauses build!
+            var n4Avail=new ArrayList<>(List.of("build:work","move:farm","hunt:cow","move:explore"));
+            var n4Adv=new ProjectAdvisor(reloadedNested,new ProjectAdvisor.Situation(sitePt,57,20,14,1,2,1,true,false,10,0,false,false),n4Avail);
+            n4Adv.duskSafety(true,"22, 74, -22",120);
+            n4Adv.applyObjective();
+            n4Adv.syncCommitment("day","Fenced Wheat Garden Base");
+            var n4Rep=n4Adv.plan("rxdr",false);
+            assert "food_recovery".equals(reloadedNested.progress.commitment.pauseReason)
+                && "edibleNutrition>=12".equals(reloadedNested.progress.commitment.resumeCondition)
+                && "Fenced Wheat Garden Base".equals(reloadedNested.progress.commitment.pausedProject)
+                && "".equals(reloadedNested.progress.commitment.resumedProject)
+                && !n4Avail.contains("build:work")
+                && !reloadedNested.progress.commitment.nextAction.startsWith("build:")
+                : "At dawn with edibleNutrition=4 (<12), build must stay paused without resumedProject: "+n4Rep.get("commitment");
+            // Step 5: move:farm closes distance mid-journey (195m -> 150m -> 105m) without falsely banning "farm"!
+            reloadedNested.progress.recordObjectiveAttempt("move:farm",true,4,0,14,"",0,57,List.of("farm","hunt","explore"),false,64,45,150);
+            reloadedNested.progress.recordObjectiveAttempt("move:farm",true,4,0,14,"",0,57,List.of("farm","hunt","explore"),false,64,45,105);
+            assert !reloadedNested.progress.activeObjective.failedApproaches.contains("farm")
+                && reloadedNested.progress.activeObjective.approachFailures==0
+                : "Closing distance via move:farm must NOT ban farm mid-journey";
+            // Step 6: Replenish food to >=12 -> food_recovery completes -> ALL blockers cleared -> resume ONCE!
+            reloadedNested.progress.syncObjective("food_recovery","Secure safe food reserve","edibleNutrition>=12 without intervening death",
+                14,12,0,20,0,57,List.of(),"",List.of());
+            assert reloadedNested.progress.activeObjective==null : "food_recovery must complete at edibleNutrition=14";
+            var n5Avail=new ArrayList<>(List.of("build:work","move:explore"));
+            var n5Adv=new ProjectAdvisor(reloadedNested,new ProjectAdvisor.Situation(sitePt,57,20,20,3,2,1,true,false,10,0,false,false),n5Avail);
+            n5Adv.duskSafety(true,"22, 74, -22",120);
+            n5Adv.syncCommitment("day","Fenced Wheat Garden Base");
+            var n5Rep=n5Adv.plan("rxdr",false);
+            assert "".equals(reloadedNested.progress.commitment.pausedProject)
+                && "".equals(reloadedNested.progress.commitment.pauseReason)
+                && "Fenced Wheat Garden Base".equals(reloadedNested.progress.commitment.resumedProject)
+                && n5Avail.contains("build:work")
+                && String.valueOf(n5Rep.get("commitment")).contains("resumedProject=Fenced Wheat Garden Base")
+                : "Once both dawn and edibleNutrition>=12 are met, project must resume cleanly: "+n5Rep.get("commitment");
+            // Step 7: Next daytime turn -> one-shot resume marker clears (resumes ONCE, never lingers into future turns!)
+            var n6Avail=new ArrayList<>(List.of("build:work","move:explore"));
+            var n6Adv=new ProjectAdvisor(reloadedNested,new ProjectAdvisor.Situation(sitePt,57,20,20,3,2,1,true,false,10,0,false,false),n6Avail);
+            n6Adv.syncCommitment("day","Fenced Wheat Garden Base");
+            n6Adv.plan("rxdr",false);
+            assert "".equals(reloadedNested.progress.commitment.resumedProject)
+                : "resumedProject must trigger ONCE and clear on subsequent normal turns";
             System.out.println("Closed-loop objective, respawn guard, and strategy-switch tests passed");
         } finally {
             Files.deleteIfExists(file);

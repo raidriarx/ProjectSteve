@@ -22,6 +22,7 @@ final class ProjectProgress {
         int lastRawSupply;
         int consumedMeals;
         int bestDepthY=Integer.MAX_VALUE;
+        int bestFarmDist=Integer.MAX_VALUE;
         int targetMetric=1;
         int deathsAtStart;
         String lastOutcome="";
@@ -51,6 +52,7 @@ final class ProjectProgress {
         String nextAction="";
         String pausedProject="";
         String pauseReason="";
+        List<String> pauseReasons=new ArrayList<>();
         String resumeCondition="";
         String resumedProject="";
         String phaseAtSet="day";
@@ -61,6 +63,13 @@ final class ProjectProgress {
             if(nextAction==null) nextAction="";
             if(pausedProject==null) pausedProject="";
             if(pauseReason==null) pauseReason="";
+            if(pauseReasons==null) pauseReasons=new ArrayList<>();
+            if(pauseReasons.isEmpty() && !pauseReason.isBlank()) {
+                for(String part:pauseReason.split("\\+")) {
+                    String s=part.strip();
+                    if(!s.isEmpty() && !pauseReasons.contains(s)) pauseReasons.add(s);
+                }
+            }
             if(resumeCondition==null) resumeCondition="";
             if(resumedProject==null) resumedProject="";
             if(phaseAtSet==null) phaseAtSet="day";
@@ -76,61 +85,74 @@ final class ProjectProgress {
     int attempts;
     String lastSite="";
 
-    /** Synchronizes the single shared Fast/Ponder live commitment across dusk/dawn phase transitions & survival interrupts. */
+    /** Synchronizes the single shared Fast/Ponder live commitment across dusk/dawn phase transitions & nested survival interrupts. */
     void syncCommitment(String phase,long day,String currentProject,String liveObjective,String exactNext,
                         boolean nightInterrupt,String nightAction,boolean foodInterrupt) {
+        syncCommitment(phase,day,currentProject,liveObjective,exactNext,nightInterrupt,nightAction,foodInterrupt,false);
+    }
+
+    void syncCommitment(String phase,long day,String currentProject,String liveObjective,String exactNext,
+                        boolean nightInterrupt,String nightAction,boolean foodInterrupt,boolean slept) {
         if(commitment==null) commitment=new LiveCommitment();
         commitment.ensureStrings();
         String curPhase=(phase==null || phase.isBlank())?"day":phase.toLowerCase(Locale.ROOT);
+        boolean isNightPhase="sunset".equals(curPhase) || "night".equals(curPhase);
         String proj=currentProject==null?"":currentProject.strip();
         String objLabel=(liveObjective==null || liveObjective.isBlank())?proj:liveObjective.strip();
         String next=exactNext==null?"":exactNext.strip();
 
-        // 1. Dawn / phase-change revalidation: when dusk_safety pause finishes at dawn, resume the paused project cleanly!
-        if(!nightInterrupt && "dusk_safety".equals(commitment.pauseReason)) {
-            commitment.resumedProject=commitment.pausedProject;
-            commitment.pausedProject="";
-            commitment.pauseReason="";
-            commitment.resumeCondition="";
-        }
-        // Clear food_recovery pause once safe meals are restored!
-        if(!foodInterrupt && "food_recovery".equals(commitment.pauseReason)) {
-            commitment.resumedProject=commitment.pausedProject;
-            commitment.pausedProject="";
-            commitment.pauseReason="";
-            commitment.resumeCondition="";
-        }
+        boolean wasPaused=!commitment.pausedProject.isEmpty() || !commitment.pauseReasons.isEmpty();
+        boolean hadNightPause=commitment.pauseReasons.contains("dusk_safety");
+        // Night pause stays active throughout sunset/night until actual daylight (!isNightPhase) OR confirmed sleep,
+        // even if a bed/shelter action is temporarily unavailable on one tick!
+        boolean nightStillActive=nightInterrupt || (hadNightPause && isNightPhase && !slept);
+        // Food pause tracks the exact food_recovery invariant (edibleNutrition>=12), NOT meals==0!
+        boolean foodStillActive=foodInterrupt;
 
-        // 2. Active dusk/night safety interruption overrides daytime work and remembers what was paused + resume trigger.
-        if(nightInterrupt) {
-            if(commitment.pausedProject.isEmpty() && !proj.isEmpty() && !proj.toLowerCase(Locale.ROOT).contains("sleep")) {
+        var activeBlockers=new ArrayList<String>();
+        if(nightStillActive) activeBlockers.add("dusk_safety");
+        if(foodStillActive) activeBlockers.add("food_recovery");
+
+        if(!activeBlockers.isEmpty()) {
+            // Capture the interrupted non-survival project once and NEVER clobber it on nested pauses.
+            String projLower=proj.toLowerCase(Locale.ROOT);
+            if(commitment.pausedProject.isEmpty() && !proj.isEmpty() &&
+               !projLower.contains("sleep") && !projLower.contains("night") && !projLower.contains("food")) {
                 commitment.pausedProject=proj;
             }
-            commitment.objective="Return to bed or safe refuge for the night";
-            commitment.nextAction=(nightAction!=null && !nightAction.isBlank())?nightAction:next;
-            commitment.pauseReason="dusk_safety";
-            commitment.resumeCondition="dawn_or_slept";
+            // Invariant: NEVER simultaneously paused and resumed!
             commitment.resumedProject="";
-            commitment.phaseAtSet=curPhase;
-            commitment.updatedDay=day;
-            return;
-        }
-
-        // 3. Active food_recovery (0 meals) pauses discretionary build/mining projects until reserve >= 12.
-        if(foodInterrupt) {
-            if(commitment.pausedProject.isEmpty() && !proj.isEmpty() && !proj.toLowerCase(Locale.ROOT).contains("food")) {
-                commitment.pausedProject=proj;
+            commitment.pauseReasons=activeBlockers;
+            commitment.pauseReason=String.join("+",activeBlockers);
+            var conds=new ArrayList<String>();
+            if(nightStillActive) conds.add("dawn_or_slept");
+            if(foodStillActive) conds.add("edibleNutrition>=12");
+            commitment.resumeCondition=String.join(" && ",conds);
+            if(nightStillActive) {
+                commitment.objective="Return to bed or safe refuge for the night";
+                String chosen=(nightAction!=null && !nightAction.isBlank())?nightAction:next;
+                commitment.nextAction=chosen.startsWith("build:")?"":chosen;
+            } else {
+                commitment.objective=objLabel.isEmpty()?"Secure safe food reserve":objLabel;
+                commitment.nextAction=next.startsWith("build:")?"":next;
             }
-            commitment.objective=objLabel.isEmpty()?"Secure safe food reserve":objLabel;
-            commitment.nextAction=next;
-            commitment.pauseReason="food_recovery";
-            commitment.resumeCondition="edibleNutrition>=12";
             commitment.phaseAtSet=curPhase;
             commitment.updatedDay=day;
             return;
         }
 
-        // 4. Normal daytime commitment: live objective (or resumed paused project) + exact feasible next action.
+        // ALL blocking conditions cleared -> resume the paused project ONCE!
+        if(wasPaused) {
+            commitment.resumedProject=commitment.pausedProject;
+            commitment.pausedProject="";
+            commitment.pauseReasons.clear();
+            commitment.pauseReason="";
+            commitment.resumeCondition="";
+        } else {
+            // Already resumed on a prior turn — clear one-shot resume marker so it only triggers once.
+            commitment.resumedProject="";
+        }
+
         String activeTitle=!objLabel.isEmpty()?objLabel:(!commitment.resumedProject.isEmpty()?commitment.resumedProject:proj);
         commitment.objective=activeTitle;
         commitment.nextAction=next;
@@ -148,7 +170,7 @@ final class ProjectProgress {
         if(!commitment.pausedProject.isEmpty()) out.put("pausedProject",commitment.pausedProject);
         if(!commitment.pauseReason.isEmpty()) out.put("pauseReason",commitment.pauseReason);
         if(!commitment.resumeCondition.isEmpty()) out.put("resumeCondition",commitment.resumeCondition);
-        if(!commitment.resumedProject.isEmpty()) out.put("resumedAtDawn",commitment.resumedProject);
+        if(!commitment.resumedProject.isEmpty() && commitment.pausedProject.isEmpty()) out.put("resumedProject",commitment.resumedProject);
         report.put("commitment",out);
     }
 
@@ -207,6 +229,7 @@ final class ProjectProgress {
                 activeObjective.deathsAtStart=totalDeaths;
                 activeObjective.consumedMeals=0;
                 activeObjective.bestDepthY=Integer.MAX_VALUE;
+                activeObjective.bestFarmDist=Integer.MAX_VALUE;
                 activeObjective.lastVerifiedMetric=Math.min(activeObjective.lastVerifiedMetric,currentMetric);
                 activeObjective.lastLiveMetric=currentMetric;
                 activeObjective.lastRawSupply=rawSupply;
@@ -367,12 +390,18 @@ final class ProjectProgress {
 
     void recordObjectiveAttempt(String action,boolean succeeded,int newMetric,int rawSupply,int foodLevel,
                                 String failureReason,int totalDeaths,long day,List<String> viableApproaches,boolean goalSatisfied,int currentY,long movedHorizontal) {
+        recordObjectiveAttempt(action,succeeded,newMetric,rawSupply,foodLevel,failureReason,totalDeaths,day,viableApproaches,goalSatisfied,currentY,movedHorizontal,Integer.MAX_VALUE);
+    }
+
+    void recordObjectiveAttempt(String action,boolean succeeded,int newMetric,int rawSupply,int foodLevel,
+                                String failureReason,int totalDeaths,long day,List<String> viableApproaches,boolean goalSatisfied,int currentY,long movedHorizontal,int farmDist) {
         if(activeObjective==null) return;
         activeObjective.ensureLists();
         if(totalDeaths>activeObjective.deathsAtStart) {
             activeObjective.deathsAtStart=totalDeaths;
             activeObjective.consumedMeals=0;
             activeObjective.bestDepthY=Integer.MAX_VALUE;
+            activeObjective.bestFarmDist=Integer.MAX_VALUE;
             activeObjective.lastVerifiedMetric=Math.min(activeObjective.lastVerifiedMetric,newMetric);
             activeObjective.lastLiveMetric=newMetric;
             activeObjective.lastRawSupply=rawSupply;
@@ -438,6 +467,25 @@ final class ProjectProgress {
             activeObjective.lastOutcome=action+" reached new hunting ground ("+movedHorizontal+"m)";
             pickViableApproach(activeObjective,viableApproaches==null?List.of():viableApproaches);
             return;
+        }
+        // Multi-leg travel toward a distant remembered farm counts as real intermediate progress while closing distance!
+        // Never ban "farm" mid-journey when move:farm reduced distance by >=10m, and never falsely complete food_recovery!
+        if(succeeded && "move:farm".equals(action)) {
+            int prevDist=activeObjective.bestFarmDist<=0?Integer.MAX_VALUE:activeObjective.bestFarmDist;
+            boolean closedKnown=farmDist>=0 && farmDist<Integer.MAX_VALUE && (prevDist==Integer.MAX_VALUE || farmDist<=prevDist-10);
+            boolean movedToward=farmDist==Integer.MAX_VALUE && movedHorizontal>=12;
+            if(closedKnown || movedToward) {
+                if(farmDist>=0 && farmDist<Integer.MAX_VALUE) activeObjective.bestFarmDist=farmDist;
+                activeObjective.lastLiveMetric=newMetric;
+                activeObjective.lastRawSupply=rawSupply;
+                activeObjective.lastFoodLevel=foodLevel;
+                activeObjective.approachFailures=0;
+                activeObjective.lastFailureReason="";
+                activeObjective.lastOutcome=farmDist>=0 && farmDist<Integer.MAX_VALUE
+                    ?"move:farm closed distance to farm ("+farmDist+"m remaining)"
+                    :"move:farm advanced "+movedHorizontal+"m toward farm";
+                return;
+            }
         }
         // Sustained safe underground descent toward ore layers (at least 4 blocks deeper than previous best without fluid failure)
         // counts as real expedition progress — never penalize safe depth progress as no_verified_progress, and never falsely complete!

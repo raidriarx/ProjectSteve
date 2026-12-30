@@ -222,9 +222,11 @@ final class SkillRunner {
                 }
             }
 
-            // 10. Emergency quick shelter ONLY at night/sunset if no custom home build is already underway
-            if(sky && nightOrSunset && !isCoolingDown("shelter") && ctx.count(Items.COBBLESTONE)>=16 && !ctx.hasLocalShelter() &&
-               (ctx.mindset==null || ctx.mindset.activeBuild==null)) choices.add("shelter");
+            // 10. Emergency quick shelter ONLY at night/sunset if no nearby home build is underway
+            boolean nearActiveBuild=p!=null && ctx.mindset!=null && ctx.mindset.activeBuild!=null &&
+                p.getBlockPos().getSquaredDistance(ctx.mindset.activeBuild.anchorX,ctx.mindset.activeBuild.anchorY,ctx.mindset.activeBuild.anchorZ)<=48*48;
+            if(sky && nightOrSunset && !isCoolingDown("shelter") && ctx.count(Items.COBBLESTONE)>=16 && !ctx.hasLocalShelter() && !nearActiveBuild)
+                choices.add("shelter");
         }
 
         // 11. Grounded movement & rest (only offer move:land when ACTUALLY in water or perched on leaves — never on dry hillsides!)
@@ -241,8 +243,9 @@ final class SkillRunner {
             ctx.hasFurnaceWithin(18) || ctx.hasChestWithin(18) || ctx.hasWorkbenchWithin(18)
         );
         if(ctx.campDistance()>16 && campVerticallyReachable && (!atActiveHomestead || (p!=null && p.getHealth()<=9f))) choices.add("move:camp");
-        if(nearSurfaceSky && ctx.farm!=null && p!=null && p.getBlockPos().getSquaredDistance(ctx.farm)>36*36 &&
-           p.getBlockPos().getSquaredDistance(ctx.farm)<=420*420) choices.add("move:farm");
+        var knownFarm=ctx.farm!=null?ctx.farm:(playerMemory!=null?playerMemory.rememberedFarm(ctx.c):null);
+        if(nearSurfaceSky && knownFarm!=null && p!=null && p.getBlockPos().getSquaredDistance(knownFarm)>36*36 &&
+           p.getBlockPos().getSquaredDistance(knownFarm)<=420*420) choices.add("move:farm");
         boolean safeToExplore=!nightOrSunset || (p!=null && Combat.totalArmorScore(p)>=8);
         if(nearSurfaceSky && safeToExplore) {
             choices.add("move:explore");

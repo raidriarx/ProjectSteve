@@ -81,7 +81,7 @@ final class ProjectAdvisor {
         } else if(allowed.contains("rest")) {
             nightSafetyAction="rest";
         }
-        nightInterruptActive=!nightSafetyAction.isEmpty();
+        nightInterruptActive=!nightSafetyAction.isEmpty() || (book.progress.commitment!=null && book.progress.commitment.pauseReasons!=null && book.progress.commitment.pauseReasons.contains("dusk_safety"));
         if(nightInterruptActive) {
             // Suppress unrelated build/stone/log detours at dusk/night while preserving safety, emergency food/bed crafting & failover!
             var keep=new HashSet<String>(List.of("interact:bed","move:bed","shelter","move:camp","move:land",
@@ -99,19 +99,52 @@ final class ProjectAdvisor {
             }
             if(allowed.stream().anyMatch(a->keep.contains(a) && !Set.of("rest","ponder","continue").contains(a))) {
                 allowed.removeIf(a->!keep.contains(a));
+            } else {
+                // Even if bed/shelter is temporarily unavailable at night, NEVER advertise build:work/build:scout while night-paused!
+                allowed.removeIf(a->a.startsWith("build:"));
             }
         }
     }
 
     void syncCommitment(String phase,String currentProject) {
+        syncCommitment(phase,currentProject,false);
+    }
+
+    void syncCommitment(String phase,String currentProject,boolean slept) {
         var obj=book.progress.activeObjective;
         String liveObj=obj!=null?obj.label:"";
+        // Single source of truth: food pause matches the exact food_recovery objective (edibleNutrition<12), NOT meals==0!
+        boolean foodInterrupt=obj!=null && "food_recovery".equals(obj.id);
+        boolean isNight="sunset".equalsIgnoreCase(phase) || "night".equalsIgnoreCase(phase);
+        boolean willPause=nightInterruptActive || foodInterrupt ||
+            (book.progress.commitment!=null && book.progress.commitment.pauseReasons!=null &&
+             book.progress.commitment.pauseReasons.contains("dusk_safety") && isNight && !slept);
+        if(willPause && allowed.stream().anyMatch(a->!a.startsWith("build:"))) {
+            allowed.removeIf(a->a.startsWith("build:"));
+            options.keySet().removeIf(a->a.startsWith("build:"));
+        }
         String exactNext="";
-        if(obj!=null && !obj.nextAction.isEmpty() && allowed.contains(obj.nextAction)) exactNext=obj.nextAction;
-        else if(!nightSafetyAction.isEmpty() && allowed.contains(nightSafetyAction)) exactNext=nightSafetyAction;
-        else if(!allowed.isEmpty()) exactNext=allowed.getFirst();
-        boolean foodInterrupt=obj!=null && "food_recovery".equals(obj.id) && s.meals==0;
-        book.progress.syncCommitment(phase,s.day,currentProject,liveObj,exactNext,nightInterruptActive,nightSafetyAction,foodInterrupt);
+        if(!nightSafetyAction.isEmpty() && allowed.contains(nightSafetyAction) && !(willPause && nightSafetyAction.startsWith("build:"))) {
+            exactNext=nightSafetyAction;
+        } else if(obj!=null && !obj.nextAction.isEmpty() && allowed.contains(obj.nextAction) && !(willPause && obj.nextAction.startsWith("build:"))) {
+            exactNext=obj.nextAction;
+        } else {
+            // Pick highest-scoring real feasible option (skipping build:* when paused, and skipping idle continue/ponder/rest if real work exists).
+            var bestOpt=options.values().stream()
+                .filter(st->allowed.contains(st.action) && st.score>0 &&
+                    !(willPause && st.action.startsWith("build:")) &&
+                    !Set.of("continue","ponder","rest").contains(st.action))
+                .max(Comparator.comparingInt(st->st.score)).orElse(null);
+            if(bestOpt!=null) {
+                exactNext=bestOpt.action;
+            } else {
+                exactNext=allowed.stream()
+                    .filter(a->!(willPause && a.startsWith("build:")) && !Set.of("continue","ponder","rest").contains(a))
+                    .findFirst()
+                    .orElse(allowed.stream().filter(a->!(willPause && a.startsWith("build:"))).findFirst().orElse(""));
+            }
+        }
+        book.progress.syncCommitment(phase,s.day,currentProject,liveObj,exactNext,nightInterruptActive,nightSafetyAction,foodInterrupt,slept);
         book.progress.describeCommitment(report);
     }
 
@@ -188,22 +221,29 @@ final class ProjectAdvisor {
         boolean pauseHunting=hasExactPrereq && !obj.nextAction.startsWith("hunt:") &&
             ("food_recovery".equals(obj.id) || "bed_setup".equals(obj.id));
         if(hasExactPrereq) offer(obj.nextAction,115,"next step for "+obj.label);
-        // Persist survival focus across respawns: when food_recovery is active with 0 safe meals (even at respawn hunger 20!),
-        // temporarily defer unrelated discretionary build/plank/log work while preserving safety, dependencies, social & failover.
-        if("food_recovery".equals(obj.id) && s.meals==0) {
-            var keep=new HashSet<String>(List.of("move:land","escape","mine:surface","interact:bed","move:camp",
-                "rest","ponder","continue","visit","invite","store:withdraw","smelt:collect","farm:harvest",
-                "farm:grow","farm:plant","farm:till","farm:seeds","move:farm","craft:bone_meal","craft:bread",
-                "move:explore","move:north","move:east","move:south","move:west"));
-            if(!obj.nextAction.isEmpty()) keep.add(obj.nextAction);
-            keep.addAll(obj.prerequisiteActions);
-            for(String a:allowed) {
-                if(a.startsWith("hunt:") || (a.startsWith("smelt:") && !a.endsWith("_log") && !a.equals("smelt:sand") && !a.equals("smelt:cobblestone")))
-                    keep.add(a);
+        // Persist survival focus across respawns & low-nutrition food recovery:
+        // Always defer discretionary build:work/build:scout whenever food_recovery is active (edibleNutrition<12),
+        // even when carrying 1 small snack (meals==1)! And at 0 meals, defer all unrelated gathering/crafting too,
+        // while preserving night-safety (move:bed, interact:bed, shelter), dependencies, farming, social & failover!
+        if("food_recovery".equals(obj.id)) {
+            if(allowed.stream().anyMatch(a->!a.startsWith("build:") && !Set.of("rest","ponder","continue").contains(a))) {
+                allowed.removeIf(a->a.startsWith("build:"));
             }
-            boolean hasSurvivalOption=allowed.stream().anyMatch(a->keep.contains(a) && !Set.of("rest","ponder","continue").contains(a));
-            if(hasSurvivalOption) {
-                allowed.removeIf(a->!keep.contains(a));
+            if(s.meals==0) {
+                var keep=new HashSet<String>(List.of("move:land","escape","mine:surface","interact:bed","move:bed","shelter","move:camp",
+                    "rest","ponder","continue","visit","invite","store:withdraw","smelt:collect","farm:harvest",
+                    "farm:grow","farm:plant","farm:till","farm:seeds","move:farm","craft:bone_meal","craft:bread",
+                    "move:explore","move:north","move:east","move:south","move:west"));
+                if(!obj.nextAction.isEmpty()) keep.add(obj.nextAction);
+                keep.addAll(obj.prerequisiteActions);
+                for(String a:allowed) {
+                    if(a.startsWith("hunt:") || (a.startsWith("smelt:") && !a.endsWith("_log") && !a.equals("smelt:sand") && !a.equals("smelt:cobblestone")))
+                        keep.add(a);
+                }
+                boolean hasSurvivalOption=allowed.stream().anyMatch(a->keep.contains(a) && !Set.of("rest","ponder","continue").contains(a));
+                if(hasSurvivalOption) {
+                    allowed.removeIf(a->!keep.contains(a));
+                }
             }
         }
         for(String a:allowed) {

@@ -161,8 +161,10 @@ final class PlayerMemoryBridge {
             int rawFood=RecipeEngine.countSmeltableFood(c);
             int foodLvl=c.player.getHungerManager().getFoodLevel();
             boolean satisfied=isObjectiveSatisfied(c);
+            BlockPos fPos=rememberedFarm(c);
+            int fDist=fPos!=null?(int)Math.round(Math.sqrt(c.player.getBlockPos().getSquaredDistance(fPos))):Integer.MAX_VALUE;
             book.progress.recordObjectiveAttempt(key,success,lastObjectiveMetric(c),rawFood,foodLvl,reason,
-                book.totalDeaths,day(c),lastViableApproaches,satisfied,c.player.getBlockY(),book.history.lastMovedHorizontal);
+                book.totalDeaths,day(c),lastViableApproaches,satisfied,c.player.getBlockY(),book.history.lastMovedHorizontal,fDist);
             book.save(file);
         } else if(book.crafts.size()>before) {
             book.save(file);
@@ -272,6 +274,17 @@ final class PlayerMemoryBridge {
         var here=point(c,c.player.getBlockPos());
         return book.places.stream()
             .filter(l->"bed".equals(l.type()) && dim.equals(l.at().dimension()) && !book.unstable.contains(l.at()))
+            .min(Comparator.comparingLong(l->here.distance(l.at())))
+            .map(l->new BlockPos(l.at().x(),l.at().y(),l.at().z()))
+            .orElse(null);
+    }
+    /** Returns the nearest remembered farm landmark in the current dimension. */
+    BlockPos rememberedFarm(MinecraftClient c) {
+        if(!ready(c)) return null;
+        String dim=c.world.getRegistryKey().getValue().toString();
+        var here=point(c,c.player.getBlockPos());
+        return book.places.stream()
+            .filter(l->"farm".equals(l.type()) && dim.equals(l.at().dimension()))
             .min(Comparator.comparingLong(l->here.distance(l.at())))
             .map(l->new BlockPos(l.at().x(),l.at().y(),l.at().z()))
             .orElse(null);
