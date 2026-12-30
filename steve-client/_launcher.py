@@ -75,11 +75,14 @@ def prepare_modded_client(client_dir: Path, options: str, include_viewer: bool =
     (client_dir / "options.txt").write_text(options, encoding="utf-8")
     for sub in ("config", "defaultconfigs", "resourcepacks"):
         _ensure_junction(client_dir / sub, MODPACK_CLIENT_SRC / sub)
-    # Sync modpack JARs (skipping stale steve copies; we copy our freshly built Steve + probe JARs below).
+    # Sync modpack JARs (skipping stale steve copies & background FPS throttle mods; we copy our freshly built Steve + probe JARs below).
+    for old_fps in mods_dir.glob("dynamic-fps*.jar"):
+        old_fps.unlink(missing_ok=True)
     src_mods = MODPACK_CLIENT_SRC / "mods"
     if src_mods.is_dir():
         for jar in src_mods.glob("*.jar"):
-            if jar.name.lower().startswith("steve"):
+            low = jar.name.lower()
+            if low.startswith("steve") or low.startswith("dynamic-fps"):
                 continue
             dst = mods_dir / jar.name
             if not dst.exists() or dst.stat().st_size != jar.stat().st_size:
