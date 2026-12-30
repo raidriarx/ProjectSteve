@@ -29,7 +29,7 @@ final class WorldSkills {
         private final String mode;
         private Direction heading=Direction.NORTH;
         private int stepsDone, maxSteps, aimTicks, settleTicks, replans, bestY, staleTicks, startY;
-        private boolean surfaceDigFallback, walledOpenPit;
+        private boolean surfaceDigFallback, walledOpenPit, inlineVein;
         private BlockPos activeBreak, lastStepPos, dryStartTarget;
         private final Deque<BlockPos> veinQueue=new ArrayDeque<>();
         private final Set<BlockPos> veinSeen=new HashSet<>();
@@ -53,7 +53,7 @@ final class WorldSkills {
             return status;
         }
 
-        /** Checks whether a surface shaft start is safely inland (no water or lava within 7 blocks horizontally, dy -3..2). */
+        /** Checks whether a surface shaft start is safely inland (no water/lava within 7m, no protected station within 2m). */
         static boolean isDryInlandStart(SkillContext ctx,BlockPos pos) {
             var w=ctx.c.world;
             if(w==null || pos==null) return false;
@@ -65,6 +65,7 @@ final class WorldSkills {
                         if(!w.isChunkLoaded(q)) continue;
                         var st=w.getBlockState(q);
                         if(!st.getFluidState().isEmpty() || st.isOf(Blocks.LAVA) || st.isOf(Blocks.MAGMA_BLOCK)) return false;
+                        if(Math.abs(dx)<=2 && Math.abs(dz)<=2 && Math.abs(dy)<=1 && SkillContext.isStationBlock(st)) return false;
                     }
                 }
             }
@@ -142,7 +143,7 @@ final class WorldSkills {
 
         public void onStart(SkillContext ctx) {
             stepsDone=0; aimTicks=0; settleTicks=0; replans=0; pickupTicks=0; staleTicks=0;
-            surfaceDigFallback=false; walledOpenPit=false; failReason="";
+            surfaceDigFallback=false; walledOpenPit=false; inlineVein=false; failReason="";
             activeBreak=null; dryStartTarget=null; veinQueue.clear(); veinSeen.clear();
             ctx.nav.clear();
             var p=ctx.c.player;
@@ -300,6 +301,18 @@ final class WorldSkills {
                     if(drops.get(0).distanceTo(p)>0.6) Walk.moveToward(ctx.c,drops.get(0).getPos(),false);
                     return Status.RUNNING;
                 }
+                if(inlineVein) {
+                    // Finished mining an inline ore vein uncovered in our staircase/branch — resume descending!
+                    inlineVein=false;
+                    pickupTicks=0;
+                    activeBreak=null;
+                    veinQueue.clear();
+                    veinSeen.clear();
+                    replans=0;
+                    staleTicks=0;
+                    ctx.nav.clear();
+                    return Status.RUNNING;
+                }
                 return Status.SUCCEEDED;
             }
 
@@ -396,21 +409,45 @@ final class WorldSkills {
                 }
             }
 
-            // "descend" or "branch": stop early if an exposed useful ore vein is right beside us
-            // (universally filters ores whose smelted ingots craft no gear/utility via RecipeManager, and skips coal during descend once >=8 coal).
-            if(stepsDone>=2) {
+            // If we uncovered an exposed ore vein inline during descend/branch, mine the entire vein right here then keep digging!
+            if(inlineVein) {
+                var vStatus=tickVein(ctx);
+                if(vStatus!=Status.RUNNING) {
+                    inlineVein=false;
+                    pickupTicks=0;
+                    activeBreak=null;
+                    veinQueue.clear();
+                    veinSeen.clear();
+                    replans=0;
+                    staleTicks=0;
+                    ctx.nav.clear();
+                }
+                return Status.RUNNING;
+            }
+
+            // "descend" or "branch": mine ONLY genuinely exposed, fluid-safe useful ore veins directly inline!
+            // Never abort descent for buried ore behind solid stone that mine:vein cannot see.
+            if(stepsDone>=1 && activeBreak==null) {
                 int coalHave=ctx.count(Items.COAL)+ctx.count(Items.CHARCOAL);
-                var exposedOre=ctx.findNearestBlock(st->{
+                var exposedOre=ctx.findNearestBlockPos((q,st)->{
                     if(!SkillContext.isOre(st) || !ctx.hasSuitableToolFor(st)) return false;
+                    if(!SkillContext.isBlockExposed(w,q) || hasAdjacentFluidHazard(ctx,q)) return false;
                     String kind=SkillContext.classifyResource(st);
                     if(ctx.isResourceSaturated(kind)) return false;
                     if(!RecipeEngine.isUsefulOreResource(ctx.c,kind)) return false;
                     if("descend".equals(mode) && coalHave>=8 && "coal_ore".equals(kind)) return false;
                     return true;
-                },3);
-                if(exposedOre!=null && pos.getSquaredDistance(exposedOre)<=9) {
-                    Journal.say("Mining","Spotted "+SkillContext.classifyResource(w.getBlockState(exposedOre))+" at Y="+exposedOre.getY()+"!");
-                    return finishMine(ctx,Status.SUCCEEDED,"ore_spotted");
+                },4);
+                if(exposedOre!=null && pos.getSquaredDistance(exposedOre)<=16) {
+                    String kind=SkillContext.classifyResource(w.getBlockState(exposedOre));
+                    System.out.println("MINE inline_vein kind="+kind+" at="+exposedOre.toShortString()+" Y="+exposedOre.getY());
+                    Journal.say("Mining","Spotted exposed "+kind+" at Y="+exposedOre.getY()+" — mining the vein!");
+                    inlineVein=true;
+                    veinQueue.clear();
+                    veinSeen.clear();
+                    replans=0;
+                    seedVein(ctx,exposedOre);
+                    return Status.RUNNING;
                 }
             }
             int targetStopY=ctx.bestPickaxeTier()<=2?16:-54;

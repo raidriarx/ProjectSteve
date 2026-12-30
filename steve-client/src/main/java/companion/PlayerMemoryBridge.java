@@ -520,6 +520,14 @@ final class PlayerMemoryBridge {
                 book.progress.activeObjective.failedApproaches.contains("mine_ore");
             if(nextDep!=null && !skipStaleOre && !prereqs.contains(nextDep)) prereqs.add(nextDep);
             if(needsMining) {
+                // Replace a nearly-broken pickaxe BEFORE starting a deep shaft so it never breaks at Y=55!
+                int pickDur=bestPick.map(st->st.isDamageable()?st.getMaxDamage()-st.getDamage():Integer.MAX_VALUE).orElse(0);
+                if(prereqs.isEmpty() && pickDur<40 && missing>0) {
+                    String wornId=bestPick.map(st->id(st.getItem())).orElse("stone_pickaxe");
+                    if(allowed.contains("craft:"+wornId)) prereqs.add("craft:"+wornId);
+                    else if(allowed.contains("craft:stone_pickaxe")) prereqs.add("craft:stone_pickaxe");
+                    else if(allowed.contains("place:crafting_table")) prereqs.add("place:crafting_table");
+                }
                 // Only add underground torch prep & deep mining when the missing ingredient actually comes from mining/ores!
                 int torches=bag.getOrDefault("torch",0);
                 int logsHeld=bag.entrySet().stream().filter(e->index.logs.contains(e.getKey())).mapToInt(Map.Entry::getValue).sum();
