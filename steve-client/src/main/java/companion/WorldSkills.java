@@ -729,10 +729,10 @@ final class WorldSkills {
             // 2. Prefer irrigated ground near home/camp (<=80m) so crops stay loaded & ticking inside simulation-distance=6!
             var camp=ctx.campAnchor();
             if(camp!=null && origin.getSquaredDistance(camp)<=80*80 && w.isChunkLoaded(camp)) {
-                BlockPos nearHome=scanTillableAround(ctx,camp,44);
+                BlockPos nearHome=scanTillableAround(ctx,camp,56);
                 if(nearHome!=null) return nearHome;
             }
-            return scanTillableAround(ctx,origin,44);
+            return scanTillableAround(ctx,origin,60);
         }
 
         private static BlockPos scanTillableAround(SkillContext ctx,BlockPos center,int radius) {

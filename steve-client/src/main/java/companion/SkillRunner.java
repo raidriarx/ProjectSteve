@@ -239,6 +239,8 @@ final class SkillRunner {
             ctx.hasFurnaceWithin(18) || ctx.hasChestWithin(18) || ctx.hasWorkbenchWithin(18)
         );
         if(ctx.campDistance()>16 && campVerticallyReachable && (!atActiveHomestead || (p!=null && p.getHealth()<=9f))) choices.add("move:camp");
+        if(nearSurfaceSky && ctx.farm!=null && p!=null && p.getBlockPos().getSquaredDistance(ctx.farm)>36*36 &&
+           p.getBlockPos().getSquaredDistance(ctx.farm)<=240*240) choices.add("move:farm");
         boolean safeToExplore=!nightOrSunset || (p!=null && Combat.totalArmorScore(p)>=8);
         if(nearSurfaceSky && safeToExplore) {
             choices.add("move:explore");

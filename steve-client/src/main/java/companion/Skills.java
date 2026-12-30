@@ -896,6 +896,8 @@ final class Skills {
                 goalPos=scanNearestLand(ctx.c.world,p);
             } else if("death_loot".equals(target)) {
                 goalPos=ctx.deathPos;
+            } else if("farm".equals(target)) {
+                goalPos=ctx.farm;
             } else if("camp".equals(target) || "shelter".equals(target)) {
                 goalPos=ctx.campAnchor();
             } else if("explore".equals(target)) {

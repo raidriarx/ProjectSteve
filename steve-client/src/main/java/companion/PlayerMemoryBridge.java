@@ -279,6 +279,14 @@ final class PlayerMemoryBridge {
             if(!c.world.isChunkLoaded(pos)) continue;
             if(l.type().equals("home")) {
                 if(here.distance(p)<=12*12 && !ArchitectSkill.verifyShelterIntegrity(c.world,pos)) book.places.remove(l);
+            } else if(l.type().equals("farm")) {
+                // Keep a farm landmark as long as ANY tile in the 5x5 plot still has farmland or growing crops!
+                boolean plotAlive=false;
+                for(int dx=-2;dx<=2 && !plotAlive;dx++) for(int dz=-2;dz<=2 && !plotAlive;dz++) for(int dy=-1;dy<=1 && !plotAlive;dy++) {
+                    var q=pos.add(dx,dy,dz);
+                    if(c.world.isChunkLoaded(q) && matches("farm",c.world.getBlockState(q))) plotAlive=true;
+                }
+                if(!plotAlive) { book.places.remove(l); book.unstable.remove(p); }
             } else if(!matches(l.type(),c.world.getBlockState(pos))) {
                 book.places.remove(l);
                 book.unstable.remove(p);
@@ -469,10 +477,12 @@ final class PlayerMemoryBridge {
             var mealOpt=index.meal(bag,allowed);
             if(mealOpt!=null && !prereqs.contains(mealOpt.action())) prereqs.add(mealOpt.action());
             if(rawFood>0) {
-                if(allowed.contains("place:furnace")) prereqs.add("place:furnace");
-                if(allowed.contains("craft:furnace")) prereqs.add("craft:furnace");
-                if(allowed.contains("place:crafting_table")) prereqs.add("place:crafting_table");
-                if(allowed.contains("craft:crafting_table")) prereqs.add("craft:crafting_table");
+                boolean hasLocalFurnace=skills!=null && skills.ctx.hasLocalFurnace();
+                boolean hasLocalTable=skills!=null && skills.ctx.hasLocalWorkbench();
+                if(!hasLocalFurnace && allowed.contains("place:furnace")) prereqs.add("place:furnace");
+                if(!hasLocalFurnace && bag.getOrDefault("furnace",0)==0 && allowed.contains("craft:furnace")) prereqs.add("craft:furnace");
+                if(!hasLocalTable && allowed.contains("place:crafting_table")) prereqs.add("place:crafting_table");
+                if(!hasLocalTable && bag.getOrDefault("crafting_table",0)==0 && allowed.contains("craft:crafting_table")) prereqs.add("craft:crafting_table");
             }
             // Carried cookable food (rawFood * 5 + safeNutrition >= 12) can already close the gap -> pause hunting and run prerequisites!
             boolean carriedCanCloseGap=rawFood>0 && (safeNutrition+rawFood*5>=12);
@@ -506,8 +516,9 @@ final class PlayerMemoryBridge {
             allowed.stream().filter(a->a.startsWith("craft:") && index.beds.contains(a.substring(6))).findFirst().ifPresent(prereqs::add);
             boolean readyToMakeBed=ownsBed || (bedRoute!=null && bedRoute.woolHeld()>=bedRoute.woolRequired());
             if(readyToMakeBed) {
-                if(allowed.contains("place:crafting_table")) prereqs.add("place:crafting_table");
-                if(allowed.contains("craft:crafting_table")) prereqs.add("craft:crafting_table");
+                boolean hasLocalTable=skills!=null && skills.ctx.hasLocalWorkbench();
+                if(!hasLocalTable && allowed.contains("place:crafting_table")) prereqs.add("place:crafting_table");
+                if(!hasLocalTable && bag.getOrDefault("crafting_table",0)==0 && allowed.contains("craft:crafting_table")) prereqs.add("craft:crafting_table");
             }
             String exactNext=prereqs.isEmpty()?"":prereqs.getFirst();
             var viable=new ArrayList<String>();
@@ -548,8 +559,9 @@ final class PlayerMemoryBridge {
             var prereqs=new ArrayList<String>();
             if(allowed.contains(targetAction)) prereqs.add(targetAction);
             if(missing==0 && goal.table() && !allowed.contains(targetAction)) {
-                if(allowed.contains("place:crafting_table")) prereqs.add("place:crafting_table");
-                else if(allowed.contains("craft:crafting_table")) prereqs.add("craft:crafting_table");
+                boolean hasLocalTable=skills!=null && skills.ctx.hasLocalWorkbench();
+                if(!hasLocalTable && allowed.contains("place:crafting_table")) prereqs.add("place:crafting_table");
+                else if(!hasLocalTable && bag.getOrDefault("crafting_table",0)==0 && allowed.contains("craft:crafting_table")) prereqs.add("craft:crafting_table");
             }
             String nextDep=index.next(goal.output(),bag,allowed);
             boolean skipStaleOre=nextDep!=null && nextDep.startsWith("gather:") && nextDep.endsWith("_ore") &&
