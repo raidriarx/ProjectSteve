@@ -923,12 +923,15 @@ final class WorldSkills {
         static BlockPos findEmptyFarmland(SkillContext ctx) {
             var w=ctx.c.world;
             var origin=ctx.c.player.getBlockPos();
+            // Ownership safeguard: ONLY plant on farmland belonging to Alden's own farm — never village or other players' fields!
             var mainFarm=ctx.mainFarmTarget();
             if(mainFarm!=null && origin.getSquaredDistance(mainFarm)<=96*96 && w.isChunkLoaded(mainFarm)) {
-                BlockPos nearFarm=scanEmptyFarmlandAround(ctx,mainFarm,10);
-                if(nearFarm!=null) return nearFarm;
+                return scanEmptyFarmlandAround(ctx,mainFarm,14);
             }
-            return scanEmptyFarmlandAround(ctx,origin,44);
+            if(ctx.farm!=null && origin.getSquaredDistance(ctx.farm)<=96*96 && w.isChunkLoaded(ctx.farm)) {
+                return scanEmptyFarmlandAround(ctx,ctx.farm,14);
+            }
+            return null;
         }
 
         private static BlockPos scanEmptyFarmlandAround(SkillContext ctx,BlockPos center,int radius) {
@@ -967,14 +970,16 @@ final class WorldSkills {
             return best;
         }
 
-        /** Returns [totalCrops, matureCrops, maxAge] around player and remembered farm (within loaded chunks). */
+        /** Returns [totalCrops, matureCrops, maxAge] strictly for Alden's OWN planted/remembered farm(s) — never counts village/foreign farms! */
         static int[] cropStats(SkillContext ctx,int radius) {
             var w=ctx.c.world;
             if(w==null || ctx.c.player==null) return new int[]{0,0,0};
             var origin=ctx.c.player.getBlockPos();
             var seen=new HashSet<BlockPos>();
-            countCropsAround(w,origin,radius,seen);
-            if(ctx.farm!=null && origin.getSquaredDistance(ctx.farm)<=96*96 && w.isChunkLoaded(ctx.farm))
+            var mainFarm=ctx.mainFarmTarget();
+            if(mainFarm!=null && origin.getSquaredDistance(mainFarm)<=96*96 && w.isChunkLoaded(mainFarm))
+                countCropsAround(w,mainFarm,14,seen);
+            if(ctx.farm!=null && !ctx.farm.equals(mainFarm) && origin.getSquaredDistance(ctx.farm)<=96*96 && w.isChunkLoaded(ctx.farm))
                 countCropsAround(w,ctx.farm,14,seen);
             int mature=0, maxAge=0;
             for(var q:seen) {
@@ -1024,21 +1029,31 @@ final class WorldSkills {
         static BlockPos findImmatureCrop(SkillContext ctx) {
             var w=ctx.c.world;
             var origin=ctx.c.player.getBlockPos();
-            if(ctx.farm!=null && origin.getSquaredDistance(ctx.farm)<=96*96 && w.isChunkLoaded(ctx.farm)) {
-                BlockPos near=scanCropAround(ctx,ctx.farm,14,false);
+            // Ownership safeguard: ONLY tend crops belonging to Alden's own farm — never village/foreign fields!
+            var mainFarm=ctx.mainFarmTarget();
+            if(mainFarm!=null && origin.getSquaredDistance(mainFarm)<=96*96 && w.isChunkLoaded(mainFarm)) {
+                BlockPos near=scanCropAround(ctx,mainFarm,14,false);
                 if(near!=null) return near;
             }
-            return scanCropAround(ctx,origin,44,false);
+            if(ctx.farm!=null && !ctx.farm.equals(mainFarm) && origin.getSquaredDistance(ctx.farm)<=96*96 && w.isChunkLoaded(ctx.farm)) {
+                return scanCropAround(ctx,ctx.farm,14,false);
+            }
+            return null;
         }
 
         static BlockPos findMatureCrop(SkillContext ctx) {
             var w=ctx.c.world;
             var origin=ctx.c.player.getBlockPos();
-            if(ctx.farm!=null && origin.getSquaredDistance(ctx.farm)<=96*96 && w.isChunkLoaded(ctx.farm)) {
-                BlockPos near=scanCropAround(ctx,ctx.farm,14,true);
+            // Ownership safeguard: ONLY harvest crops belonging to Alden's own farm — never village/foreign fields!
+            var mainFarm=ctx.mainFarmTarget();
+            if(mainFarm!=null && origin.getSquaredDistance(mainFarm)<=96*96 && w.isChunkLoaded(mainFarm)) {
+                BlockPos near=scanCropAround(ctx,mainFarm,14,true);
                 if(near!=null) return near;
             }
-            return scanCropAround(ctx,origin,44,true);
+            if(ctx.farm!=null && !ctx.farm.equals(mainFarm) && origin.getSquaredDistance(ctx.farm)<=96*96 && w.isChunkLoaded(ctx.farm)) {
+                return scanCropAround(ctx,ctx.farm,14,true);
+            }
+            return null;
         }
 
         private static boolean matchesCropState(BlockState st,boolean wantMature) {

@@ -147,6 +147,26 @@ final class SkillContext {
                st.isOf(Blocks.SMITHING_TABLE) || st.isIn(BlockTags.BEDS) || isStorageBlock(st);
     }
 
+    private static boolean isProtectedStationBlock(BlockState st) {
+        var b=st.getBlock();
+        return st.isOf(Blocks.CRAFTING_TABLE) || b instanceof net.minecraft.block.AbstractFurnaceBlock ||
+            isStorageBlock(st) || st.isIn(BlockTags.BEDS) || st.isOf(Blocks.COMPOSTER) ||
+            b instanceof net.minecraft.block.AnvilBlock || st.isOf(Blocks.LECTERN) ||
+            st.isOf(Blocks.ENCHANTING_TABLE) || st.isOf(Blocks.BREWING_STAND) ||
+            st.isOf(Blocks.BELL) || b instanceof net.minecraft.block.DoorBlock;
+    }
+
+    private static boolean isStructureMarker(BlockState st) {
+        if(isProtectedStationBlock(st)) return true;
+        var b=st.getBlock();
+        return b instanceof net.minecraft.block.StairsBlock || b instanceof net.minecraft.block.SlabBlock ||
+            b instanceof net.minecraft.block.FenceBlock || b instanceof net.minecraft.block.FenceGateBlock ||
+            b instanceof net.minecraft.block.WallBlock || b instanceof net.minecraft.block.PaneBlock ||
+            st.isIn(BlockTags.PLANKS) || st.isOf(Blocks.GLASS) || st.isOf(Blocks.HAY_BLOCK) ||
+            st.isOf(Blocks.TORCH) || st.isOf(Blocks.WALL_TORCH) || st.isOf(Blocks.LANTERN) ||
+            st.isOf(Blocks.SOUL_LANTERN) || st.isOf(Blocks.BOOKSHELF) || st.isOf(Blocks.COBBLESTONE_WALL);
+    }
+
     boolean isProtected(BlockPos q) {
         if(mindset!=null && mindset.activeBuild!=null && mindset.activeBuild.hasAnchor) {
             var bp=mindset.activeBuild;
@@ -154,11 +174,34 @@ final class SkillContext {
                q.getY()>=bp.anchorY-1 && q.getY()<=bp.anchorY+bp.layers.size() &&
                q.getZ()>=bp.anchorZ-1 && q.getZ()<=bp.anchorZ+bp.depthZ()) return true;
         }
-        return home!=null && q.getSquaredDistance(home)<17 ||
-               table!=null && q.getSquaredDistance(table)<7 ||
-               furnace!=null && q.getSquaredDistance(furnace)<5 ||
-               bed!=null && q.getSquaredDistance(bed)<6 ||
-               chest!=null && q.getSquaredDistance(chest)<5;
+        if(home!=null && q.getSquaredDistance(home)<17 ||
+           table!=null && q.getSquaredDistance(table)<7 ||
+           furnace!=null && q.getSquaredDistance(furnace)<5 ||
+           bed!=null && q.getSquaredDistance(bed)<6 ||
+           chest!=null && q.getSquaredDistance(chest)<5) return true;
+        // Ownership safeguard: never break station floors or village/player/modded structure blocks!
+        if(c!=null && c.world!=null && c.world.isChunkLoaded(q)) {
+            boolean supportsStation=isProtectedStationBlock(c.world.getBlockState(q)) || isProtectedStationBlock(c.world.getBlockState(q.up()));
+            boolean nearMarker=false;
+            if(!supportsStation) {
+                for(int dx=-2;dx<=2 && !nearMarker;dx++) {
+                    for(int dz=-2;dz<=2 && !nearMarker;dz++) {
+                        for(int dy=-1;dy<=2 && !nearMarker;dy++) {
+                            if(dx==0 && dy==0 && dz==0) continue;
+                            var nb=q.add(dx,dy,dz);
+                            if(c.world.isChunkLoaded(nb) && isStructureMarker(c.world.getBlockState(nb))) {
+                                if(Math.abs(dx)<=1 && Math.abs(dz)<=1 && dy>=0 && isProtectedStationBlock(c.world.getBlockState(nb))) {
+                                    supportsStation=true;
+                                }
+                                nearMarker=true;
+                            }
+                        }
+                    }
+                }
+            }
+            if(PastureRules.isForeignStructureProtected(supportsStation,nearMarker,false)) return true;
+        }
+        return false;
     }
 
     // ----------------- Locality-Aware Station Checks -----------------
@@ -214,11 +257,10 @@ final class SkillContext {
     boolean hasLocalChest() { return hasChestWithin(64); }
     boolean hasChestWithin(int radius) {
         loadLandmarks();
+        // Ownership safeguard: ONLY interact with chests placed/owned by this bot — never loot unknown village or player containers!
         if(isLocallyAccessible(chest,radius)) {
             if(!c.world.isChunkLoaded(chest) || isStorageBlock(c.world.getBlockState(chest))) return true;
         }
-        var found=findNearestBlock(SkillContext::isStorageBlock,Math.min(28,radius));
-        if(found!=null && isLocallyAccessible(found,radius)) { chest=found; return true; }
         return false;
     }
 

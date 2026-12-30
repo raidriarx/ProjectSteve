@@ -1460,6 +1460,21 @@ final class BrainTestExperience {
             assert pingAvail.getFirst().equals("move:explore") && pingAvail.indexOf("move:explore")<pingAvail.indexOf("move:farm")
                 && String.valueOf(pingRep.get("foodChoice")).contains("hunted out")
                 : "Recently inspected immature field with no work must yield to outward expedition: "+pingAvail;
+
+            // 33. Codex 20:02 Modpack / Shared-World Ownership Safeguards:
+            // (a) Foreign/village farms must NOT count as owned when ownedFarms is empty or far away; own farm accepted!
+            assert !PastureRules.isOwnedFarmPos(-580,2460,List.of(),14) : "Village farm must not be owned with empty ownedFarms";
+            assert !PastureRules.isOwnedFarmPos(-580,2460,List.of(new int[]{-155,-90}),14) : "Distant village farm must not be owned";
+            assert PastureRules.isOwnedFarmPos(-150,-88,List.of(new int[]{-155,-90}),14) : "Own planted farm within 14m must be owned";
+            // (b) Named, tamed/pet, and penned livestock must ALWAYS be protected from hunting; wild unpenned allowed!
+            assert PastureRules.isProtectedPrey(true,false,false) : "Named livestock must be protected";
+            assert PastureRules.isProtectedPrey(false,true,false) : "Tamed/pet livestock must be protected";
+            assert PastureRules.isProtectedPrey(false,false,true) : "Penned livestock must be protected";
+            assert !PastureRules.isProtectedPrey(false,false,false) : "Wild unpenned unnamed livestock remains huntable";
+            // (c) Village/structure blocks and station floors must be protected from breaking!
+            assert PastureRules.isForeignStructureProtected(true,false,true) : "Station floors must always be protected";
+            assert PastureRules.isForeignStructureProtected(false,true,false) : "Village/structure blocks must be protected";
+            assert !PastureRules.isForeignStructureProtected(false,false,false) : "Wild forest/cave blocks remain gatherable";
             System.out.println("Closed-loop objective, respawn guard, and strategy-switch tests passed");
         } finally {
             Files.deleteIfExists(file);

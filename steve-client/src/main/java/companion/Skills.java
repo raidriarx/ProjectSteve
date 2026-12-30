@@ -639,8 +639,46 @@ final class Skills {
             return id.equals(query) || id.contains(query);
         }
 
+        /** Ownership safeguard: protects named, tamed/pet, and penned/enclosed livestock from hunting! */
+        static boolean isProtectedLivestock(net.minecraft.client.world.ClientWorld w,Entity e) {
+            if(e==null) return true;
+            boolean named=e.hasCustomName();
+            boolean pet=e instanceof net.minecraft.entity.passive.TameableEntity ||
+                e instanceof net.minecraft.entity.passive.AbstractHorseEntity ||
+                e instanceof net.minecraft.entity.passive.TurtleEntity ||
+                e instanceof net.minecraft.entity.passive.FoxEntity ||
+                e instanceof net.minecraft.entity.passive.PolarBearEntity ||
+                e instanceof net.minecraft.entity.passive.PandaEntity ||
+                e instanceof net.minecraft.entity.passive.BeeEntity ||
+                e instanceof net.minecraft.entity.passive.VillagerEntity ||
+                e instanceof net.minecraft.entity.passive.IronGolemEntity;
+            boolean penned=false;
+            if(!named && !pet && w!=null && e instanceof AnimalEntity) {
+                var pos=e.getBlockPos();
+                int fencedSides=0;
+                for(var dir:Direction.Type.HORIZONTAL) {
+                    for(int r=1;r<=6;r++) {
+                        var q=pos.offset(dir,r);
+                        if(!w.isChunkLoaded(q)) break;
+                        var st=w.getBlockState(q);
+                        var up=w.getBlockState(q.up());
+                        if(st.getBlock() instanceof net.minecraft.block.FenceBlock || st.getBlock() instanceof net.minecraft.block.FenceGateBlock ||
+                           st.getBlock() instanceof net.minecraft.block.WallBlock || st.isIn(BlockTags.FENCES) ||
+                           st.getBlock() instanceof net.minecraft.block.DoorBlock ||
+                           up.getBlock() instanceof net.minecraft.block.FenceBlock || up.getBlock() instanceof net.minecraft.block.FenceGateBlock) {
+                            fencedSides++;
+                            break;
+                        }
+                    }
+                }
+                penned=fencedSides>=3;
+            }
+            return PastureRules.isProtectedPrey(named,pet,penned);
+        }
+
         static boolean isReachablePrey(net.minecraft.client.MinecraftClient c,Entity e) {
             if(c.player==null || c.world==null || e==null) return false;
+            if(isProtectedLivestock(c.world,e)) return false;
             Long until=UNREACHABLE_PREY.get(e.getId());
             if(until!=null && c.world.getTime()<until) return false;
             return Math.abs(e.getY()-c.player.getY())<=12.0;

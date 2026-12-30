@@ -124,6 +124,31 @@ final class PastureRules {
     }
 
     // -------------------------------------------------------------------------
+    // Ownership & Shared-World Safeguards (Codex 20:02)
+    // Protects village/player structures, station floors, foreign farms,
+    // unknown containers, and penned/named/tamed livestock!
+    // -------------------------------------------------------------------------
+    static boolean isOwnedFarmPos(int x,int z,Collection<int[]> ownedFarms,int radius) {
+        if(ownedFarms==null || ownedFarms.isEmpty()) return false;
+        long r2=(long)radius*radius;
+        for(int[] f:ownedFarms) {
+            if(f==null || f.length<2) continue;
+            long dx=x-f[0], dz=z-f[1];
+            if(dx*dx+dz*dz<=r2) return true;
+        }
+        return false;
+    }
+
+    static boolean isProtectedPrey(boolean hasCustomName,boolean isTameableOrPet,boolean inEnclosedPen) {
+        return hasCustomName || isTameableOrPet || inEnclosedPen;
+    }
+
+    static boolean isForeignStructureProtected(boolean supportsStation,boolean nearStructureMarker,boolean ownedBuildClear) {
+        if(supportsStation) return true;
+        return nearStructureMarker && !ownedBuildClear;
+    }
+
+    // -------------------------------------------------------------------------
     // Edge-connected hydrated crop field verifier (Codex 17:56 Work Order)
     // Counts edge-connected planted hydrated tiles separately from empty soil,
     // dry crops, and isolated 1-tile outposts. Unloaded always = unknown!
