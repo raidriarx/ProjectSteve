@@ -78,6 +78,34 @@ final class Mindset {
         static final int MAX_XZ=13;
         static final int MAX_Y=10;
 
+        /** True for natural/unobtainable survival blocks (grass_block, farmland, water, ores, bedrock) that must never be required in blueprints. */
+        static boolean isUnobtainableBlock(String rawId) {
+            if(rawId==null || rawId.isBlank()) return false;
+            String id=rawId.toLowerCase(Locale.ROOT).strip();
+            int colon=id.indexOf(':');
+            String path=colon>=0?id.substring(colon+1):id;
+            if(path.endsWith("_ore")) return true;
+            return switch(path) {
+                case "grass_block","mycelium","podzol","dirt_path","grass_path","farmland",
+                     "bedrock","barrier","spawner","trial_spawner","water","lava",
+                     "ice","packed_ice","blue_ice","snow","tall_grass","short_grass",
+                     "grass","fern","large_fern","seagrass","kelp","leaves" -> true;
+                default -> false;
+            };
+        }
+
+        private static boolean isFenceOrWallBlock(String rawId) {
+            if(rawId==null) return false;
+            String path=rawId.contains(":")?rawId.substring(rawId.indexOf(':')+1):rawId;
+            return path.endsWith("_fence") || path.endsWith("_wall") || "fence".equals(path);
+        }
+
+        private static boolean isGateOrDoorBlock(String rawId) {
+            if(rawId==null) return false;
+            String path=rawId.contains(":")?rawId.substring(rawId.indexOf(':')+1):rawId;
+            return path.endsWith("_fence_gate") || path.endsWith("_door") || "fence_gate".equals(path) || "door".equals(path);
+        }
+
         boolean valid() {
             if(layers==null || layers.isEmpty() || layers.size()>MAX_Y) return false;
             if(palette==null || palette.isEmpty()) return false;
@@ -85,21 +113,67 @@ final class Mindset {
             // Reject degenerate 1-block-thin lines; homes need a real walkable interior footprint!
             if(w<3 || d<3) return false;
             if(isHome && (w<4 || d<4 || layers.size()<3)) return false;
-            int solidCells=0, interiorAir=0;
-            for(var layer:layers) {
+            int solidCells=0, interiorAir=0, fenceCells=0, gateCells=0;
+            var usedKeys=new HashSet<String>();
+            boolean perimeterGateOnFenceLayer=false;
+            for(int y=0;y<layers.size();y++) {
+                var layer=layers.get(y);
                 if(layer==null || layer.isEmpty() || layer.size()>MAX_XZ) return false;
-                for(var row:layer) {
+                int ld=layer.size();
+                for(int z=0;z<ld;z++) {
+                    String row=layer.get(z);
                     if(row==null || row.length()>MAX_XZ) return false;
-                    for(int i=0;i<row.length();i++) {
-                        char ch=row.charAt(i);
+                    int lw=row.length();
+                    for(int x=0;x<lw;x++) {
+                        char ch=row.charAt(x);
                         if(ch==' ') continue;
                         if(ch=='.') { interiorAir++; continue; }
-                        String blockId=palette.get(String.valueOf(ch));
-                        if(blockId!=null && !blockId.isBlank() && !"air".equalsIgnoreCase(blockId)) solidCells++;
+                        String key=String.valueOf(ch);
+                        String blockId=palette.get(key);
+                        if(blockId==null || blockId.isBlank()) return false;
+                        if("air".equalsIgnoreCase(blockId)) { interiorAir++; continue; }
+                        if(isUnobtainableBlock(blockId)) return false;
+                        usedKeys.add(key);
+                        solidCells++;
+                        if(isFenceOrWallBlock(blockId)) fenceCells++;
+                        if(isGateOrDoorBlock(blockId)) {
+                            gateCells++;
+                            boolean perim=(z==0 || z==ld-1 || x==0 || x==lw-1);
+                            if(perim && y<=1) perimeterGateOnFenceLayer=true;
+                        }
                     }
                 }
             }
+            // Reject blueprints with unused declared non-air palette entries (e.g. a gate overwritten by a walls op or never placed!).
+            for(var e:palette.entrySet()) {
+                String k=e.getKey(), v=e.getValue();
+                if(".".equals(k) || " ".equals(k) || v==null || v.isBlank() || "air".equalsIgnoreCase(v)) continue;
+                if(isUnobtainableBlock(v)) return false;
+                if(!usedKeys.contains(k)) return false;
+            }
             if(isHome && (interiorAir<4 || !hasAccessibleEntrance())) return false;
+            // For non-home fence/wall enclosures (pastures/pens): max 2 layers tall, must include an actual perimeter gate/door,
+            // and never place a full solid floor slab underneath a pasture!
+            boolean isFenceEnclosure=!isHome && fenceCells>0 && (fenceCells+gateCells)*2>=solidCells;
+            if(isFenceEnclosure) {
+                if(layers.size()>2) return false;
+                if(!perimeterGateOnFenceLayer) return false;
+                if(layers.size()==2) {
+                    // Reject a solid full-area floor layer underneath a fence pen (e.g. covering a whole pasture with dirt/planks).
+                    var l0=layers.get(0);
+                    int l0InteriorSolid=0, l0InteriorTotal=0;
+                    for(int z=1;z<l0.size()-1;z++) {
+                        String row=l0.get(z);
+                        for(int x=1;x<row.length()-1;x++) {
+                            l0InteriorTotal++;
+                            char ch=row.charAt(x);
+                            if(ch!=' ' && ch!='.' && !"air".equalsIgnoreCase(palette.getOrDefault(String.valueOf(ch),"")))
+                                l0InteriorSolid++;
+                        }
+                    }
+                    if(l0InteriorTotal>=4 && l0InteriorSolid*2>=l0InteriorTotal) return false;
+                }
+            }
             return solidCells>=8 && solidCells<=650;
         }
 

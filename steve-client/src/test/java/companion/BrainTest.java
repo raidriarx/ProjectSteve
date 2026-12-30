@@ -345,6 +345,50 @@ public class BrainTest {
         );
         assert !sealedRaw.valid() : "Raw sealed home without entrance must be rejected";
 
+        // Reject unobtainable grass_block pasture floor, unused gate palette keys, and 3-high fence towers!
+        var grassPen=new Mindset.BuildBlueprint();
+        grassPen.name="River Pasture Pen";
+        grassPen.isHome=false;
+        grassPen.palette.put("G","grass_block");
+        grassPen.palette.put("F","acacia_fence");
+        grassPen.palette.put("C","acacia_fence_gate");
+        grassPen.layers=List.of(
+            List.of("GGGGG","GGGGG","GGGGG","GGGGG","GGGGG"),
+            List.of("FFFFF","F...F","F...F","F...F","FFCCF")
+        );
+        assert !grassPen.valid() : "Blueprint requiring unobtainable grass_block must be rejected";
+
+        var unusedGatePen=new Mindset.BuildBlueprint();
+        unusedGatePen.name="Sealed Fence Pen";
+        unusedGatePen.isHome=false;
+        unusedGatePen.palette.put("F","acacia_fence");
+        unusedGatePen.palette.put("C","acacia_fence_gate");
+        unusedGatePen.layers=List.of(
+            List.of("FFFFF","F...F","F...F","F...F","FFFFF")
+        );
+        assert !unusedGatePen.valid() : "Fence pen with unused gate palette key must be rejected";
+
+        var tallFencePen=new Mindset.BuildBlueprint();
+        tallFencePen.name="Tower Pen";
+        tallFencePen.isHome=false;
+        tallFencePen.palette.put("F","acacia_fence");
+        tallFencePen.palette.put("C","acacia_fence_gate");
+        tallFencePen.layers=List.of(
+            List.of("FFFFF","F...F","F...F","F...F","FFCCF"),
+            List.of("FFFFF","F...F","F...F","F...F","FFFFF"),
+            List.of("FFFFF","F...F","F...F","F...F","FFFFF")
+        );
+        assert !tallFencePen.valid() : "3-high solid fence tower pen must be rejected";
+
+        var cleanPen=new Mindset.BuildBlueprint();
+        cleanPen.name="Acacia Cow Pen";
+        cleanPen.isHome=false;
+        var wPen=new Mindset.BuildOp(); wPen.op="walls"; wPen.block="acacia_fence"; wPen.from=List.of(0,0,0); wPen.to=List.of(5,0,5);
+        var gPen=new Mindset.BuildOp(); gPen.op="place"; gPen.block="acacia_fence_gate"; gPen.at=List.of(2,0,0);
+        cleanPen.ops.addAll(List.of(wPen,gPen));
+        cleanPen.sanitize();
+        assert cleanPen.valid() : "Clean 1-layer fenced pen with perimeter gate should be valid";
+
         Path dir=Files.createTempDirectory("alden-mindset");
         Path file=dir.resolve("mindset.json");
         Mindset m=Mindset.load(file);
