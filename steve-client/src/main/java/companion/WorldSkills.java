@@ -517,6 +517,24 @@ final class WorldSkills {
             return Status.RUNNING;
         }
 
+        /** Underground mining protects stations + their direct floor & active build boxes, without letting an underground workbench brick surrounding stone tunnels! */
+        private static boolean isMineProtected(SkillContext ctx,BlockPos playerPos,BlockPos q,boolean climbingUp) {
+            var w=ctx.c.world;
+            var st=w.getBlockState(q);
+            if(climbingUp) return SkillContext.isStationBlock(st);
+            if(!w.isSkyVisible(playerPos)) {
+                if(SkillContext.isStationBlock(st) || SkillContext.isStationBlock(w.getBlockState(q.up()))) return true;
+                if(ctx.mindset!=null && ctx.mindset.activeBuild!=null && ctx.mindset.activeBuild.hasAnchor) {
+                    var bp=ctx.mindset.activeBuild;
+                    if(q.getX()>=bp.anchorX-1 && q.getX()<=bp.anchorX+bp.widthX() &&
+                       q.getY()>=bp.anchorY-1 && q.getY()<=bp.anchorY+bp.layers.size() &&
+                       q.getZ()>=bp.anchorZ-1 && q.getZ()<=bp.anchorZ+bp.depthZ()) return true;
+                }
+                return false;
+            }
+            return ctx.isProtected(q);
+        }
+
         /** Carves one safe step forward at dyStep (-1 descend, 0 branch, +1 surface), checking floor, fluids & gravel. */
         private Status digStep(SkillContext ctx,int dyStep) {
             var p=ctx.c.player;
@@ -552,7 +570,7 @@ final class WorldSkills {
             // Commit to finishing an in-progress block break (especially underwater/bare-handed) before recomputing toClear!
             if(activeBreak!=null) {
                 var ast=w.getBlockState(activeBreak);
-                boolean protectedBlock=dyStep>0?SkillContext.isStationBlock(ast):ctx.isProtected(activeBreak);
+                boolean protectedBlock=isMineProtected(ctx,pos,activeBreak,dyStep>0);
                 if(ast.isAir() || ast.isReplaceable()) {
                     activeBreak=null;
                     staleTicks=0; // breaking a block is real forward progress toward exiting!
@@ -600,8 +618,8 @@ final class WorldSkills {
             for(var q:toClear) {
                 var st=w.getBlockState(q);
                 if(st.isAir() || st.isReplaceable()) continue;
-                // When carving up to surface, never let shelter walls trap Steve forever — only protect functional stations!
-                boolean protectedBlock=dyStep>0?SkillContext.isStationBlock(st):ctx.isProtected(q);
+                // Protect stations/active builds without letting an underground workbench brick the tunnel walls!
+                boolean protectedBlock=isMineProtected(ctx,pos,q,dyStep>0);
                 boolean fluid=hasAdjacentFluidHazard(ctx,q,dyStep>0);
                 if(st.getHardness(w,q)<0 || protectedBlock || fluid) {
                     heading=heading.rotateYClockwise();
@@ -926,12 +944,24 @@ final class WorldSkills {
             return best;
         }
 
-        /** Returns [crops, mature, maxAge, irrigatedTillable] for one specific farm patch around center. */
+        /** Returns [crops, mature, maxAge, irrigatedTillable] via direct 3D scan around center.Y (immune to tree canopies & fences!). */
         static int[] patchStats(SkillContext ctx,BlockPos center,int radius) {
             var w=ctx.c.world;
             if(w==null || center==null) return new int[]{0,0,0,0};
             var seen=new HashSet<BlockPos>();
-            countCropsAround(w,center,radius,seen);
+            int r=Math.min(radius,14);
+            for(int dx=-r;dx<=r;dx++) {
+                for(int dz=-r;dz<=r;dz++) {
+                    if(dx*dx+dz*dz>r*r) continue;
+                    int x=center.getX()+dx, z=center.getZ()+dz;
+                    if(!w.isChunkLoaded(new BlockPos(x,center.getY(),z))) continue;
+                    for(int dy=-3;dy<=4;dy++) {
+                        var q=new BlockPos(x,center.getY()+dy,z);
+                        var st=w.getBlockState(q);
+                        if(st.getBlock() instanceof CropBlock || st.isOf(Blocks.NETHER_WART)) seen.add(q);
+                    }
+                }
+            }
             int mature=0, maxAge=0;
             for(var q:seen) {
                 var st=w.getBlockState(q);
@@ -950,12 +980,15 @@ final class WorldSkills {
                 for(int dz=-6;dz<=6;dz++) {
                     int x=center.getX()+dx, z=center.getZ()+dz;
                     if(!w.isChunkLoaded(new BlockPos(x,center.getY(),z))) continue;
-                    int topY=w.getTopY(net.minecraft.world.Heightmap.Type.MOTION_BLOCKING_NO_LEAVES,x,z);
-                    if(Math.abs(topY-1-center.getY())>4) continue;
-                    var q=new BlockPos(x,topY-1,z);
-                    var st=w.getBlockState(q);
-                    if((st.isOf(Blocks.FARMLAND) || st.isOf(Blocks.GRASS_BLOCK) || st.isOf(Blocks.DIRT)) &&
-                       w.getFluidState(q.up()).isEmpty() && isNearWater(ctx,q)) irrigated++;
+                    for(int dy=-2;dy<=3;dy++) {
+                        var q=new BlockPos(x,center.getY()+dy,z);
+                        var st=w.getBlockState(q);
+                        if((st.isOf(Blocks.FARMLAND) || st.isOf(Blocks.GRASS_BLOCK) || st.isOf(Blocks.DIRT)) &&
+                           w.getFluidState(q.up()).isEmpty() && w.getBlockState(q.up()).isReplaceable() && isNearWater(ctx,q)) {
+                            irrigated++;
+                            break;
+                        }
+                    }
                 }
             }
             return new int[]{seen.size(),mature,maxAge,irrigated};

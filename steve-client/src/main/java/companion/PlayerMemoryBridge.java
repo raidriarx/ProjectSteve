@@ -312,21 +312,19 @@ final class PlayerMemoryBridge {
             if(l.type().equals("home")) {
                 if(here.distance(p)<=12*12 && !ArchitectSkill.verifyShelterIntegrity(c.world,pos)) book.places.remove(l);
             } else if(l.type().equals("farm")) {
-                // Distinguish unloaded (unknown) from verified empty, refresh live observed cluster stats,
-                // and preserve the last productive farm plot in this dimension even if empty as a return-to-replant reference!
+                // Only inspect/overwrite farm telemetry when well inside close visibility (<=48m) so chunk-edge fog never zeroes real crops!
+                if(here.distance(p)>48*48) continue;
                 boolean plotAlive=false;
-                for(int dx=-3;dx<=3 && !plotAlive;dx++) for(int dz=-3;dz<=3 && !plotAlive;dz++) for(int dy=-1;dy<=1 && !plotAlive;dy++) {
+                for(int dx=-3;dx<=3 && !plotAlive;dx++) for(int dz=-3;dz<=3 && !plotAlive;dz++) for(int dy=-2;dy<=2 && !plotAlive;dy++) {
                     var q=pos.add(dx,dy,dz);
                     if(c.world.isChunkLoaded(q) && matches("farm",c.world.getBlockState(q))) plotAlive=true;
                 }
-                if(here.distance(p)<=96*96) {
-                    int[] ps=WorldSkills.FarmSkill.patchStats(ctx,pos,12);
-                    if(ps[0]>0 || plotAlive) {
-                        book.see("farm",p,day(c),Map.of("crops",ps[0],"mature",ps[1],"maxAge",ps[2],"irrigated",ps[3]));
-                    }
+                int[] ps=WorldSkills.FarmSkill.patchStats(ctx,pos,12);
+                if(ps[0]>0 || plotAlive) {
+                    book.see("farm",p,day(c),Map.of("crops",ps[0],"mature",ps[1],"maxAge",ps[2],"irrigated",ps[3]));
                 }
                 long dimFarms=book.places.stream().filter(x->"farm".equals(x.type()) && here.dimension().equals(x.at().dimension())).count();
-                if(!plotAlive && dimFarms>1) { book.places.remove(l); book.unstable.remove(p); }
+                if(!plotAlive && ps[0]==0 && here.distance(p)<=32*32 && dimFarms>1) { book.places.remove(l); book.unstable.remove(p); }
             } else if(!matches(l.type(),c.world.getBlockState(pos))) {
                 book.places.remove(l);
                 book.unstable.remove(p);
@@ -495,8 +493,8 @@ final class PlayerMemoryBridge {
         int[] cStats=skills!=null?WorldSkills.FarmSkill.cropStats(skills.ctx,64):new int[]{0,0,0};
         int liveCrops=cStats[0], matureCrops=cStats[1], maxCropAge=cStats[2];
         int farmDist=knownFarmPos!=null?(int)Math.round(Math.sqrt(c.player.getBlockPos().getSquaredDistance(knownFarmPos))):-1;
-        // Only mark "verified empty" when within cropStats observation range (<=96m) AND loaded!
-        boolean farmLoaded=knownFarmPos!=null && c.world.isChunkLoaded(knownFarmPos) && farmDist<=96;
+        // Only mark "verified empty" when within close observation range (<=48m) AND loaded!
+        boolean farmLoaded=knownFarmPos!=null && c.world.isChunkLoaded(knownFarmPos) && farmDist<=48;
         if(liveCrops>0 || knownFarmPos!=null) {
             advisor.farmStatus(liveCrops,matureCrops,maxCropAge,knownFarmPos!=null?knownFarmPos.toShortString():"",farmDist,farmLoaded);
         }
