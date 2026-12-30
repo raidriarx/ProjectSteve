@@ -280,13 +280,15 @@ final class PlayerMemoryBridge {
             if(l.type().equals("home")) {
                 if(here.distance(p)<=12*12 && !ArchitectSkill.verifyShelterIntegrity(c.world,pos)) book.places.remove(l);
             } else if(l.type().equals("farm")) {
-                // Keep a farm landmark as long as ANY tile in the 5x5 plot still has farmland or growing crops!
+                // Distinguish unloaded (unknown) from verified empty, and preserve the last productive farm plot
+                // in this dimension even if empty as a return-to-replant reference!
                 boolean plotAlive=false;
                 for(int dx=-2;dx<=2 && !plotAlive;dx++) for(int dz=-2;dz<=2 && !plotAlive;dz++) for(int dy=-1;dy<=1 && !plotAlive;dy++) {
                     var q=pos.add(dx,dy,dz);
                     if(c.world.isChunkLoaded(q) && matches("farm",c.world.getBlockState(q))) plotAlive=true;
                 }
-                if(!plotAlive) { book.places.remove(l); book.unstable.remove(p); }
+                long dimFarms=book.places.stream().filter(x->"farm".equals(x.type()) && here.dimension().equals(x.at().dimension())).count();
+                if(!plotAlive && dimFarms>1) { book.places.remove(l); book.unstable.remove(p); }
             } else if(!matches(l.type(),c.world.getBlockState(pos))) {
                 book.places.remove(l);
                 book.unstable.remove(p);
@@ -297,6 +299,10 @@ final class PlayerMemoryBridge {
         see(ctx,"chest",ctx.chest);
         see(ctx,"bed",ctx.bed);
         see(ctx,"farm",ctx.farm);
+        // If ctx.farm is remembered from properties in an unloaded chunk and no "farm" exists in places yet, seed it!
+        if(ctx.farm!=null && book.places.stream().noneMatch(l->"farm".equals(l.type()) && here.dimension().equals(l.at().dimension()))) {
+            book.see("farm",point(c,ctx.farm),day(c),null);
+        }
         if(ctx.home!=null && c.world.isChunkLoaded(ctx.home) && ArchitectSkill.verifyShelterIntegrity(c.world,ctx.home))
             book.see("home",point(c,ctx.home),day(c),null);
     }
@@ -442,8 +448,9 @@ final class PlayerMemoryBridge {
             book.places.stream().filter(l->"farm".equals(l.type()) && dim.equals(l.at().dimension()))
                 .map(l->new BlockPos(l.at().x(),l.at().y(),l.at().z())).findFirst().orElse(null);
         int farmDist=knownFarmPos!=null?(int)Math.round(Math.sqrt(c.player.getBlockPos().getSquaredDistance(knownFarmPos))):-1;
+        boolean farmLoaded=knownFarmPos!=null && c.world.isChunkLoaded(knownFarmPos);
         if(liveCrops>0 || knownFarmPos!=null) {
-            advisor.farmStatus(liveCrops,matureCrops,maxCropAge,knownFarmPos!=null?knownFarmPos.toShortString():"",farmDist);
+            advisor.farmStatus(liveCrops,matureCrops,maxCropAge,knownFarmPos!=null?knownFarmPos.toShortString():"",farmDist,farmLoaded);
         }
         if(allowed.contains("farm:harvest")) {
             advisor.offer("farm:harvest",118,"harvest mature crops for wheat/bread");
@@ -457,6 +464,8 @@ final class PlayerMemoryBridge {
             advisor.offer("farm:plant",112,"plant carried seeds on irrigated farmland");
         } else if(allowed.contains("farm:till") && skills!=null && skills.ctx.countPlantableSeeds()>0 && (liveCrops<6 || foodLvl>=10)) {
             advisor.offer("farm:till",106,"expand renewable irrigated crop plot");
+        } else if(allowed.contains("move:farm") && knownFarmPos!=null && farmDist>36 && farmDist<=380) {
+            advisor.offer("move:farm",107,"return to remembered farm to check/tend/harvest crops");
         }
 
         // Sync reusable closed-loop objective with unified prerequisite dependency chains:
@@ -490,7 +499,7 @@ final class PlayerMemoryBridge {
             var viable=new ArrayList<String>();
             if(!exactNext.isEmpty()) viable.add(ProjectProgress.approachOf(exactNext));
             if(!carriedCanCloseGap) {
-                if(allowed.stream().anyMatch(a->a.equals("farm:harvest") || a.equals("farm:grow") || a.equals("farm:plant") || a.equals("farm:till")))
+                if(allowed.stream().anyMatch(a->a.equals("farm:harvest") || a.equals("farm:grow") || a.equals("farm:plant") || a.equals("farm:till") || a.equals("move:farm")))
                     viable.add("farm");
                 if(allowed.stream().anyMatch(a->a.startsWith("hunt:"))) viable.add("hunt");
                 if(allowed.stream().anyMatch(a->a.equals("move:explore") || a.equals("move:north") || a.equals("move:east") ||

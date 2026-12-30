@@ -53,6 +53,9 @@ final class ProjectAdvisor {
             allowed.removeIf(defer::contains);
     }
     void farmStatus(int totalCrops,int matureCrops,int maxAge,String coords,int dist) {
+        farmStatus(totalCrops,matureCrops,maxAge,coords,dist,true);
+    }
+    void farmStatus(int totalCrops,int matureCrops,int maxAge,String coords,int dist,boolean loaded) {
         String loc=coords.isEmpty()?"nearby":coords+(dist>=0?" ("+dist+"m away)":"");
         if(matureCrops>0) {
             report.put("farmStatus",matureCrops+"/"+totalCrops+" crops MATURE at "+loc+" — harvest and craft bread now!");
@@ -68,7 +71,8 @@ final class ProjectAdvisor {
                 }
             }
         } else if(!coords.isEmpty()) {
-            report.put("farmStatus","Remembered farm at "+loc+" — plant/expand crop plot");
+            String state=loaded?"verified empty (replant/expand crop plot)":"unloaded/unknown (return via move:farm to check & tend)";
+            report.put("farmStatus","Remembered farm at "+loc+" — "+state);
         }
     }
     void material(String id,int deficit,String next) {
@@ -126,7 +130,7 @@ final class ProjectAdvisor {
         if("food_recovery".equals(obj.id) && s.meals==0) {
             var keep=new HashSet<String>(List.of("move:land","escape","mine:surface","interact:bed","move:camp",
                 "rest","ponder","continue","visit","invite","store:withdraw","smelt:collect","farm:harvest",
-                "farm:grow","farm:plant","farm:till","farm:seeds","craft:bone_meal","craft:bread",
+                "farm:grow","farm:plant","farm:till","farm:seeds","move:farm","craft:bone_meal","craft:bread",
                 "move:explore","move:north","move:east","move:south","move:west"));
             if(!obj.nextAction.isEmpty()) keep.add(obj.nextAction);
             keep.addAll(obj.prerequisiteActions);

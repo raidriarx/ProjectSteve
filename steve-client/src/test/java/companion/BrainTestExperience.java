@@ -789,6 +789,21 @@ final class BrainTestExperience {
             assert growAvail.getFirst().equals("farm:grow") && growAvail.contains("craft:bone_meal") && growAvail.contains("craft:bread")
                 && !growAvail.contains("gather:logs") && growRep.containsKey("farmStatus")
                 : "farm:grow / craft:bone_meal / craft:bread must survive food_recovery and report farmStatus: "+growAvail;
+
+            // 18. Codex 10:21 complete farm cycle: move:farm maps to "farm", survives food_recovery at meals=0,
+            // and farmStatus distinguishes unloaded/unknown from verified empty!
+            assert "farm".equals(ProjectProgress.approachOf("move:farm"));
+            var moveFarmAvail=new ArrayList<>(List.of("gather:logs","move:farm","move:explore"));
+            reloadedFarm.progress.syncObjective("food_recovery","Secure safe food reserve","edibleNutrition>=12",
+                0,12,0,14,43,52,List.of("farm","explore"),"",List.of());
+            var mfAdv=new ProjectAdvisor(reloadedFarm,new ProjectAdvisor.Situation(new ExperienceBook.Point("minecraft:overworld",40,72,-71),
+                52,20,14,0,2,1,true,false,10,0,false,false),moveFarmAvail);
+            mfAdv.farmStatus(0,0,0,"-155, 62, -90",195,false);
+            mfAdv.applyObjective();
+            var mfRep=mfAdv.plan("rxdr",false);
+            assert moveFarmAvail.getFirst().equals("move:farm") && !moveFarmAvail.contains("gather:logs")
+                && String.valueOf(mfRep.get("farmStatus")).contains("unloaded/unknown")
+                : "Unloaded farm must surface move:farm cleanly during food_recovery: "+moveFarmAvail+" rep="+mfRep.get("farmStatus");
             System.out.println("Closed-loop objective, respawn guard, and strategy-switch tests passed");
         } finally {
             Files.deleteIfExists(file);

@@ -240,7 +240,7 @@ final class SkillRunner {
         );
         if(ctx.campDistance()>16 && campVerticallyReachable && (!atActiveHomestead || (p!=null && p.getHealth()<=9f))) choices.add("move:camp");
         if(nearSurfaceSky && ctx.farm!=null && p!=null && p.getBlockPos().getSquaredDistance(ctx.farm)>36*36 &&
-           p.getBlockPos().getSquaredDistance(ctx.farm)<=240*240) choices.add("move:farm");
+           p.getBlockPos().getSquaredDistance(ctx.farm)<=420*420) choices.add("move:farm");
         boolean safeToExplore=!nightOrSunset || (p!=null && Combat.totalArmorScore(p)>=8);
         if(nearSurfaceSky && safeToExplore) {
             choices.add("move:explore");
@@ -270,7 +270,7 @@ final class SkillRunner {
                 for(String act:playerMemory.priorityObjectiveActions())
                     if(list.contains(act) && !mustKeep.contains(act)) mustKeep.add(act);
             }
-            for(String essential:List.of("farm:harvest","farm:grow","craft:bread","mine:surface","mine:vein","smelt:collect","move:explore")) {
+            for(String essential:List.of("farm:harvest","farm:grow","craft:bread","move:farm","mine:surface","mine:vein","smelt:collect","move:explore")) {
                 if(list.contains(essential) && !mustKeep.contains(essential)) mustKeep.add(essential);
             }
             var trimmed=new ArrayList<>(list.subList(0,18));

@@ -58,7 +58,7 @@ final class ProjectProgress {
         if(action==null || action.isBlank()) return "other";
         if(action.startsWith("hunt:")) return "hunt";
         if(action.startsWith("smelt:")) return "smelt";
-        if(action.startsWith("farm:")) return "farm";
+        if(action.startsWith("farm:") || action.equals("move:farm")) return "farm";
         if(action.equals("move:explore") || action.equals("move:north") || action.equals("move:south") ||
            action.equals("move:east") || action.equals("move:west")) return "explore";
         if(action.startsWith("gather:") && action.endsWith("_ore")) return "mine_ore";
@@ -215,7 +215,8 @@ final class ProjectProgress {
         if("food_recovery".equals(obj.id)) {
             if("hunt".equals(app) || "farm".equals(app) || "explore".equals(app)) return true;
             if("smelt".equals(app)) return !action.endsWith("_log") && !action.equals("smelt:sand") && !action.equals("smelt:cobblestone");
-            return action.equals("craft:furnace") || action.equals("place:furnace") ||
+            return action.equals("craft:bread") || action.equals("craft:bone_meal") ||
+                   action.equals("craft:furnace") || action.equals("place:furnace") ||
                    action.equals("craft:crafting_table") || action.equals("place:crafting_table");
         }
         if("bed_setup".equals(obj.id)) {

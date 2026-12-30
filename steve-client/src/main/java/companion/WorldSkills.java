@@ -928,7 +928,7 @@ final class WorldSkills {
                 if(ctx.nav.follow(ctx.c,false)==Walk.Navigator.StepResult.STUCK) {
                     if(targetPlot!=null) ctx.reject(targetPlot);
                     targetPlot=null;
-                    if(++replans>4) {
+                    if(++replans>8) {
                         failReason="nav_stuck";
                         if(done==0) System.out.println("FARM fail mode="+mode+" reason="+failReason);
                         return done>0?Status.SUCCEEDED:Status.FAILED;
@@ -964,7 +964,7 @@ final class WorldSkills {
                     if(!planned || !reaches) {
                         ctx.nav.clear();
                         ctx.reject(targetPlot); targetPlot=null;
-                        if(++replans>4) {
+                        if(++replans>8) {
                             failReason="unreachable_plot";
                             if(done==0) System.out.println("FARM fail mode="+mode+" reason="+failReason);
                             return done>0?Status.SUCCEEDED:Status.FAILED;
@@ -977,7 +977,7 @@ final class WorldSkills {
             if(p.getEyePos().distanceTo(targetPlot.toCenterPos())>4.3) {
                 ctx.reject(targetPlot);
                 targetPlot=null;
-                if(++replans>4) {
+                if(++replans>8) {
                     failReason="out_of_reach";
                     if(done==0) System.out.println("FARM fail mode="+mode+" reason="+failReason);
                     return done>0?Status.SUCCEEDED:Status.FAILED;
