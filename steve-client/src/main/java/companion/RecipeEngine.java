@@ -268,7 +268,15 @@ final class RecipeEngine {
         boolean hasFurnaceInBag=p.getInventory().count(Items.FURNACE)>0;
         boolean hasChestInBag=p.getInventory().count(Items.CHEST)>0 || p.getInventory().count(Items.BARREL)>0;
         boolean hasBedInBag=false;
-        for(var s:p.getInventory().main) if(s.isIn(ItemTags.BEDS)) { hasBedInBag=true; break; }
+        int bestPickTier=0;
+        for(var s:p.getInventory().main) {
+            if(s.isIn(ItemTags.BEDS)) hasBedInBag=true;
+            if(s.getItem() instanceof PickaxeItem) bestPickTier=Math.max(bestPickTier,harvestTier(s));
+        }
+        int ironIngots=p.getInventory().count(Items.IRON_INGOT);
+        int diamonds=p.getInventory().count(Items.DIAMOND);
+        ItemStack ironSample=new ItemStack(Items.IRON_INGOT);
+        ItemStack diamondSample=new ItemStack(Items.DIAMOND);
 
         for(var entry:c.world.getRecipeManager().listAllOfType(RecipeType.CRAFTING)) {
             var recipe=entry.value();
@@ -280,6 +288,20 @@ final class RecipeEngine {
             if(!hasAllIngredients(c,plan) && !canCraftWithIntermediates(c,plan)) continue;
             if(!hasAllIngredients(c,plan) && findNextCraftStep(c,result.getItem())==null) continue;
             if(isDominatedEquipment(p,result)) continue;
+
+            // Universal progression-mineral conservation (vanilla + 250-mod packs):
+            // Never burn scarce early iron ingots or diamonds on 1-2 ingot side-tools/knives/maces before crafting an iron/diamond pickaxe!
+            Item outItem=result.getItem();
+            if(bestPickTier<3 && ironIngots<5 && !(outItem instanceof PickaxeItem) && !(outItem instanceof ShieldItem)) {
+                boolean usesIron=false;
+                for(var ing:plan.ingredients()) if(!ing.isEmpty() && ing.test(ironSample)) { usesIron=true; break; }
+                if(usesIron) continue;
+            }
+            if(bestPickTier<4 && diamonds<5 && !(outItem instanceof PickaxeItem)) {
+                boolean usesDiamond=false;
+                for(var ing:plan.ingredients()) if(!ing.isEmpty() && ing.test(diamondSample)) { usesDiamond=true; break; }
+                if(usesDiamond) continue;
+            }
 
             Identifier id=Registries.ITEM.getId(result.getItem());
             String path=id.getPath();
