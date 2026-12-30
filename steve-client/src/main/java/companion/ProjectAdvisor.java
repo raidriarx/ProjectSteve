@@ -28,6 +28,7 @@ final class ProjectAdvisor {
     private boolean recentFailure(String a) {
         return book.progress.recent.stream().limit(5).anyMatch(a::equals);
     }
+    Situation situation() {return s;}
     void offer(String action,int score,String why) {
         if(!allowed.contains(action)) return;
         var old=options.get(action);

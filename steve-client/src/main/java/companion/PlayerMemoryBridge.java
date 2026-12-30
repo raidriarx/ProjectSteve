@@ -283,6 +283,37 @@ final class PlayerMemoryBridge {
         });
         return best==null?null:new BlockPos(best.x(),best.y(),best.z());
     }
+    BlockPos oldBase(MinecraftClient c,String target) {
+        if(!ready(c)) return null;
+        var base=book.bases.resolve(target,point(c,c.player.getBlockPos()));
+        if(base==null) return null;
+        var at=base.at;
+        return new BlockPos(at.x(),at.y(),at.z());
+    }
+    int travelBudget(MinecraftClient c) {
+        if(!ready(c)) return 0;
+        return BaseDiary.range(Combat.totalSafeNutrition(c),12000-(int)(c.world.getTimeOfDay()%24000),
+            (int)c.player.getHealth(),c.player.getHungerManager().getFoodLevel());
+    }
+    BlockPos departure(MinecraftClient c,boolean start) {
+        if(!ready(c)) return null;
+        var here=point(c,c.player.getBlockPos());
+        var diary=book.bases;
+        if(start) diary.leave(here,activeMindset==null?"":activeMindset.projectTitle);
+        var at=diary.departure;
+        if(at==null || !at.dimension().equals(here.dimension())) at=diary.nearest(here);
+        return at==null?null:new BlockPos(at.x(),at.y(),at.z());
+    }
+    List<String> trips(MinecraftClient c) {
+        if(!ready(c)) return List.of();
+        var here=point(c,c.player.getBlockPos());
+        var actions=new ArrayList<>(book.bases.returns(here,day(c),book));
+        var anchor=departure(c,false);
+        int range=travelBudget(c);
+        if(anchor!=null && range>0 && c.player.getBlockPos().getSquaredDistance(anchor)<(range-64)*(range-64))
+            actions.add("move:range");
+        return actions;
+    }
     BlockPos camp(MinecraftClient c) {
         if(!ready(c)) return null;
         var p=book.camps.get(c.world.getRegistryKey().getValue().toString());
@@ -597,6 +628,8 @@ final class PlayerMemoryBridge {
             fStats.put("emptyFarmland",fieldReport.emptyFarmland());
             book.see("farm",point(c,knownFarmPos),day(c),fStats);
         }
+        book.bases.advise(advisor,book,advisor.situation(),allowed,travelBudget(c),bag,farmLoaded && liveCrops>0 && matureCrops==0,
+            farmLoaded && matureCrops>0);
         boolean checkedTodayImmature=mainFarmLandmark!=null && mainFarmLandmark.day()==day(c) &&
             mainFarmLandmark.contents()!=null && mainFarmLandmark.contents().getOrDefault("mature",0)==0 &&
             matureCrops==0;
@@ -909,6 +942,7 @@ final class PlayerMemoryBridge {
         var site=mindset!=null && mindset.hasScoutedSite && here.dimension().equals("minecraft:overworld")
             ?new ExperienceBook.Point(here.dimension(),mindset.siteX,mindset.siteY,mindset.siteZ):null;
         book.updateCamp(here,site);
+        book.bases.observe(book,here,day(c));
         if(mindset!=null) {
             activeMindset=mindset;
             book.track(mindset.projectTitle,mindset.currentPhase(),day(c));
@@ -990,6 +1024,14 @@ final class PlayerMemoryBridge {
         advisor.syncCommitment(phaseName,activeProj);
         if(isPonder) distillEpisode(here,phaseName,activeProj,allowed);
         var report=advisor.plan("rxdr",isPonder);
+        var memories=book.bases.recall(book,here,day(c),allowed);
+        if(!memories.isEmpty()) report.put("personalBases",memories);
+        if(book.bases.departure!=null && here.dimension().equals(book.bases.departure.dimension()))
+            report.put("trip","Started from "+book.bases.departure.coords()+". Project at departure: "+book.bases.purpose);
+        if(allowed.contains("move:range") || allowed.stream().anyMatch(a->a.startsWith("move:base_"))) {
+            String choice=allowed.contains("move:range")?"move:range continues a long outing one leg at a time (current budget ~"+travelBudget(c)+"m from base). ":"";
+            report.put("travel",choice+"Local work keeps nearby crops ticking. Faraway crops may pause. Check actual maturity. Revisit a familiar base for memories or supplies, recheck stock, resume your project.");
+        }
         String objText=book.progress.activeObjective!=null?book.progress.activeObjective.label:"";
         String pausedText=book.progress.commitment!=null?book.progress.commitment.pausedProject:"";
         var notes=book.recallEpisodes(here.dimension(),phaseName,activeProj,objText,pausedText,allowed,isPonder);

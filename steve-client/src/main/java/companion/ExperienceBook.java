@@ -92,6 +92,7 @@ final class ExperienceBook {
     record Craft(long day, String cell) {}
     final Map<String,Craft> crafts=new LinkedHashMap<>();
     final Set<Point> unstable=new LinkedHashSet<>();
+    final BaseDiary bases=new BaseDiary();
     final Map<String,Point> camps=new LinkedHashMap<>();
     // Landmarks guide travel. Only a witnessed interaction grants permission to tend a tile.
     Map<String,String> tendedTiles=new LinkedHashMap<>();

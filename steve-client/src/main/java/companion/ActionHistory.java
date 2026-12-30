@@ -84,7 +84,7 @@ final class ActionHistory {
 
     static boolean openEndedTravel(String target) {
         return switch(target) {
-            case "explore","north","south","east","west" -> true;
+            case "range","explore","north","south","east","west" -> true;
             default -> false;
         };
     }

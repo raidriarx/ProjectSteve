@@ -283,6 +283,7 @@ final class SkillRunner {
            (RecipeEngine.countSmeltableFood(ctx.c)>0 || !RecipeEngine.smeltableInBag(ctx.c).isEmpty())) {
             choices.add("move:furnace");
         }
+        if(nearSurfaceSky && p!=null && !p.isTouchingWater() && playerMemory!=null) choices.addAll(playerMemory.trips(ctx.c));
         boolean safeToExplore=!nightOrSunset || (p!=null && Combat.totalArmorScore(p)>=8);
         if(nearSurfaceSky && safeToExplore) {
             choices.add("move:explore");
@@ -315,6 +316,7 @@ final class SkillRunner {
             for(String essential:List.of(compostStep,"interact:bed","gather:stone","mine:stone","move:bed","shelter","move:furnace","farm:harvest","farm:plant","farm:till","farm:grow","craft:bread","move:farm","breed:cow","herd:cow","mine:surface","mine:vein","mine:cave","smelt:collect","move:explore")) {
                 if(list.contains(essential) && !mustKeep.contains(essential)) mustKeep.add(essential);
             }
+            for(String a:list) if(a.startsWith("move:base_") || a.equals("move:range")) mustKeep.add(a);
             var trimmed=new ArrayList<>(list.subList(0,18));
             int slot=17;
             for(String req:mustKeep) {

@@ -299,7 +299,8 @@ final class Skills {
         private final String query;
         private Item targetItem;
         private RecipeEngine.RecipePlan stepPlan;
-        private int startCount, invRecipeTick, invAttempts, retries, replans, totalTicks;
+        private int startCount, invRecipeTick, invAttempts, retries, replans, totalTicks, stillTicks, tableSwaps;
+        private Vec3d lastMoveAnchor;
         private boolean freedSpace;
         private String failReason="";
 
@@ -323,7 +324,9 @@ final class Skills {
         }
 
         public void onStart(SkillContext ctx) {
-            invRecipeTick=0; invAttempts=0; retries=0; replans=0; totalTicks=0; freedSpace=false; failReason="";
+            invRecipeTick=0; invAttempts=0; retries=0; replans=0; totalTicks=0; stillTicks=0; tableSwaps=0;
+            lastMoveAnchor=ctx.c.player!=null?ctx.c.player.getPos():null;
+            freedSpace=false; failReason="";
             targetItem=RecipeEngine.resolveItem(ctx.c,query);
             startCount=targetItem==null?0:ctx.count(targetItem);
             ctx.nav.clear();
@@ -397,10 +400,26 @@ final class Skills {
             }
             if(ctx.nav.active()) {
                 ctx.label("Walking to workbench  |  "+ctx.nav.remaining()+" steps");
-                if(ctx.nav.follow(ctx.c,true)==Walk.Navigator.StepResult.STUCK && ++replans>3) {
-                    ctx.markStationUnreachable(ctx.table,1800);
-                    failReason="nav_stuck";
-                    System.out.println("CRAFT fail target="+query+" reason="+failReason+" table="+ctx.table.toShortString());
+                var curPos=p.getPos();
+                if(lastMoveAnchor==null || curPos.distanceTo(lastMoveAnchor)>=1.0) {
+                    lastMoveAnchor=curPos;
+                    stillTicks=0;
+                } else {
+                    stillTicks++;
+                }
+                var stepRes=ctx.nav.follow(ctx.c,true);
+                if(stillTicks>=80 || (stepRes==Walk.Navigator.StepResult.STUCK && ++replans>2)) {
+                    BlockPos badTable=ctx.table;
+                    ctx.markStationUnreachable(badTable,1800);
+                    ctx.nav.clear();
+                    ctx.table=null;
+                    stillTicks=0;
+                    replans=0;
+                    if(++tableSwaps<3 && ctx.hasLocalWorkbench() && ctx.table!=null && !ctx.table.equals(badTable)) {
+                        return Status.RUNNING;
+                    }
+                    failReason=stillTicks>=80?"unreachable_table":"nav_stuck";
+                    System.out.println("CRAFT fail target="+query+" reason="+failReason+" table="+(badTable!=null?badTable.toShortString():"none"));
                     return Status.FAILED;
                 }
                 return Status.RUNNING;
@@ -408,14 +427,28 @@ final class Skills {
             Vec3d tableCenter=ctx.table.toCenterPos();
             boolean sameLedge=Math.abs(p.getBlockY()-ctx.table.getY())<=1;
             if(!sameLedge || p.getEyePos().distanceTo(tableCenter)>3.6) {
-                if(++replans>4 || !ctx.nav.plan(ctx.c.world,p.getBlockPos(),
+                boolean planned=++replans<=4 && ctx.nav.plan(ctx.c.world,p.getBlockPos(),
                     q->Math.abs(q.getY()-ctx.table.getY())<=1 && Vec3d.ofBottomCenter(q).add(0,1.62,0).distanceTo(tableCenter)<=3.4,
-                    ctx.table,3500,68)) {
-                    ctx.markStationUnreachable(ctx.table,1800);
+                    ctx.table,3500,68);
+                BlockPos endCell=planned?ctx.nav.route.peekLast():null;
+                boolean reaches=endCell!=null && Math.abs(endCell.getY()-ctx.table.getY())<=1 &&
+                    Vec3d.ofBottomCenter(endCell).add(0,1.62,0).distanceTo(tableCenter)<=3.8;
+                if(!planned || !reaches) {
+                    BlockPos badTable=ctx.table;
+                    ctx.nav.clear();
+                    ctx.markStationUnreachable(badTable,1800);
+                    ctx.table=null;
+                    replans=0;
+                    stillTicks=0;
+                    if(++tableSwaps<3 && ctx.hasLocalWorkbench() && ctx.table!=null && !ctx.table.equals(badTable)) {
+                        return Status.RUNNING;
+                    }
                     failReason="unreachable_table";
-                    System.out.println("CRAFT fail target="+query+" reason="+failReason+" table="+ctx.table.toShortString());
+                    System.out.println("CRAFT fail target="+query+" reason="+failReason+" table="+(badTable!=null?badTable.toShortString():"none"));
                     return Status.FAILED;
                 }
+                lastMoveAnchor=p.getPos();
+                stillTicks=0;
                 return Status.RUNNING;
             }
             ctx.label("Using workbench for "+stepPlan.output().getName().getString().toLowerCase(Locale.ROOT));
@@ -584,7 +617,8 @@ final class Skills {
     // -------------------------------------------------------------------------
     static final class SmeltSkill implements Skill {
         private final String query;
-        private int retries, replans, totalTicks;
+        private int retries, replans, totalTicks, stillTicks, furnaceSwaps;
+        private Vec3d lastMoveAnchor;
         SmeltSkill(String target) { this.query=Objects.toString(target,"").toLowerCase(Locale.ROOT).strip(); }
         public String id() { return "smelt"; }
         public String project() { return "Smelt "+(query.isEmpty()?"items":query); }
@@ -596,7 +630,8 @@ final class Skills {
         }
         public boolean isSatisfied(SkillContext ctx) { return ctx.smeltDone; }
         public void onStart(SkillContext ctx) {
-            retries=0; replans=0; totalTicks=0;
+            retries=0; replans=0; totalTicks=0; stillTicks=0; furnaceSwaps=0;
+            lastMoveAnchor=ctx.c.player!=null?ctx.c.player.getPos():null;
             ctx.smeltDone=false; ctx.smeltFailed=false;
             ctx.pendingSmeltTarget=query;
             ctx.nav.clear();
@@ -612,8 +647,24 @@ final class Skills {
             var p=ctx.c.player;
             if(ctx.nav.active()) {
                 ctx.label("Walking to furnace  |  "+ctx.nav.remaining()+" steps");
-                if(ctx.nav.follow(ctx.c,true)==Walk.Navigator.StepResult.STUCK && ++replans>3) {
-                    ctx.markStationUnreachable(ctx.furnace,1800);
+                var curPos=p.getPos();
+                if(lastMoveAnchor==null || curPos.distanceTo(lastMoveAnchor)>=1.0) {
+                    lastMoveAnchor=curPos;
+                    stillTicks=0;
+                } else {
+                    stillTicks++;
+                }
+                var stepRes=ctx.nav.follow(ctx.c,true);
+                if(stillTicks>=80 || (stepRes==Walk.Navigator.StepResult.STUCK && ++replans>2)) {
+                    BlockPos badF=ctx.furnace;
+                    ctx.markStationUnreachable(badF,1800);
+                    ctx.nav.clear();
+                    ctx.furnace=null;
+                    stillTicks=0;
+                    replans=0;
+                    if(!"collect".equals(query) && ++furnaceSwaps<3 && ctx.hasLocalFurnace() && ctx.furnace!=null && !ctx.furnace.equals(badF)) {
+                        return Status.RUNNING;
+                    }
                     if("collect".equals(query)) ctx.furnaceReadyTick=ctx.ticks+600;
                     return Status.FAILED;
                 }
@@ -621,12 +672,25 @@ final class Skills {
             }
             Vec3d fCenter=ctx.furnace.toCenterPos();
             if(p.getEyePos().distanceTo(fCenter)>3.8) {
-                if(++replans>4 || !ctx.nav.plan(ctx.c.world,p.getBlockPos(),
-                    q->Vec3d.ofBottomCenter(q).add(0,1.62,0).distanceTo(fCenter)<=3.6,ctx.furnace,3500,68)) {
-                    ctx.markStationUnreachable(ctx.furnace,1800);
+                boolean planned=++replans<=4 && ctx.nav.plan(ctx.c.world,p.getBlockPos(),
+                    q->Vec3d.ofBottomCenter(q).add(0,1.62,0).distanceTo(fCenter)<=3.6,ctx.furnace,3500,68);
+                BlockPos endCell=planned?ctx.nav.route.peekLast():null;
+                boolean reaches=endCell!=null && Vec3d.ofBottomCenter(endCell).add(0,1.62,0).distanceTo(fCenter)<=4.0;
+                if(!planned || !reaches) {
+                    BlockPos badF=ctx.furnace;
+                    ctx.nav.clear();
+                    ctx.markStationUnreachable(badF,1800);
+                    ctx.furnace=null;
+                    replans=0;
+                    stillTicks=0;
+                    if(!"collect".equals(query) && ++furnaceSwaps<3 && ctx.hasLocalFurnace() && ctx.furnace!=null && !ctx.furnace.equals(badF)) {
+                        return Status.RUNNING;
+                    }
                     if("collect".equals(query)) ctx.furnaceReadyTick=ctx.ticks+600;
                     return Status.FAILED;
                 }
+                lastMoveAnchor=p.getPos();
+                stillTicks=0;
                 return Status.RUNNING;
             }
             ctx.label("Using furnace");
@@ -983,13 +1047,18 @@ final class Skills {
         public String id() { return "move"; }
         public String project() { return "Move toward "+target; }
         public boolean worldModifying() { return false; }
-        public boolean canRun(SkillContext ctx) { return true; }
+        public boolean canRun(SkillContext ctx) {
+            if(target.startsWith("base_")) return ctx.playerMemory!=null && ctx.playerMemory.oldBase(ctx.c,target)!=null;
+            if("range".equals(target)) return ctx.playerMemory!=null && ctx.playerMemory.trips(ctx.c).contains("move:range");
+            return true;
+        }
         boolean isFixedTravel() {
-            return "farm".equals(target) || "bed".equals(target) || "furnace".equals(target) ||
+            return target.startsWith("base_") || "farm".equals(target) || "bed".equals(target) || "furnace".equals(target) ||
                    "camp".equals(target) || "death_loot".equals(target);
         }
         public boolean isSatisfied(SkillContext ctx) {
             var p=ctx.c.player;
+            if(target.startsWith("base_")) return goalPos!=null && p.getBlockPos().getSquaredDistance(goalPos)<=12*12;
             if("land".equals(target)) return !p.isTouchingWater() && EscapeSkill.onOpenSurface(ctx.c.world,p.getBlockPos());
             if("bed".equals(target)) return goalPos!=null && p.getBlockPos().getSquaredDistance(goalPos)<=24*24 && ctx.hasLocalBed();
             if("farm".equals(target)) return goalPos!=null && p.getBlockPos().getSquaredDistance(goalPos)<=14*14;
@@ -1048,6 +1117,17 @@ final class Skills {
                 goalPos=ctx.bed;
             } else if("camp".equals(target) || "shelter".equals(target)) {
                 goalPos=ctx.campAnchor();
+            } else if(target.startsWith("base_")) {
+                goalPos=ctx.playerMemory.oldBase(ctx.c,target);
+            } else if("range".equals(target)) {
+                var origin=ctx.playerMemory.departure(ctx.c,true);
+                double angle=p.getSquaredDistance(origin)>24*24
+                    ?Math.atan2(p.getZ()-origin.getZ(),p.getX()-origin.getX())
+                    :Double.isNaN(ctx.lastExploreAngle)?Math.random()*2*Math.PI:ctx.lastExploreAngle;
+                angle+=(Math.random()-0.5)*1.1;
+                ctx.lastExploreAngle=angle;
+                ctx.lastExploreTick=ctx.ticks;
+                goalPos=p.add((int)Math.round(64*Math.cos(angle)),0,(int)Math.round(64*Math.sin(angle)));
             } else if("explore".equals(target)) {
                 boolean daytime=(ctx.c.world.getTimeOfDay()%24000)<12000;
                 // Keep sustained outward momentum across consecutive explore trips so Alden actually ventures far into new biomes!
@@ -1165,8 +1245,8 @@ final class Skills {
                 blockedReason="blocked_no_displacement";
                 return Status.FAILED;
             }
-            boolean longTravel=expedition || "farm".equals(target) || "bed".equals(target) || "furnace".equals(target);
-            int maxTicks=longTravel?700:300;
+            boolean longTravel=target.startsWith("base_") || expedition || "farm".equals(target) || "bed".equals(target) || "furnace".equals(target);
+            int maxTicks=target.startsWith("base_")?2400:longTravel?700:300;
             if(++moveTicks>maxTicks) {
                 ctx.nav.clear();
                 // isSatisfied was checked above. Timed exploration may finish anywhere.
@@ -1196,7 +1276,7 @@ final class Skills {
             boolean inWater=p.isTouchingWater() || bobbingOverWater;
             if(inWater) {
                 ctx.nav.clear();
-                boolean fixedDest="farm".equals(target) || "bed".equals(target) || "furnace".equals(target) || "camp".equals(target) || "death_loot".equals(target);
+                boolean fixedDest=isFixedTravel();
                 BlockPos swimTarget=goalPos;
                 if(!fixedDest && (swimTarget==null || moveTicks%25==0)) {
                     var shore=scanNearestLand(ctx.c.world,p.getBlockPos());
@@ -1269,7 +1349,7 @@ final class Skills {
                     return Status.FAILED;
                 }
                 // If A* stopped on a partial leg toward a distant camp/goal, continue with another leg instead of quitting halfway!
-                if(!isSatisfied(ctx) && goalPos!=null && ++legs<=3) {
+                if(!isSatisfied(ctx) && goalPos!=null && ++legs<=(target.startsWith("base_")?32:3)) {
                     lastLegPos=p.getBlockPos();
                     ctx.nav.clear();
                     return Status.RUNNING;

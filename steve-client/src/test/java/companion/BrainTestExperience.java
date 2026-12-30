@@ -307,6 +307,25 @@ final class BrainTestExperience {
             var home=new ExperienceBook.Point("overworld",5,64,-8);
             var far=new ExperienceBook.Point("overworld",100,64,-8);
             var nether=new ExperienceBook.Point("nether",5,64,-8);
+            {
+                var memory=new ExperienceBook();
+                memory.see("home",home,1,null);
+                memory.see("table",far,2,null);
+                memory.bases.observe(memory,home,1);
+                memory.bases.leave(home,"iron armor");
+                memory.see("farm",far,4,Map.of("crops",12));
+                memory.bases.observe(memory,far,4);
+                memory.places.clear();
+                memory.save(file);
+                var saved=ExperienceBook.load(file).bases;
+                assert saved.sites.size()==2 && saved.returns(far,5,memory).equals(List.of("move:base_1"));
+                assert saved.resolve("base_1",far).at.equals(home) && saved.resolve("base_1",nether)==null;
+                assert saved.departure.equals(home) && saved.purpose.equals("iron armor");
+                saved.observe(memory,home,6);
+                assert saved.departure==null && saved.sites.getFirst().daysHere==2;
+                assert BaseDiary.range(36,9000,20,20)==720 && BaseDiary.range(36,1000,20,20)==0;
+                assert BaseDiary.range(5,9000,20,20)==0 && BaseDiary.range(36,9000,10,20)==0;
+            }
             Files.writeString(file,"""
                 {"peakTier":2,"lessons":[
                   {"cell":"minecraft:overworld/1/1/-2","action":"craft:stone_pickaxe","balance":-1,"day":0},
