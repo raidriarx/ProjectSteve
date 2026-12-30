@@ -178,7 +178,7 @@ final class ProjectProgress {
     static String approachOf(String action) {
         if(action==null || action.isBlank()) return "other";
         if(action.startsWith("hunt:")) return "hunt";
-        if(action.startsWith("smelt:")) return "smelt";
+        if(action.startsWith("smelt:") || action.equals("move:furnace")) return "smelt";
         if(action.startsWith("farm:") || action.equals("move:farm")) return "farm";
         if(action.equals("move:bed")) return "bed_travel";
         if(action.equals("move:explore") || action.equals("move:north") || action.equals("move:south") ||
@@ -338,7 +338,7 @@ final class ProjectProgress {
         if("food_recovery".equals(obj.id)) {
             if("hunt".equals(app) || "farm".equals(app) || "explore".equals(app)) return true;
             if("smelt".equals(app)) return !action.endsWith("_log") && !action.equals("smelt:sand") && !action.equals("smelt:cobblestone");
-            return action.equals("craft:bread") || action.equals("craft:bone_meal") ||
+            return action.equals("craft:bread") || action.equals("craft:bone_meal") || action.equals("move:furnace") ||
                    action.equals("craft:furnace") || action.equals("place:furnace") ||
                    action.equals("craft:crafting_table") || action.equals("place:crafting_table");
         }
@@ -468,7 +468,16 @@ final class ProjectProgress {
             pickViableApproach(activeObjective,viableApproaches==null?List.of():viableApproaches);
             return;
         }
-        // Multi-leg travel toward a distant remembered farm counts as real intermediate progress while closing distance!
+        // Multi-leg travel toward a distant remembered farm or furnace counts as real intermediate progress while closing distance!
+        if(succeeded && "move:furnace".equals(action) && movedHorizontal>=12) {
+            activeObjective.lastLiveMetric=newMetric;
+            activeObjective.lastRawSupply=rawSupply;
+            activeObjective.lastFoodLevel=foodLevel;
+            activeObjective.approachFailures=0;
+            activeObjective.lastFailureReason="";
+            activeObjective.lastOutcome="move:furnace advanced "+movedHorizontal+"m toward remembered furnace";
+            return;
+        }
         // Never ban "farm" mid-journey when move:farm reduced distance by >=10m, and never falsely complete food_recovery!
         if(succeeded && "move:farm".equals(action)) {
             int prevDist=activeObjective.bestFarmDist<=0?Integer.MAX_VALUE:activeObjective.bestFarmDist;

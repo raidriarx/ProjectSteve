@@ -206,6 +206,7 @@ final class RecipePriorities {
         if(inputs.isEmpty()) return null;
         if(inputs.stream().anyMatch(id->bag.getOrDefault(id,0)>0)) {
             if(allowed.contains("smelt:collect")) return "smelt:collect";
+            if(allowed.contains("move:furnace")) return "move:furnace";
             if(allowed.contains("place:furnace")) return "place:furnace";
             return null;
         }
@@ -220,6 +221,19 @@ final class RecipePriorities {
             if(allowed.contains("smelt:"+input)) return "smelt:"+input;
         return null;
     }
+    /**
+     * Universal auto-eat vs cooking policy (vanilla + modded):
+     * Prefer cooking raw foods for 2.5x-3x nutrition & 6x saturation whenever fuel/furnace access exists.
+     * Reserve raw consumption strictly for emergencies (critical hunger <=6, low HP <=10, active combat with hunger <=10, or no cook path).
+     */
+    static boolean shouldAutoEatRaw(int hunger,float hp,boolean danger,boolean hasReadyFood,boolean canCook) {
+        if(hasReadyFood) return false;
+        if(hunger<=6) return true;
+        if(hp<=10.0f && hunger<18) return true;
+        if(danger && hunger<=10) return true;
+        return !canCook && hunger<=12;
+    }
+
     /** Universal check: does any missing upgrade ingredient actually come from mining/smelting ores/minerals (vs mob/animal drops like leather)? */
     boolean requiresMining(Map<String,Integer> deficits) {
         if(deficits==null || deficits.isEmpty()) return false;

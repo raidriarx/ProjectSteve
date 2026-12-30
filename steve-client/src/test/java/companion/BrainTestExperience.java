@@ -976,6 +976,42 @@ final class BrainTestExperience {
             n6Adv.plan("rxdr",false);
             assert "".equals(reloadedNested.progress.commitment.resumedProject)
                 : "resumedProject must trigger ONCE and clear on subsequent normal turns";
+
+            // 22. Codex 12:02 cooking-over-raw auto-eat policy + remembered furnace reuse (zero station spam) + reserve recovery:
+            assert !RecipePriorities.shouldAutoEatRaw(14,20f,false,false,true) : "Must save raw meat to cook at hunger 14 when cook path exists";
+            assert !RecipePriorities.shouldAutoEatRaw(10,18f,false,false,true) : "Must save raw meat to cook at hunger 10 when healthy & safe";
+            assert RecipePriorities.shouldAutoEatRaw(6,20f,false,false,true) : "Emergency critical hunger <=6 allows raw consumption";
+            assert RecipePriorities.shouldAutoEatRaw(14,9f,false,false,true) : "Emergency low HP <=10 allows raw consumption for regen";
+            assert RecipePriorities.shouldAutoEatRaw(9,16f,true,false,true) : "Emergency active combat + hunger <=10 allows raw consumption";
+            assert RecipePriorities.shouldAutoEatRaw(11,20f,false,false,false) : "No cook path available allows raw eating when hungry";
+            assert !RecipePriorities.shouldAutoEatRaw(5,8f,true,true,true) : "Never eat raw when ready-to-eat cooked food is available";
+            // Carrying 3 raw mutton (rawFood=3, safeNutrition=0) with remembered furnace -> move:furnace ranks #1 (no furnace spam!),
+            // then smelt -> collect -> edibleNutrition=18>=12 completes food_recovery & resumes paused project!
+            assert "smelt".equals(ProjectProgress.approachOf("move:furnace"));
+            var cookBook=new ExperienceBook();
+            cookBook.progress.syncObjective("food_recovery","Secure safe food reserve","edibleNutrition>=12 without intervening death",
+                0,12,3,13,0,58,List.of("smelt","hunt","explore"),"move:furnace",List.of("move:furnace"));
+            var furnAvail=new ArrayList<>(List.of("build:work","craft:furnace","hunt:sheep","move:furnace","move:explore"));
+            var furnAdv=new ProjectAdvisor(cookBook,new ProjectAdvisor.Situation(sitePt,58,20,13,0,2,1,true,false,10,0,false,false),furnAvail);
+            furnAdv.applyObjective();
+            furnAdv.syncCommitment("day","Fenced Wheat Garden Base");
+            furnAdv.plan("rxdr",false);
+            assert furnAvail.getFirst().equals("move:furnace") && !furnAvail.contains("craft:furnace") && !furnAvail.contains("build:work")
+                : "Raw food + remembered furnace must route to move:furnace with zero furnace spam: "+furnAvail;
+            // Multi-leg move:furnace travel does not falsely ban smelt mid-trip
+            cookBook.progress.recordObjectiveAttempt("move:furnace",true,0,3,13,"",0,58,List.of("smelt","hunt","explore"),false,68,45);
+            assert !cookBook.progress.activeObjective.failedApproaches.contains("smelt");
+            // Smelt + collect produces 3 cooked mutton (18 nutrition >= 12) -> completes food_recovery & resumes paused garden!
+            cookBook.progress.syncObjective("food_recovery","Secure safe food reserve","edibleNutrition>=12 without intervening death",
+                18,12,0,18,0,58,List.of(),"",List.of());
+            assert cookBook.progress.activeObjective==null : "Cooked reserve >= 12 must complete food_recovery";
+            var postCookAvail=new ArrayList<>(List.of("build:work","move:explore"));
+            var postCookAdv=new ProjectAdvisor(cookBook,new ProjectAdvisor.Situation(sitePt,58,20,18,3,2,1,true,false,10,0,false,false),postCookAvail);
+            postCookAdv.syncCommitment("day","Fenced Wheat Garden Base");
+            postCookAdv.plan("rxdr",false);
+            assert "Fenced Wheat Garden Base".equals(cookBook.progress.commitment.resumedProject)
+                && postCookAvail.contains("build:work")
+                : "Restored cooked reserve must cleanly release pause and resume Fenced Wheat Garden Base";
             System.out.println("Closed-loop objective, respawn guard, and strategy-switch tests passed");
         } finally {
             Files.deleteIfExists(file);

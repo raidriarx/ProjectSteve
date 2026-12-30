@@ -55,6 +55,10 @@ final class Combat {
 
     /** Evaluates ALL Monsters (melee, ranged, flying phantoms/ghasts, slimes, modded bosses) up to 20m + projectiles. */
     static ThreatAssessment assess(MinecraftClient c,ClassBrain.Archetype arch,boolean recentlyHurt) {
+        return assess(c,arch,recentlyHurt,false);
+    }
+
+    static ThreatAssessment assess(MinecraftClient c,ClassBrain.Archetype arch,boolean recentlyHurt,boolean hasKnownFurnace) {
         var p=c.player;
         LivingEntity bestThreat=null;
         double bestScore=Double.POSITIVE_INFINITY;
@@ -108,8 +112,13 @@ final class Combat {
         int weaponSlot=findBestWeapon(p,arch);
         boolean hasWeapon=weaponSlot>=0 && attackDamage(p.getInventory().getStack(weaponSlot))>=4.0;
         int armorScore=totalArmorScore(p);
-        int foodSlot=findSafeFood(p);
-        int edibleCount=countSafeFood(p);
+        boolean dangerNow=bestThreat!=null || projectile;
+        int readySlot=findSafeFood(c,false);
+        boolean canCook=RecipeEngine.canCookNowOrAtKnownStation(c,hasKnownFurnace);
+        boolean allowRaw=RecipePriorities.shouldAutoEatRaw(
+            p.getHungerManager().getFoodLevel(),p.getHealth(),dangerNow,readySlot>=0,canCook);
+        int foodSlot=readySlot>=0?readySlot:(allowRaw?findSafeFood(c,true):-1);
+        int edibleCount=countSafeFood(c);
         return new ThreatAssessment(bestThreat,hostileCount,ranged,projectile,creeperDanger,
             hasShield,hasWeapon,armorScore,weaponSlot,foodSlot,edibleCount);
     }
@@ -173,18 +182,22 @@ final class Combat {
                 return true;
             }
         }
-        // 3. Keep best safe food (or emergency starvation food when food<=5!) accessible on hotbar slot 8!
-        if(findSafeFood(p)<0) {
+        // 3. Keep best ready-to-eat safe food (or raw/starvation food ONLY during emergencies!) accessible on hotbar slot 8!
+        boolean allowRawSwap=RecipePriorities.shouldAutoEatRaw(
+            p.getHungerManager().getFoodLevel(),p.getHealth(),false,false,RecipeEngine.canCookNowOrAtKnownStation(c,true));
+        if(findSafeFood(c,false)<0) {
             int bestFoodSlot=-1;
             float bestFoodScore=-1f;
             boolean starving=p.getHungerManager().getFoodLevel()<=5;
             for(int i=9;i<=35;i++) {
                 var stack=h.getSlot(i).getStack();
-                boolean ok=isSafeFood(stack) || (starving && stack.contains(DataComponentTypes.FOOD) &&
-                    stack.get(DataComponentTypes.FOOD).nutrition()>0 && !stack.isOf(Items.SPIDER_EYE) && !stack.isOf(Items.PUFFERFISH));
-                if(!ok) continue;
+                boolean ready=isReadySafeFood(c,stack);
+                boolean rawOk=allowRawSwap && isSafeFood(stack);
+                boolean emergOk=starving && stack.contains(DataComponentTypes.FOOD) &&
+                    stack.get(DataComponentTypes.FOOD).nutrition()>0 && !stack.isOf(Items.SPIDER_EYE) && !stack.isOf(Items.PUFFERFISH);
+                if(!ready && !rawOk && !emergOk) continue;
                 var food=stack.get(DataComponentTypes.FOOD);
-                float score=food.nutrition()+food.saturation()*0.5f+(isSafeFood(stack)?20f:0f);
+                float score=food.nutrition()+food.saturation()*0.5f+(ready?40f:(rawOk?15f:0f));
                 if(score>bestFoodScore) { bestFoodScore=score; bestFoodSlot=i; }
             }
             if(bestFoodSlot>=9) {
@@ -270,6 +283,43 @@ final class Combat {
         return true;
     }
 
+    /** Safe food that does NOT cook into a higher-nutrition meal (cooked meats, bread, apples, berries, etc.). */
+    static boolean isReadySafeFood(MinecraftClient c,ItemStack stack) {
+        return isSafeFood(stack) && !RecipeEngine.cooksIntoBetterFood(c,stack);
+    }
+
+    /** Picks the highest-nutrition hotbar food, preferring ready/cooked meals and reserving raw cookable food strictly for emergencies. */
+    static int findSafeFood(MinecraftClient c,boolean allowRawEmergency) {
+        if(c==null || c.player==null) return -1;
+        var p=c.player;
+        int bestReady=-1;
+        float bestReadyScore=-1f;
+        int bestRaw=-1;
+        float bestRawScore=-1f;
+        for(int i=0;i<9;i++) {
+            var stack=p.getInventory().getStack(i);
+            if(!isSafeFood(stack)) continue;
+            var food=stack.get(DataComponentTypes.FOOD);
+            float score=food.nutrition()+food.saturation()*0.5f;
+            if(isReadySafeFood(c,stack)) {
+                if(score>bestReadyScore) { bestReadyScore=score; bestReady=i; }
+            } else if(allowRawEmergency) {
+                if(score>bestRawScore) { bestRawScore=score; bestRaw=i; }
+            }
+        }
+        if(bestReady>=0) return bestReady;
+        if(allowRawEmergency && bestRaw>=0) return bestRaw;
+        if(p.getHungerManager().getFoodLevel()<=5) {
+            for(int i=0;i<9;i++) {
+                var stack=p.getInventory().getStack(i);
+                var food=stack.get(DataComponentTypes.FOOD);
+                if(food!=null && food.nutrition()>0 && !stack.isOf(Items.SPIDER_EYE) && !stack.isOf(Items.PUFFERFISH))
+                    return i;
+            }
+        }
+        return -1;
+    }
+
     /** Picks the highest-nutrition hotbar food without harmful status effects (falls back to emergency food like rotten flesh ONLY when starving at food<=5!). */
     static int findSafeFood(PlayerEntity p) {
         int best=-1;
@@ -295,10 +345,32 @@ final class Combat {
         return best;
     }
 
+    /** Counts ready-to-eat safe food items (excluding raw cookable foods so cooking is prioritized over raw consumption). */
+    static int countSafeFood(MinecraftClient c) {
+        if(c==null || c.player==null) return 0;
+        int total=0;
+        for(var stack:c.player.getInventory().main) {
+            if(isReadySafeFood(c,stack)) total+=stack.getCount();
+        }
+        return total;
+    }
+
     static int countSafeFood(PlayerEntity p) {
         int total=0;
         for(var stack:p.getInventory().main) {
             if(isSafeFood(stack)) total+=stack.getCount();
+        }
+        return total;
+    }
+
+    /** Total ready-to-eat safe nutrition points carried in inventory (raw cookable foods tracked separately via rawFood!). */
+    static int totalSafeNutrition(MinecraftClient c) {
+        if(c==null || c.player==null) return 0;
+        int total=0;
+        for(var stack:c.player.getInventory().main) {
+            if(!isReadySafeFood(c,stack)) continue;
+            var food=stack.get(DataComponentTypes.FOOD);
+            if(food!=null) total+=food.nutrition()*stack.getCount();
         }
         return total;
     }

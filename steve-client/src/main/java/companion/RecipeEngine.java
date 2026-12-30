@@ -480,6 +480,53 @@ final class RecipeEngine {
         return false;
     }
 
+    private static Object cookCacheManager;
+    private static final Map<Item,Boolean> COOKS_BETTER_FOOD_CACHE=new HashMap<>();
+
+    /** Universally checks RecipeType.SMELTING: does this food cook into a strictly higher-nutrition safe food (vanilla + modded)? */
+    static boolean cooksIntoBetterFood(MinecraftClient c,ItemStack stack) {
+        if(c==null || c.world==null || stack.isEmpty()) return false;
+        var rawFood=stack.get(DataComponentTypes.FOOD);
+        if(rawFood==null) return false;
+        var manager=c.world.getRecipeManager();
+        if(manager!=cookCacheManager) {
+            COOKS_BETTER_FOOD_CACHE.clear();
+            cookCacheManager=manager;
+        }
+        Item item=stack.getItem();
+        Boolean cached=COOKS_BETTER_FOOD_CACHE.get(item);
+        if(cached!=null) return cached;
+        var reg=c.world.getRegistryManager();
+        boolean better=false;
+        for(var entry:manager.listAllOfType(RecipeType.SMELTING)) {
+            var out=entry.value().getResult(reg);
+            if(!Combat.isSafeFood(out)) continue;
+            var outFood=out.get(DataComponentTypes.FOOD);
+            if(outFood==null || outFood.nutrition()<=rawFood.nutrition()) continue;
+            for(var ing:entry.value().getIngredients()) {
+                if(ing.test(stack)) { better=true; break; }
+            }
+            if(better) break;
+        }
+        COOKS_BETTER_FOOD_CACHE.put(item,better);
+        return better;
+    }
+
+    /** True if the player can reasonably cook raw food soon (has fuel/wood AND a known/carried/craftable furnace). */
+    static boolean canCookNowOrAtKnownStation(MinecraftClient c,boolean hasKnownFurnace) {
+        if(c==null || c.player==null) return false;
+        boolean hasFuel=hasUsableFuel(c);
+        int stone=0;
+        boolean hasFurnace=hasKnownFurnace;
+        for(var s:c.player.getInventory().main) {
+            if(s.isEmpty()) continue;
+            if(!hasFuel && (s.isIn(ItemTags.LOGS) || s.isIn(ItemTags.PLANKS))) hasFuel=true;
+            if(s.isOf(Items.FURNACE)) hasFurnace=true;
+            if(s.isOf(Items.COBBLESTONE) || s.isOf(Items.COBBLED_DEEPSLATE)) stone+=s.getCount();
+        }
+        return hasFuel && (hasFurnace || stone>=8);
+    }
+
     /** Counts raw food items in inventory whose RecipeType.SMELTING output is edible (vanilla + modded!). */
     static int countSmeltableFood(MinecraftClient c) {
         if(c.world==null || c.player==null) return 0;

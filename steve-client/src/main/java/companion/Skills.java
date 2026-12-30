@@ -851,6 +851,7 @@ final class Skills {
             var p=ctx.c.player;
             if("land".equals(target)) return !p.isTouchingWater() && EscapeSkill.onOpenSurface(ctx.c.world,p.getBlockPos());
             if("bed".equals(target)) return goalPos!=null && p.getBlockPos().getSquaredDistance(goalPos)<=24*24 && ctx.hasLocalBed();
+            if("furnace".equals(target)) return ctx.hasLocalFurnace();
             if("camp".equals(target) || "shelter".equals(target)) return ctx.campDistance()>=0 && ctx.campDistance()<=4;
             if("death_loot".equals(target)) {
                 if(goalPos!=null && p.getBlockPos().getSquaredDistance(goalPos)<=12) { ctx.clearDeathLoot(); return true; }
@@ -899,6 +900,8 @@ final class Skills {
                 goalPos=ctx.deathPos;
             } else if("farm".equals(target)) {
                 goalPos=ctx.farm!=null?ctx.farm:(ctx.playerMemory!=null?ctx.playerMemory.rememberedFarm(ctx.c):null);
+            } else if("furnace".equals(target)) {
+                goalPos=ctx.furnace!=null?ctx.furnace:(ctx.playerMemory!=null?ctx.playerMemory.rememberedStation(ctx.c,"furnace"):null);
             } else if("bed".equals(target)) {
                 goalPos=ctx.bed!=null?ctx.bed:(ctx.playerMemory!=null?ctx.playerMemory.rememberedBed(ctx.c):null);
             } else if("camp".equals(target) || "shelter".equals(target)) {
@@ -989,7 +992,7 @@ final class Skills {
             if(isSatisfied(ctx)) return Status.SUCCEEDED;
             boolean expedition="explore".equals(target) || "north".equals(target) || "south".equals(target) ||
                 "east".equals(target) || "west".equals(target);
-            boolean longTravel=expedition || "farm".equals(target) || "bed".equals(target);
+            boolean longTravel=expedition || "farm".equals(target) || "bed".equals(target) || "furnace".equals(target);
             int maxTicks=longTravel?700:300;
             if(++moveTicks>maxTicks) return Status.SUCCEEDED;
             // While scouting for food, yield once we've moved >=10m and a reachable live edible animal comes into view!
@@ -1011,7 +1014,7 @@ final class Skills {
             var p=ctx.c.player;
             boolean inWater=p.isTouchingWater() || !ctx.c.world.getFluidState(p.getBlockPos().down()).isEmpty();
             if(inWater) {
-                boolean fixedDest="farm".equals(target) || "bed".equals(target) || "camp".equals(target) || "death_loot".equals(target);
+                boolean fixedDest="farm".equals(target) || "bed".equals(target) || "furnace".equals(target) || "camp".equals(target) || "death_loot".equals(target);
                 BlockPos swimTarget=goalPos;
                 if(!fixedDest && moveTicks%25==0) {
                     var shore=scanNearestLand(ctx.c.world,p.getBlockPos());

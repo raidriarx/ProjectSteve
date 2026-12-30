@@ -246,6 +246,12 @@ final class SkillRunner {
         var knownFarm=ctx.farm!=null?ctx.farm:(playerMemory!=null?playerMemory.rememberedFarm(ctx.c):null);
         if(nearSurfaceSky && knownFarm!=null && p!=null && p.getBlockPos().getSquaredDistance(knownFarm)>36*36 &&
            p.getBlockPos().getSquaredDistance(knownFarm)<=420*420) choices.add("move:farm");
+        var knownFurnace=ctx.furnace!=null?ctx.furnace:(playerMemory!=null?playerMemory.rememberedStation(ctx.c,"furnace"):null);
+        if(p!=null && !ctx.hasLocalFurnace() && knownFurnace!=null && !ctx.isStationUnreachable(knownFurnace) &&
+           p.getBlockPos().getSquaredDistance(knownFurnace)<=220*220 &&
+           (RecipeEngine.countSmeltableFood(ctx.c)>0 || !RecipeEngine.smeltableInBag(ctx.c).isEmpty())) {
+            choices.add("move:furnace");
+        }
         boolean safeToExplore=!nightOrSunset || (p!=null && Combat.totalArmorScore(p)>=8);
         if(nearSurfaceSky && safeToExplore) {
             choices.add("move:explore");
@@ -275,7 +281,7 @@ final class SkillRunner {
                 for(String act:playerMemory.priorityObjectiveActions())
                     if(list.contains(act) && !mustKeep.contains(act)) mustKeep.add(act);
             }
-            for(String essential:List.of("interact:bed","move:bed","shelter","farm:harvest","farm:grow","craft:bread","move:farm","mine:surface","mine:vein","smelt:collect","move:explore")) {
+            for(String essential:List.of("interact:bed","move:bed","shelter","move:furnace","farm:harvest","farm:grow","craft:bread","move:farm","mine:surface","mine:vein","smelt:collect","move:explore")) {
                 if(list.contains(essential) && !mustKeep.contains(essential)) mustKeep.add(essential);
             }
             var trimmed=new ArrayList<>(list.subList(0,18));

@@ -193,8 +193,8 @@ public final class Steve implements ClientModInitializer {
         self.put("pickTier",skills!=null?skills.ctx.bestPickaxeTier():0);
         self.put("armor",Combat.totalArmorScore(p));
         self.put("shield",combat!=null && combat.hasShield());
-        self.put("edible",Combat.countSafeFood(p));
-        self.put("edibleNutrition",Combat.totalSafeNutrition(p));
+        self.put("edible",Combat.countSafeFood(c));
+        self.put("edibleNutrition",Combat.totalSafeNutrition(c));
         self.put("rawFood",RecipeEngine.countSmeltableFood(c));
         self.put("phase",phase);
         self.put("biome",c.world.getBiome(pos).getKey().map(k->k.getValue().getPath()).orElse("unknown"));
@@ -300,8 +300,8 @@ public final class Steve implements ClientModInitializer {
         self.put("hasWeapon",combat!=null && combat.hasWeapon());
         self.put("armor",Combat.totalArmorScore(p));
         self.put("shield",combat!=null && combat.hasShield());
-        self.put("edible",Combat.countSafeFood(p));
-        self.put("edibleNutrition",Combat.totalSafeNutrition(p));
+        self.put("edible",Combat.countSafeFood(c));
+        self.put("edibleNutrition",Combat.totalSafeNutrition(c));
         self.put("rawFood",RecipeEngine.countSmeltableFood(c));
         self.put("phase",phase);
         self.put("diff",c.world.getDifficulty().getName());
@@ -537,9 +537,10 @@ public final class Steve implements ClientModInitializer {
         }
         if(c.currentScreen!=null || c.isPaused() || c.player.isSpectator()) return;
 
+        boolean hasKnownFurnace=skills!=null && (skills.ctx.hasLocalFurnace() || playerMemory.rememberedStation(c,"furnace")!=null);
         boolean hardMode=c.world.getDifficulty()==net.minecraft.world.Difficulty.HARD;
         if(ticks%4==0 || hurtTicks==79) {
-            combat=Combat.assess(c,archetype,hurtTicks>0);
+            combat=Combat.assess(c,archetype,hurtTicks>0,hasKnownFurnace);
             if(combat.threat()!=null) lastEngaged=combat.threat();
             if(combat.danger() && b.act!=EVADE && b.act!=DEFEND) {
                 if(longThought!=null) { longThought.cancel(false); longThought=null; }
@@ -554,7 +555,7 @@ public final class Steve implements ClientModInitializer {
         boolean fastThreatScan=hurtTicks>0 || (combat!=null && combat.danger()) || (c.world.getTimeOfDay()%24000)>=12500;
         if(ticks++%20==0) decide();
         else if(fastThreatScan && ticks%5==0) {
-            combat=Combat.assess(c,archetype,hurtTicks>0);
+            combat=Combat.assess(c,archetype,hurtTicks>0,hasKnownFurnace);
             if(combat.threat()!=null) lastEngaged=combat.threat();
         }
 
@@ -590,7 +591,8 @@ public final class Steve implements ClientModInitializer {
     void decide() {
         var p=c.player;
         friend=null; animal=null;
-        combat=Combat.assess(c,archetype,hurtTicks>0);
+        boolean hasKnownFurnace=skills!=null && (skills.ctx.hasLocalFurnace() || playerMemory.rememberedStation(c,"furnace")!=null);
+        combat=Combat.assess(c,archetype,hurtTicks>0,hasKnownFurnace);
         if(combat.threat()!=null) lastEngaged=combat.threat();
 
         int progHash=computeProgressHash();

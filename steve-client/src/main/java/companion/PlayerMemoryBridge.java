@@ -112,7 +112,7 @@ final class PlayerMemoryBridge {
     private boolean isObjectiveSatisfied(MinecraftClient c) {
         if(!ready(c) || book.progress.activeObjective==null) return false;
         String id=book.progress.activeObjective.id;
-        if("food_recovery".equals(id)) return Combat.totalSafeNutrition(c.player)>=book.progress.activeObjective.targetMetric;
+        if("food_recovery".equals(id)) return Combat.totalSafeNutrition(c)>=book.progress.activeObjective.targetMetric;
         if("bed_setup".equals(id)) {
             String dim=c.world.getRegistryKey().getValue().toString();
             return book.places.stream().anyMatch(l->"bed".equals(l.type()) && dim.equals(l.at().dimension()));
@@ -123,8 +123,8 @@ final class PlayerMemoryBridge {
     private int lastObjectiveMetric(MinecraftClient c) {
         if(!ready(c) || book.progress.activeObjective==null) return 0;
         String id=book.progress.activeObjective.id;
-        // Strict safe-nutrition reserve (raw inputs are passed separately as rawSupply, NEVER counted toward completion!).
-        if("food_recovery".equals(id)) return Combat.totalSafeNutrition(c.player);
+        // Strict ready-to-eat safe-nutrition reserve (raw cookable foods tracked separately as rawSupply!).
+        if("food_recovery".equals(id)) return Combat.totalSafeNutrition(c);
         if("bed_setup".equals(id) && index!=null) {
             var bag=new HashMap<String,Integer>();
             for(var st:c.player.getInventory().main) if(!st.isEmpty()) bag.merge(id(st.getItem()),st.getCount(),Integer::sum);
@@ -280,11 +280,15 @@ final class PlayerMemoryBridge {
     }
     /** Returns the nearest remembered farm landmark in the current dimension. */
     BlockPos rememberedFarm(MinecraftClient c) {
-        if(!ready(c)) return null;
+        return rememberedStation(c,"farm");
+    }
+    /** Returns the nearest remembered station/landmark of the given type in the current dimension. */
+    BlockPos rememberedStation(MinecraftClient c,String type) {
+        if(!ready(c) || type==null || type.isBlank()) return null;
         String dim=c.world.getRegistryKey().getValue().toString();
         var here=point(c,c.player.getBlockPos());
         return book.places.stream()
-            .filter(l->"farm".equals(l.type()) && dim.equals(l.at().dimension()))
+            .filter(l->type.equals(l.type()) && dim.equals(l.at().dimension()) && ("farm".equals(type) || !book.unstable.contains(l.at())))
             .min(Comparator.comparingLong(l->here.distance(l.at())))
             .map(l->new BlockPos(l.at().x(),l.at().y(),l.at().z()))
             .orElse(null);
@@ -460,7 +464,7 @@ final class PlayerMemoryBridge {
         // 1. Food recovery stays active whenever actual safe nutrition < 12 (even for 2+ low-nutrition items totaling <12!).
         // 2. Next gate: Bed setup when no known bed exists in this dimension and carrying wool (or frequent deaths).
         // 3. Otherwise: Non-food gear upgrade (e.g. iron_pickaxe or modded progression).
-        int safeNutrition=Combat.totalSafeNutrition(c.player);
+        int safeNutrition=Combat.totalSafeNutrition(c);
         int rawFood=RecipeEngine.countSmeltableFood(c);
         int foodLvl=c.player.getHungerManager().getFoodLevel();
         String dim=c.world.getRegistryKey().getValue().toString();
@@ -516,10 +520,19 @@ final class PlayerMemoryBridge {
             if(rawFood>0) {
                 boolean hasLocalFurnace=skills!=null && skills.ctx.hasLocalFurnace();
                 boolean hasLocalTable=skills!=null && skills.ctx.hasLocalWorkbench();
-                if(!hasLocalFurnace && allowed.contains("place:furnace")) prereqs.add("place:furnace");
-                if(!hasLocalFurnace && bag.getOrDefault("furnace",0)==0 && allowed.contains("craft:furnace")) prereqs.add("craft:furnace");
-                if(!hasLocalTable && allowed.contains("place:crafting_table")) prereqs.add("place:crafting_table");
-                if(!hasLocalTable && bag.getOrDefault("crafting_table",0)==0 && allowed.contains("craft:crafting_table")) prereqs.add("craft:crafting_table");
+                BlockPos knownFurnace=rememberedStation(c,"furnace");
+                double knownFurnaceDist=knownFurnace!=null?Math.sqrt(c.player.getBlockPos().getSquaredDistance(knownFurnace)):Double.POSITIVE_INFINITY;
+                // Reuse an existing remembered furnace (move:furnace) before crafting/placing a new one — zero station spam!
+                if(!hasLocalFurnace && allowed.contains("move:furnace") && knownFurnaceDist<=220) {
+                    prereqs.add("move:furnace");
+                } else {
+                    if(!hasLocalFurnace && allowed.contains("place:furnace")) prereqs.add("place:furnace");
+                    if(!hasLocalFurnace && bag.getOrDefault("furnace",0)==0 && knownFurnaceDist>180 && allowed.contains("craft:furnace"))
+                        prereqs.add("craft:furnace");
+                    if(!hasLocalTable && allowed.contains("place:crafting_table")) prereqs.add("place:crafting_table");
+                    if(!hasLocalTable && bag.getOrDefault("crafting_table",0)==0 && allowed.contains("craft:crafting_table"))
+                        prereqs.add("craft:crafting_table");
+                }
             }
             // Carried cookable food (rawFood * 5 + safeNutrition >= 12) can already close the gap -> pause hunting and run prerequisites!
             boolean carriedCanCloseGap=rawFood>0 && (safeNutrition+rawFood*5>=12);

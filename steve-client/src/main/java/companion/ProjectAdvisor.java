@@ -158,7 +158,10 @@ final class ProjectAdvisor {
         } else if(totalCrops>0) {
             report.put("farmStatus",totalCrops+" growing crops at "+loc+" (max stage "+maxAge+"/7; stay within 80m or bonemeal so crops keep ticking)");
             // Gently prefer nearby productive work over wandering out of simulation-distance=6 while crops are growing!
-            if(dist>=0 && dist<=80 && s.meals>0) {
+            boolean hasLocalAlternative=s.meals>0 || allowed.stream().anyMatch(a->
+                a.startsWith("hunt:") || a.startsWith("smelt:") || a.equals("move:furnace") ||
+                a.equals("farm:till") || a.equals("farm:plant") || a.equals("farm:grow"));
+            if(dist>=0 && dist<=80 && hasLocalAlternative) {
                 for(String move:List.of("move:explore","move:north","move:east","move:south","move:west")) {
                     if(allowed.contains(move)) {
                         var cur=options.get(move);
@@ -230,7 +233,7 @@ final class ProjectAdvisor {
                 allowed.removeIf(a->a.startsWith("build:"));
             }
             if(s.meals==0) {
-                var keep=new HashSet<String>(List.of("move:land","escape","mine:surface","interact:bed","move:bed","shelter","move:camp",
+                var keep=new HashSet<String>(List.of("move:land","escape","mine:surface","interact:bed","move:bed","shelter","move:camp","move:furnace",
                     "rest","ponder","continue","visit","invite","store:withdraw","smelt:collect","farm:harvest",
                     "farm:grow","farm:plant","farm:till","farm:seeds","move:farm","craft:bone_meal","craft:bread",
                     "move:explore","move:north","move:east","move:south","move:west"));
