@@ -139,10 +139,12 @@ final class SkillRunner {
             }
         }
 
-        // 2. Bed interaction only when night/sunset or respawn not yet bound.
-        if((nightOrSunset || !ctx.bedBound) &&
-           (ctx.hasLocalBed() || ctx.findNearestBlock(st->st.isIn(BlockTags.BEDS),24)!=null)) {
+        // 2. Bed interaction locally, OR long-range dusk/night return (`move:bed`) to last verified bed beyond local range (no fixed radius cap!).
+        boolean localBedNow=ctx.hasLocalBed() || ctx.findNearestBlock(st->st.isIn(BlockTags.BEDS),24)!=null;
+        if((nightOrSunset || !ctx.bedBound) && localBedNow) {
             choices.add("interact:bed");
+        } else if(nightOrSunset && (ctx.bed!=null || (playerMemory!=null && playerMemory.rememberedBed(ctx.c)!=null))) {
+            choices.add("move:bed");
         }
 
         if(ctx.allowWorldModify) {
@@ -270,7 +272,7 @@ final class SkillRunner {
                 for(String act:playerMemory.priorityObjectiveActions())
                     if(list.contains(act) && !mustKeep.contains(act)) mustKeep.add(act);
             }
-            for(String essential:List.of("farm:harvest","farm:grow","craft:bread","move:farm","mine:surface","mine:vein","smelt:collect","move:explore")) {
+            for(String essential:List.of("interact:bed","move:bed","shelter","farm:harvest","farm:grow","craft:bread","move:farm","mine:surface","mine:vein","smelt:collect","move:explore")) {
                 if(list.contains(essential) && !mustKeep.contains(essential)) mustKeep.add(essential);
             }
             var trimmed=new ArrayList<>(list.subList(0,18));

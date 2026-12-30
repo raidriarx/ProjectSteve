@@ -850,6 +850,7 @@ final class Skills {
         public boolean isSatisfied(SkillContext ctx) {
             var p=ctx.c.player;
             if("land".equals(target)) return !p.isTouchingWater() && EscapeSkill.onOpenSurface(ctx.c.world,p.getBlockPos());
+            if("bed".equals(target)) return goalPos!=null && p.getBlockPos().getSquaredDistance(goalPos)<=24*24 && ctx.hasLocalBed();
             if("camp".equals(target) || "shelter".equals(target)) return ctx.campDistance()>=0 && ctx.campDistance()<=4;
             if("death_loot".equals(target)) {
                 if(goalPos!=null && p.getBlockPos().getSquaredDistance(goalPos)<=12) { ctx.clearDeathLoot(); return true; }
@@ -898,6 +899,8 @@ final class Skills {
                 goalPos=ctx.deathPos;
             } else if("farm".equals(target)) {
                 goalPos=ctx.farm;
+            } else if("bed".equals(target)) {
+                goalPos=ctx.bed!=null?ctx.bed:(ctx.playerMemory!=null?ctx.playerMemory.rememberedBed(ctx.c):null);
             } else if("camp".equals(target) || "shelter".equals(target)) {
                 goalPos=ctx.campAnchor();
             } else if("explore".equals(target)) {

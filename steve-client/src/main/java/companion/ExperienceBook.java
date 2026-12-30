@@ -95,6 +95,61 @@ final class ExperienceBook {
     final Map<String,Point> camps=new LinkedHashMap<>();
     record Encounter(String friend,String activity,long day,Point at,String biome) {}
     final List<Encounter> encounters=new ArrayList<>();
+    /** Bounded rolling episode summary generated strictly from observed actions/outcomes during Ponder (separate from live facts!). */
+    record EpisodeSummary(long day,String phase,String dimension,String area,String summary,List<String> tags) {}
+    List<EpisodeSummary> episodeSummaries=new ArrayList<>();
+
+    void recordEpisodeSummary(long day,String phase,String dimension,String area,String summary,Collection<String> tags) {
+        if(summary==null || summary.isBlank()) return;
+        if(episodeSummaries==null) episodeSummaries=new ArrayList<>();
+        String clean=summary.strip();
+        if(clean.length()>220) clean=clean.substring(0,220);
+        if(!episodeSummaries.isEmpty()) {
+            var last=episodeSummaries.getFirst();
+            if(last.day==day && Objects.equals(last.phase,phase) && last.summary.equals(clean)) return;
+        }
+        var cleanTags=tags==null?List.<String>of():tags.stream().filter(t->t!=null && !t.isBlank())
+            .map(t->t.toLowerCase(Locale.ROOT)).distinct().limit(8).toList();
+        episodeSummaries.addFirst(new EpisodeSummary(day,phase==null?"day":phase,
+            dimension==null?"minecraft:overworld":dimension,area==null?"":area,clean,cleanTags));
+        while(episodeSummaries.size()>12) episodeSummaries.removeLast();
+    }
+
+    /** Recalls top relevant past observed episode summaries for Fast (<=2) or Ponder (<=4). Never overrides live facts. */
+    List<String> recallEpisodes(String dimension,String phase,String project,String activeObjective,
+                                String pausedProject,List<String> allowed,boolean ponder) {
+        if(episodeSummaries==null || episodeSummaries.isEmpty()) return List.of();
+        var queryTokens=new HashSet<String>();
+        for(String src:List.of(Objects.toString(phase,""),Objects.toString(project,""),
+            Objects.toString(activeObjective,""),Objects.toString(pausedProject,""))) {
+            for(String tok:src.toLowerCase(Locale.ROOT).split("[^a-z0-9_]+"))
+                if(tok.length()>=3) queryTokens.add(tok);
+        }
+        if(allowed!=null) {
+            for(String a:allowed) {
+                int idx=a.indexOf(':');
+                queryTokens.add(idx>0?a.substring(0,idx):a);
+                if(idx>0) queryTokens.add(a.substring(idx+1));
+            }
+        }
+        record Scored(EpisodeSummary e,int score,int index) {}
+        var scored=new ArrayList<Scored>();
+        for(int i=0;i<episodeSummaries.size();i++) {
+            var e=episodeSummaries.get(i);
+            int sc=Math.max(0,12-i); // mild recency tie-breaker
+            if(Objects.equals(dimension,e.dimension)) sc+=8;
+            if(Objects.equals(phase,e.phase)) sc+=4;
+            if(e.tags!=null) {
+                for(String t:e.tags) if(queryTokens.contains(t)) sc+=10;
+            }
+            String low=e.summary.toLowerCase(Locale.ROOT);
+            for(String q:queryTokens) if(low.contains(q)) sc+=3;
+            scored.add(new Scored(e,sc,i));
+        }
+        scored.sort((a,b)->b.score!=a.score?Integer.compare(b.score,a.score):Integer.compare(a.index,b.index));
+        return scored.stream().limit(ponder?4:2)
+            .map(s->"[past day "+s.e.day+" "+s.e.phase+"] "+s.e.summary).toList();
+    }
     void encounter(String friend,String activity,long day,Point at,String biome) {
         if(encounters.stream().anyMatch(e->e.friend.equals(friend) && e.activity.equals(activity) &&
             e.day==day && e.at.distance(at)<32*32)) return;
@@ -132,6 +187,7 @@ final class ExperienceBook {
             if(book!=null && book.places!=null && book.lessons!=null && book.friends!=null &&
                 book.risks!=null && book.interests!=null && book.crafts!=null) {
                 if(book.mobDrops==null) book.mobDrops=new LinkedHashMap<>();
+                if(book.episodeSummaries==null) book.episodeSummaries=new ArrayList<>();
                 // Migrate positive executor outcomes from pre-history worlds. Never import LLM text.
                 for(var lesson:book.lessons.reversed()) {
                     if(lesson.balance>0) book.recordCraft(lesson.action,lesson.cell,lesson.day);

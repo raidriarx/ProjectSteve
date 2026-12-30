@@ -52,6 +52,69 @@ final class ProjectAdvisor {
         if(!defer.isEmpty() && allowed.stream().anyMatch(a->!defer.contains(a) && !Set.of("rest","ponder","continue").contains(a)))
             allowed.removeIf(defer::contains);
     }
+    private boolean nightInterruptActive;
+    private String nightSafetyAction="";
+
+    /** Safe dusk/night interruption: returns to distant remembered bed (even >85m), or prioritizes nearby refuge, and suppresses unrelated build/stone detours. */
+    void duskSafety(boolean hasRememberedBed,String bedCoords,int bedDist) {
+        if(!s.night || s.addressed || s.armor>=8) {
+            nightInterruptActive=false;
+            nightSafetyAction="";
+            return;
+        }
+        if(allowed.contains("interact:bed")) {
+            offer("interact:bed",124,"sleep in nearby bed before monsters overwhelm you");
+            nightSafetyAction="interact:bed";
+        } else if(allowed.contains("move:bed") && hasRememberedBed) {
+            // If remembered bed is reachable within moderate distance, walk straight home; if very far (>260m), prefer nearby shelter if available!
+            int score=(bedDist>=0 && bedDist>260 && allowed.contains("shelter"))?110:120;
+            String label=bedCoords.isEmpty()?"remembered bed":(bedCoords+(bedDist>=0?" ("+bedDist+"m)":""));
+            offer("move:bed",score,"return to "+label+" for the night");
+            if(allowed.contains("shelter")) offer("shelter",bedDist>260?118:112,"build nearby night refuge");
+            nightSafetyAction=(bedDist>260 && allowed.contains("shelter"))?"shelter":"move:bed";
+        } else if(allowed.contains("shelter")) {
+            offer("shelter",118,"build safe refuge for the night");
+            nightSafetyAction="shelter";
+        } else if(allowed.contains("move:camp")) {
+            offer("move:camp",114,"return to camp for night safety");
+            nightSafetyAction="move:camp";
+        } else if(allowed.contains("rest")) {
+            nightSafetyAction="rest";
+        }
+        nightInterruptActive=!nightSafetyAction.isEmpty();
+        if(nightInterruptActive) {
+            // Suppress unrelated build/stone/log detours at dusk/night while preserving safety, emergency food/bed crafting & failover!
+            var keep=new HashSet<String>(List.of("interact:bed","move:bed","shelter","move:camp","move:land",
+                "escape","mine:surface","rest","ponder","continue","visit","invite","smelt:collect","store:withdraw",
+                "craft:white_bed","place:white_bed","craft:crafting_table","place:crafting_table","craft:furnace","place:furnace"));
+            var obj=book.progress.activeObjective;
+            if(obj!=null) {
+                obj.ensureLists();
+                if(!obj.nextAction.isEmpty() && ("food_recovery".equals(obj.id) || "bed_setup".equals(obj.id)))
+                    keep.add(obj.nextAction);
+            }
+            for(String a:allowed) {
+                if(a.endsWith("_bed") || a.startsWith("smelt:") && !a.endsWith("_log") && !a.equals("smelt:sand") && !a.equals("smelt:cobblestone"))
+                    keep.add(a);
+            }
+            if(allowed.stream().anyMatch(a->keep.contains(a) && !Set.of("rest","ponder","continue").contains(a))) {
+                allowed.removeIf(a->!keep.contains(a));
+            }
+        }
+    }
+
+    void syncCommitment(String phase,String currentProject) {
+        var obj=book.progress.activeObjective;
+        String liveObj=obj!=null?obj.label:"";
+        String exactNext="";
+        if(obj!=null && !obj.nextAction.isEmpty() && allowed.contains(obj.nextAction)) exactNext=obj.nextAction;
+        else if(!nightSafetyAction.isEmpty() && allowed.contains(nightSafetyAction)) exactNext=nightSafetyAction;
+        else if(!allowed.isEmpty()) exactNext=allowed.getFirst();
+        boolean foodInterrupt=obj!=null && "food_recovery".equals(obj.id) && s.meals==0;
+        book.progress.syncCommitment(phase,s.day,currentProject,liveObj,exactNext,nightInterruptActive,nightSafetyAction,foodInterrupt);
+        book.progress.describeCommitment(report);
+    }
+
     void farmStatus(int totalCrops,int matureCrops,int maxAge,String coords,int dist) {
         farmStatus(totalCrops,matureCrops,maxAge,coords,dist,true);
     }
@@ -206,6 +269,15 @@ final class ProjectAdvisor {
         if(foodDetour && ("build".equals(context.get("active")) || s.food<=6 &&
            Set.of("gather","breed","place","inspect","rest").contains(String.valueOf(context.get("active")))))
             allowed.remove("continue");
+        // Revalidate stale "before nightfall" / night-urgency goals once dawn arrives!
+        if(!s.night && context.get("goal") instanceof Map<?,?> goal) {
+            String gText=String.valueOf(goal.get("text"));
+            if(staleNightGoal(gText)) {
+                String clean=gText.replaceAll("(?i)\\s*(before nightfall|for night safety|night-safe route|skip dangerous night)","").strip();
+                if(clean.isEmpty()) clean="Resume daytime progression";
+                context.put("goal",Map.of("text",clean,"revalidatedAtDawn",true));
+            }
+        }
         String replacement=s.meals==0?"Secure food, then prepare irrigated farmland":"Prepare irrigated farmland";
         if(context.get("goal") instanceof Map<?,?> goal && seedStorage(String.valueOf(goal.get("text"))))
             context.put("goal",Map.of("text",replacement,"stale",true));
@@ -223,6 +295,11 @@ final class ProjectAdvisor {
                 state.put("phases",phases.stream().map(r->seedStorage(String.valueOf(r))?replacement:r).toList());
             context.put("mindset",state);
         }
+    }
+    private static boolean staleNightGoal(String objective) {
+        if(objective==null || objective.isBlank()) return false;
+        String text=objective.toLowerCase(Locale.ROOT);
+        return text.contains("before nightfall") || text.contains("night-safe") || text.contains("for night safety");
     }
     private static boolean seedStorage(String objective) {
         String text=objective.toLowerCase(Locale.ROOT);

@@ -265,6 +265,17 @@ final class PlayerMemoryBridge {
         var at=trail.at();
         return new BlockPos(at.x(),at.y(),at.z());
     }
+    /** Returns the nearest remembered verified bed landmark in the current dimension (no fixed radius cap!). */
+    BlockPos rememberedBed(MinecraftClient c) {
+        if(!ready(c)) return null;
+        String dim=c.world.getRegistryKey().getValue().toString();
+        var here=point(c,c.player.getBlockPos());
+        return book.places.stream()
+            .filter(l->"bed".equals(l.type()) && dim.equals(l.at().dimension()) && !book.unstable.contains(l.at()))
+            .min(Comparator.comparingLong(l->here.distance(l.at())))
+            .map(l->new BlockPos(l.at().x(),l.at().y(),l.at().z()))
+            .orElse(null);
+    }
     private void survey(SkillContext ctx,ExperienceBook.Point here) {
         var c=ctx.c;
         if(!dimension.equals(here.dimension())) {
@@ -299,7 +310,10 @@ final class PlayerMemoryBridge {
         see(ctx,"chest",ctx.chest);
         see(ctx,"bed",ctx.bed);
         see(ctx,"farm",ctx.farm);
-        // If ctx.farm is remembered from properties in an unloaded chunk and no "farm" exists in places yet, seed it!
+        // If ctx.bed or ctx.farm is remembered from properties in an unloaded chunk and absent from places, seed it!
+        if(ctx.bed!=null && book.places.stream().noneMatch(l->"bed".equals(l.type()) && here.dimension().equals(l.at().dimension()))) {
+            book.see("bed",point(c,ctx.bed),day(c),null);
+        }
         if(ctx.farm!=null && book.places.stream().noneMatch(l->"farm".equals(l.type()) && here.dimension().equals(l.at().dimension()))) {
             book.see("farm",point(c,ctx.farm),day(c),null);
         }
@@ -448,7 +462,8 @@ final class PlayerMemoryBridge {
             book.places.stream().filter(l->"farm".equals(l.type()) && dim.equals(l.at().dimension()))
                 .map(l->new BlockPos(l.at().x(),l.at().y(),l.at().z())).findFirst().orElse(null);
         int farmDist=knownFarmPos!=null?(int)Math.round(Math.sqrt(c.player.getBlockPos().getSquaredDistance(knownFarmPos))):-1;
-        boolean farmLoaded=knownFarmPos!=null && c.world.isChunkLoaded(knownFarmPos);
+        // Only mark "verified empty" when within cropStats observation range (<=96m) AND loaded!
+        boolean farmLoaded=knownFarmPos!=null && c.world.isChunkLoaded(knownFarmPos) && farmDist<=96;
         if(liveCrops>0 || knownFarmPos!=null) {
             advisor.farmStatus(liveCrops,matureCrops,maxCropAge,knownFarmPos!=null?knownFarmPos.toShortString():"",farmDist,farmLoaded);
         }
@@ -657,6 +672,11 @@ final class PlayerMemoryBridge {
             Boolean.TRUE.equals(self.get("shield")),Set.of("sunset","night").contains(String.valueOf(self.get("phase"))),
             b.boredom,b.social,b.seconds<b.quietUntil,Boolean.TRUE.equals(context.get("addressed")));
         var advisor=new ProjectAdvisor(book,s,allowed);
+        String phaseName=self.get("phase")!=null?String.valueOf(self.get("phase")):"day";
+        BlockPos remBed=rememberedBed(c);
+        if(remBed==null && skills.ctx.bed!=null && "minecraft:overworld".equals(here.dimension())) remBed=skills.ctx.bed;
+        int bedDist=remBed!=null?(int)Math.round(Math.sqrt(c.player.getBlockPos().getSquaredDistance(remBed))):-1;
+        advisor.duskSafety(remBed!=null,remBed!=null?remBed.toShortString():"",bedDist);
         dependencies(c,context,advisor,allowed,s.tier(),skills);
         boolean newSite=site!=null && site.distance(here)<=16*16;
         if(mindset==null || mindset.activeBuild==null) {
@@ -681,9 +701,17 @@ final class PlayerMemoryBridge {
         if(mindset!=null && mindset.activeBuild!=null)
             advisor.observeBuild(context,Objects.hash(mindset.activeBuild.palette,mindset.activeBuild.layers));
         advisor.reconcileGoal(context);
-        var report=advisor.plan("rxdr",context.containsKey("terrainMap"));
-        if(near || s.addressed() || context.containsKey("terrainMap"))
-            book.socialRecall(report,"rxdr",near,context.containsKey("terrainMap"));
+        boolean isPonder=context.containsKey("terrainMap");
+        String activeProj=mindset!=null && mindset.activeBuild!=null?mindset.activeBuild.name:(mindset!=null?mindset.projectTitle:book.project);
+        advisor.syncCommitment(phaseName,activeProj);
+        if(isPonder) distillEpisode(here,phaseName,activeProj,allowed);
+        var report=advisor.plan("rxdr",isPonder);
+        String objText=book.progress.activeObjective!=null?book.progress.activeObjective.label:"";
+        String pausedText=book.progress.commitment!=null?book.progress.commitment.pausedProject:"";
+        var notes=book.recallEpisodes(here.dimension(),phaseName,activeProj,objText,pausedText,allowed,isPonder);
+        if(!notes.isEmpty()) report.put("episodeNotes",notes);
+        if(near || s.addressed() || isPonder)
+            book.socialRecall(report,"rxdr",near,isPonder);
         if(s.meals()<2 || context.containsKey("terrainMap")) {
             long tick=c.world.getTime();
             var trail=book.foodTrail(here,tick,s.day());
@@ -751,6 +779,44 @@ final class PlayerMemoryBridge {
             book.save(file);
             lastSave=b.seconds;
             System.out.println("Steve memory "+report);
+        }
+    }
+
+    /** Generates one compact, factual rolling episode summary during Ponder strictly from observed outcomes (zero hallucination!). */
+    private void distillEpisode(ExperienceBook.Point here,String phase,String project,List<String> allowed) {
+        var recent=book.history.recall(here.dimension(),allowed,true);
+        var tags=new LinkedHashSet<String>();
+        tags.add(phase);
+        var sb=new StringBuilder();
+        if(book.progress.commitment!=null) {
+            book.progress.commitment.ensureStrings();
+            if(!book.progress.commitment.pauseReason.isEmpty()) {
+                sb.append("Paused ").append(book.progress.commitment.pausedProject)
+                  .append(" (").append(book.progress.commitment.pauseReason).append("); ");
+                tags.add(book.progress.commitment.pauseReason);
+            } else if(!book.progress.commitment.objective.isEmpty()) {
+                sb.append("Focus: ").append(book.progress.commitment.objective).append("; ");
+            }
+        } else if(project!=null && !project.isBlank()) {
+            sb.append("Project: ").append(project).append("; ");
+        }
+        if(!recent.isEmpty()) {
+            sb.append("observed ");
+            int n=0;
+            for(var e:recent.entrySet()) {
+                if(n++>=3) break;
+                if(n>1) sb.append("; ");
+                sb.append(e.getKey()).append(" -> ").append(e.getValue());
+                String k=e.getKey();
+                int colon=k.indexOf(':');
+                tags.add(colon>0?k.substring(0,colon):k);
+                if(colon>0) tags.add(k.substring(colon+1));
+            }
+        }
+        if(sb.length()>0) {
+            book.recordEpisodeSummary(book.progress.commitment!=null?book.progress.commitment.updatedDay:0,
+                phase,here.dimension(),here.coords(),sb.toString(),tags);
+            book.save(file);
         }
     }
 }

@@ -804,6 +804,85 @@ final class BrainTestExperience {
             assert moveFarmAvail.getFirst().equals("move:farm") && !moveFarmAvail.contains("gather:logs")
                 && String.valueOf(mfRep.get("farmStatus")).contains("unloaded/unknown")
                 : "Unloaded farm must surface move:farm cleanly during food_recovery: "+moveFarmAvail+" rep="+mfRep.get("farmStatus");
+
+            // 19. Codex 10:35 + rxdr context continuity: dusk interruption to distant remembered bed (204m > 85m!),
+            // suppress stone/fence detours at night, persist shared commitment + pause/resume across restart,
+            // and resume + revalidate stale "before nightfall" goal at dawn!
+            var duskBook=new ExperienceBook();
+            var farPos=new ExperienceBook.Point("minecraft:overworld",172,83,-160);
+            var bedPos=new ExperienceBook.Point("minecraft:overworld",22,74,-22);
+            duskBook.see("bed",bedPos,52,null);
+            // Before sunset (daytime): project proceeds normally without dusk interruption
+            var dayAvail=new ArrayList<>(List.of("build:work","gather:stone","move:explore"));
+            var dayAdv=new ProjectAdvisor(duskBook,new ProjectAdvisor.Situation(farPos,53,20,18,2,2,1,true,false,10,0,false,false),dayAvail);
+            dayAdv.duskSafety(true,"22, 74, -22",204);
+            dayAdv.syncCommitment("day","Fenced Wheat Garden Base");
+            var dayRep=dayAdv.plan("rxdr",false);
+            assert dayAvail.contains("build:work") && dayAvail.contains("gather:stone")
+                && String.valueOf(dayRep.get("commitment")).contains("Fenced Wheat Garden Base");
+            // At sunset/night (204m from bed, beyond 85m local range!): move:bed ranks #1, stone/build suppressed, commitment pauses project!
+            var nightAvail=new ArrayList<>(List.of("gather:stone","build:work","move:bed","move:explore"));
+            var nightAdv=new ProjectAdvisor(duskBook,new ProjectAdvisor.Situation(farPos,53,20,18,2,2,1,true,true,10,0,false,false),nightAvail);
+            nightAdv.duskSafety(true,"22, 74, -22",204);
+            nightAdv.syncCommitment("night","Fenced Wheat Garden Base");
+            var nightRep=nightAdv.plan("rxdr",false);
+            assert nightAvail.getFirst().equals("move:bed")
+                && !nightAvail.contains("gather:stone") && !nightAvail.contains("build:work")
+                : "At night 204m from bed, move:bed must rank #1 and suppress stone/build: "+nightAvail;
+            assert duskBook.progress.commitment!=null
+                && "Fenced Wheat Garden Base".equals(duskBook.progress.commitment.pausedProject)
+                && "dusk_safety".equals(duskBook.progress.commitment.pauseReason)
+                && "dawn_or_slept".equals(duskBook.progress.commitment.resumeCondition);
+            // Save & reload across restart -> saved commitment + pause reason + resume trigger survive!
+            duskBook.recordEpisodeSummary(53,"night","minecraft:overworld","172,83,-160",
+                "Paused Fenced Wheat Garden Base (dusk_safety); observed move:bed -> returning home",List.of("night","dusk_safety","bed"));
+            duskBook.save(file);
+            var reloadedDusk=ExperienceBook.load(file);
+            assert reloadedDusk.progress.commitment!=null
+                && "Fenced Wheat Garden Base".equals(reloadedDusk.progress.commitment.pausedProject)
+                && "dusk_safety".equals(reloadedDusk.progress.commitment.pauseReason)
+                && "dawn_or_slept".equals(reloadedDusk.progress.commitment.resumeCondition);
+            // At dawn: pause clears, paused project resumes, and stale "before nightfall" goal is revalidated!
+            var dawnCtx=new LinkedHashMap<String,Object>();
+            dawnCtx.put("goal",Map.of("text","Secure farm site before nightfall"));
+            var dawnAvail=new ArrayList<>(List.of("build:work","gather:stone","move:explore"));
+            var dawnAdv=new ProjectAdvisor(reloadedDusk,new ProjectAdvisor.Situation(bedPos,54,20,18,2,2,1,true,false,10,0,false,false),dawnAvail);
+            dawnAdv.duskSafety(true,"22, 74, -22",0);
+            dawnAdv.reconcileGoal(dawnCtx);
+            dawnAdv.syncCommitment("day","Fenced Wheat Garden Base");
+            var dawnRep=dawnAdv.plan("rxdr",false);
+            assert "".equals(reloadedDusk.progress.commitment.pauseReason)
+                && "Fenced Wheat Garden Base".equals(reloadedDusk.progress.commitment.resumedProject)
+                && !String.valueOf(dawnCtx.get("goal")).toLowerCase(Locale.ROOT).contains("before nightfall")
+                && String.valueOf(dawnRep.get("commitment")).contains("resumedAtDawn=Fenced Wheat Garden Base")
+                : "At dawn, dusk pause must resume Fenced Wheat Garden Base and revalidate stale nightfall goal";
+
+            // 20. Bounded rolling episode summaries (<=12), relevance recall, and conflicting stale summary loses to live state!
+            for(int i=0;i<16;i++) {
+                reloadedDusk.recordEpisodeSummary(40+i,"day","minecraft:overworld","0,70,0",
+                    "Day "+(40+i)+" observed mining iron and tending farm plot #"+i,List.of("day","iron","farm"));
+            }
+            reloadedDusk.recordEpisodeSummary(50,"night","minecraft:overworld","0,70,0",
+                "Had 0 food and no bed; starving near river",List.of("food","bed","night"));
+            assert reloadedDusk.episodeSummaries.size()==12 : "Rolling summaries must stay strictly bounded <= 12";
+            reloadedDusk.save(file);
+            var reloadedNotes=ExperienceBook.load(file);
+            assert reloadedNotes.episodeSummaries.size()==12;
+            var fastNotes=reloadedNotes.recallEpisodes("minecraft:overworld","day","Iron Mine","Upgrade to iron_pickaxe","",List.of("mine:descend"),false);
+            var ponderNotes=reloadedNotes.recallEpisodes("minecraft:overworld","day","Iron Mine","Upgrade to iron_pickaxe","",List.of("mine:descend"),true);
+            assert fastNotes.size()==2 && ponderNotes.size()==4 : "Fast recalls <=2, Ponder recalls <=4";
+            // Conflicting stale summary ("0 food and no bed") MUST lose to live state (3 meals, known bed, iron upgrade)!
+            var liveAvail=new ArrayList<>(List.of("mine:descend","move:explore"));
+            reloadedNotes.progress.syncObjective("upgrade:iron_pickaxe","Upgrade to iron_pickaxe","iron_pickaxe crafted",
+                3,5,0,20,0,54,List.of("mine_descend"),"mine:descend",List.of("mine:descend"),"craft:iron_pickaxe",false);
+            var liveAdv=new ProjectAdvisor(reloadedNotes,new ProjectAdvisor.Situation(bedPos,54,20,20,3,2,1,true,false,10,0,false,false),liveAvail);
+            liveAdv.syncCommitment("day","Iron Mine");
+            var liveRep=liveAdv.plan("rxdr",false);
+            assert "Upgrade to iron_pickaxe".equals(reloadedNotes.progress.commitment.objective)
+                && "mine:descend".equals(reloadedNotes.progress.commitment.nextAction)
+                && "".equals(reloadedNotes.progress.commitment.pauseReason)
+                && liveRep.get("commitment").toString().contains("mine:descend")
+                : "Conflicting stale summary must never override live commitment";
             System.out.println("Closed-loop objective, respawn guard, and strategy-switch tests passed");
         } finally {
             Files.deleteIfExists(file);

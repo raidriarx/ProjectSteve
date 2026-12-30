@@ -45,13 +45,112 @@ final class ProjectProgress {
         }
     }
 
+    /** Shared concise live commitment across Fast & Ponder: objective, next feasible action, paused project + why, resume trigger. */
+    static final class LiveCommitment {
+        String objective="";
+        String nextAction="";
+        String pausedProject="";
+        String pauseReason="";
+        String resumeCondition="";
+        String resumedProject="";
+        String phaseAtSet="day";
+        long updatedDay;
+
+        void ensureStrings() {
+            if(objective==null) objective="";
+            if(nextAction==null) nextAction="";
+            if(pausedProject==null) pausedProject="";
+            if(pauseReason==null) pauseReason="";
+            if(resumeCondition==null) resumeCondition="";
+            if(resumedProject==null) resumedProject="";
+            if(phaseAtSet==null) phaseAtSet="day";
+        }
+    }
+
     final List<String> recent=new ArrayList<>();
     final List<String> achievements=new ArrayList<>();
     final Map<String,Integer> bestBuild=new LinkedHashMap<>();
     final Map<String,String> verifiedBuilds=new LinkedHashMap<>();
     ActiveObjective activeObjective;
+    LiveCommitment commitment;
     int attempts;
     String lastSite="";
+
+    /** Synchronizes the single shared Fast/Ponder live commitment across dusk/dawn phase transitions & survival interrupts. */
+    void syncCommitment(String phase,long day,String currentProject,String liveObjective,String exactNext,
+                        boolean nightInterrupt,String nightAction,boolean foodInterrupt) {
+        if(commitment==null) commitment=new LiveCommitment();
+        commitment.ensureStrings();
+        String curPhase=(phase==null || phase.isBlank())?"day":phase.toLowerCase(Locale.ROOT);
+        String proj=currentProject==null?"":currentProject.strip();
+        String objLabel=(liveObjective==null || liveObjective.isBlank())?proj:liveObjective.strip();
+        String next=exactNext==null?"":exactNext.strip();
+
+        // 1. Dawn / phase-change revalidation: when dusk_safety pause finishes at dawn, resume the paused project cleanly!
+        if(!nightInterrupt && "dusk_safety".equals(commitment.pauseReason)) {
+            commitment.resumedProject=commitment.pausedProject;
+            commitment.pausedProject="";
+            commitment.pauseReason="";
+            commitment.resumeCondition="";
+        }
+        // Clear food_recovery pause once safe meals are restored!
+        if(!foodInterrupt && "food_recovery".equals(commitment.pauseReason)) {
+            commitment.resumedProject=commitment.pausedProject;
+            commitment.pausedProject="";
+            commitment.pauseReason="";
+            commitment.resumeCondition="";
+        }
+
+        // 2. Active dusk/night safety interruption overrides daytime work and remembers what was paused + resume trigger.
+        if(nightInterrupt) {
+            if(commitment.pausedProject.isEmpty() && !proj.isEmpty() && !proj.toLowerCase(Locale.ROOT).contains("sleep")) {
+                commitment.pausedProject=proj;
+            }
+            commitment.objective="Return to bed or safe refuge for the night";
+            commitment.nextAction=(nightAction!=null && !nightAction.isBlank())?nightAction:next;
+            commitment.pauseReason="dusk_safety";
+            commitment.resumeCondition="dawn_or_slept";
+            commitment.resumedProject="";
+            commitment.phaseAtSet=curPhase;
+            commitment.updatedDay=day;
+            return;
+        }
+
+        // 3. Active food_recovery (0 meals) pauses discretionary build/mining projects until reserve >= 12.
+        if(foodInterrupt) {
+            if(commitment.pausedProject.isEmpty() && !proj.isEmpty() && !proj.toLowerCase(Locale.ROOT).contains("food")) {
+                commitment.pausedProject=proj;
+            }
+            commitment.objective=objLabel.isEmpty()?"Secure safe food reserve":objLabel;
+            commitment.nextAction=next;
+            commitment.pauseReason="food_recovery";
+            commitment.resumeCondition="edibleNutrition>=12";
+            commitment.phaseAtSet=curPhase;
+            commitment.updatedDay=day;
+            return;
+        }
+
+        // 4. Normal daytime commitment: live objective (or resumed paused project) + exact feasible next action.
+        String activeTitle=!objLabel.isEmpty()?objLabel:(!commitment.resumedProject.isEmpty()?commitment.resumedProject:proj);
+        commitment.objective=activeTitle;
+        commitment.nextAction=next;
+        commitment.phaseAtSet=curPhase;
+        commitment.updatedDay=day;
+    }
+
+    void describeCommitment(Map<String,Object> report) {
+        if(commitment==null) return;
+        commitment.ensureStrings();
+        if(commitment.objective.isEmpty() && commitment.nextAction.isEmpty() && commitment.pausedProject.isEmpty()) return;
+        var out=new LinkedHashMap<String,Object>();
+        if(!commitment.objective.isEmpty()) out.put("objective",commitment.objective);
+        if(!commitment.nextAction.isEmpty()) out.put("nextAction",commitment.nextAction);
+        if(!commitment.pausedProject.isEmpty()) out.put("pausedProject",commitment.pausedProject);
+        if(!commitment.pauseReason.isEmpty()) out.put("pauseReason",commitment.pauseReason);
+        if(!commitment.resumeCondition.isEmpty()) out.put("resumeCondition",commitment.resumeCondition);
+        if(!commitment.resumedProject.isEmpty()) out.put("resumedAtDawn",commitment.resumedProject);
+        report.put("commitment",out);
+    }
 
     /** Universal classifier mapping any action into a general strategy family (works across food, gear, building, & mods). */
     static String approachOf(String action) {
@@ -59,6 +158,7 @@ final class ProjectProgress {
         if(action.startsWith("hunt:")) return "hunt";
         if(action.startsWith("smelt:")) return "smelt";
         if(action.startsWith("farm:") || action.equals("move:farm")) return "farm";
+        if(action.equals("move:bed")) return "bed_travel";
         if(action.equals("move:explore") || action.equals("move:north") || action.equals("move:south") ||
            action.equals("move:east") || action.equals("move:west")) return "explore";
         if(action.startsWith("gather:") && action.endsWith("_ore")) return "mine_ore";
