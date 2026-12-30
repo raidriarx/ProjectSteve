@@ -432,6 +432,8 @@ final class ProjectAdvisor {
     // Defer discretionary work only when there is a real alternative. Retain escape,
     // ongoing food preparation, player requests and the unfinished blueprint.
     private boolean foodDetour;
+    private MotivationState motivation;
+    void applyMotivation(MotivationState ms) { this.motivation=ms; }
     private void provisioning(RecipePriorities.Meal meal) {
         if(s.meals>0 || s.food>14 || s.addressed) return;
         report.put("priority","No safe meals. Secure food before resuming the project. Seeds need time to grow.");
@@ -681,6 +683,18 @@ final class ProjectAdvisor {
         if(!vulnerable && s.boredom>=70) {
             offer("move:explore",56,"discover somewhere new");
             offer("inspect",58,"investigate something interesting");
+        }
+        if(motivation!=null && !vulnerable && !foodDetour && !s.night && (s.meals>0 || s.food>12) &&
+           motivation.activeAspiration!=null && !motivation.activeAspiration.achieved) {
+            for(String a:allowed) {
+                if(motivation.matchesActiveAspiration(a)) {
+                    var cur=options.get(a);
+                    int base=cur!=null?cur.score:55;
+                    // Bounded tie-break bias only (<= +12, capped at 96) so survival/food/dusk_safety ALWAYS outrank!
+                    int boosted=Math.min(96,base+12);
+                    options.put(a,new Step(a,boosted,cur!=null && !cur.reason.isEmpty()?cur.reason:"advance aspiration: "+motivation.activeAspiration.want));
+                }
+            }
         }
         // Escalate only when several independent strategies keep failing in this same area.
         var failed=book.lessons.stream().filter(l->!(advancing && l.action().equals("build:work")) && l.cell().equals(s.here.cell()) && l.balance()<=-3 &&

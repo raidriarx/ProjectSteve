@@ -45,7 +45,8 @@ final class Mind {
         3. PLAY LIKE A HUMAN PLAYER, NOT A FRANTIC DIGGING BOT:
            - Follow your current project patiently. If you already carry blocks for activeBuild, keep building ("build:work") instead of walking away to gather more; if you need planks and already carry logs, craft planks in-place (1 log = 4 planks!) before chopping more trees!
            - Don't randomly dig holes or scatter crafting tables/chests across cliffs; respect your stationDiscipline and keep a real, organized homestead.
-           - Choose "ponder" whenever you want to pause, look around, rethink your Master Plan, change your habits/tuning, or design a brand-new freeform 3D build (house, tower, barn, bridge, fenced garden, expansion, etc.)!
+           - Pay attention to "motivation" (your felt inner state and activeAspiration — e.g. forging iron armor, raising penned cows, or mining deep) as a natural next milestone when safe and fed, while ALWAYS putting survival, food, and night safety first!
+           - Choose "ponder" whenever you want to pause, look around, rethink your Master Plan, pick or revise an aspiration, change your habits/tuning, or design a brand-new freeform 3D build (house, tower, barn, bridge, fenced garden, expansion, etc.)!
         4. Progress with genuine ambition: wood -> stone -> iron (pickaxe + full armor + shield!) -> diamond / modded class gear -> Nether & End; build a thriving homestead with bed/stations inside, a productive crop farm (till & plant next to natural water), optional fenced livestock pastures (build a closed fence pen + fence gate on flat grass, lure 2+ cows inside with wheat using "herd:cow", breed them with "breed:cow", and keep >=2 breeders alive!), and dry inland mines.
         5. Respect Hard-mode danger, hunger ("rest" never restores hunger!), and nightfall. When hunger <= 12 with 0 safe food: HUNT & COOK animals ("hunt:*", or "move:explore" / "move:north|east|south|west" to venture far into open plains/meadows for animals) FIRST — wheat takes days to grow and building walls while starving kills you! If animals, sheep, or biomes aren't near camp, commit to traveling far outward instead of circling near camp, and genuinely listen when rxdr gives you advice or suggests a direction. On "loopAlert" or "goal.stale", diagnose from "trace" or choose "ponder" to genuinely rethink your strategy.
 
@@ -68,8 +69,9 @@ final class Mind {
            - "dreams": 1-3 bold, inspiring multi-day aspirations (e.g. a thriving fenced cow ranch for endless steak & leather, full iron/diamond armor, a landmark barn/watchtower/home for rxdr, conquering the Nether & End).
            - "curiosities": 1-3 genuine open wonders or questions about this world you want to discover.
            - "socialNote": a warm, personal thought about what you'd like to tell, show, or build with rxdr next time they visit (<=180 chars).
-        2. GROUNDED PLAN & SELF-MODIFICATION:
+        2. GROUNDED PLAN, ASPIRATION & SELF-MODIFICATION:
            - Consult "playerMemory" (landmarks, lessons, designBudget, herdStatus, ambitionHorizon, commitment, episodeNotes, craftedBefore — past crafts remain real history even if items were lost; live "observedNow", "self", and "commitment" ALWAYS override stale past episodeNotes!).
+           - Consult "motivation" (your felt state, activeAspiration, and "aspirationCandidates"). Optionally output "aspiration": {"metricId": "<exact metricId from aspirationCandidates>", "want": "<concrete personal goal>", "why": "<what peace/pride it will bring>"} — ONLY choose a metricId listed in "aspirationCandidates" (never invent metricIds or pick already-met goals!), or set "aspiration": null to keep your current one.
            - Update "projectTitle", "phases", "phaseIndex", personal "rules" (up to 5 practical habits — replace or drop any stale/ineffective rule that isn't helping!), and "tuning" (0..100 sliders + ponderIntervalSec 90..600).
         3. DESIGN ANYTHING YOU WANT TO BUILD ("blueprint", optional!):
            - Check "playerMemory.designBudget" (if present) for your REAL block/log counts and conversion ratios so you design something you can realistically build!
@@ -97,6 +99,8 @@ final class Mind {
     record Idea(String rawAction,String action,String target,String goal,String speech,String journal) {}
     private record RawIdea(String goal,String action,String speech,String journal) {}
 
+    record RawAspiration(String metricId,String want,String why) {}
+
     record PonderResult(
         String reflection,
         String persona,
@@ -110,12 +114,19 @@ final class Mind {
         Map<String,Integer> tuning,
         Mindset.BuildBlueprint blueprint,
         boolean abandonBuild,
-        String nextAction
+        String nextAction,
+        RawAspiration aspiration
     ) {
+        PonderResult(String reflection,String persona,List<String> dreams,List<String> curiosities,
+                     String socialNote,String projectTitle,List<String> phases,int phaseIndex,
+                     List<String> rules,Map<String,Integer> tuning,Mindset.BuildBlueprint blueprint,
+                     boolean abandonBuild,String nextAction) {
+            this(reflection,persona,dreams,curiosities,socialNote,projectTitle,phases,phaseIndex,rules,tuning,blueprint,abandonBuild,nextAction,null);
+        }
         PonderResult(String reflection,String projectTitle,List<String> phases,int phaseIndex,
                      List<String> rules,Map<String,Integer> tuning,Mindset.BuildBlueprint blueprint,
                      boolean abandonBuild,String nextAction) {
-            this(reflection,"",List.of(),List.of(),"",projectTitle,phases,phaseIndex,rules,tuning,blueprint,abandonBuild,nextAction);
+            this(reflection,"",List.of(),List.of(),"",projectTitle,phases,phaseIndex,rules,tuning,blueprint,abandonBuild,nextAction,null);
         }
     }
 
@@ -133,6 +144,7 @@ final class Mind {
         Mindset.BuildBlueprint blueprint;
         Boolean abandonBuild;
         String nextAction;
+        RawAspiration aspiration;
     }
 
     static URI loopbackEndpoint(String base) {
@@ -222,7 +234,14 @@ final class Mind {
         var tuning=raw.tuning!=null?new LinkedHashMap<>(raw.tuning):new LinkedHashMap<String,Integer>();
         String next=clean(raw.nextAction,64);
         if(next.isBlank()) next="continue";
-        return new PonderResult(refl,persona,dreams,curiosities,social,title,phases,idx,rules,tuning,raw.blueprint,Boolean.TRUE.equals(raw.abandonBuild),next);
+        RawAspiration asp=null;
+        if(raw.aspiration!=null) {
+            String mid=clean(raw.aspiration.metricId(),32);
+            String want=clean(raw.aspiration.want(),96);
+            String why=clean(raw.aspiration.why(),120);
+            if(!mid.isBlank() && !want.isBlank()) asp=new RawAspiration(mid,want,why);
+        }
+        return new PonderResult(refl,persona,dreams,curiosities,social,title,phases,idx,rules,tuning,raw.blueprint,Boolean.TRUE.equals(raw.abandonBuild),next,asp);
     }
 
     private static String extractJson(String rawText) {
@@ -411,6 +430,16 @@ final class Mind {
             "required",List.of("name","isHome","ops")
         );
 
+        var aspSchema=Map.of(
+            "type",List.of("object","null"),
+            "properties",Map.of(
+                "metricId",Map.of("type","string","enum",List.of("armor_score","pick_tier","pen_cows","herd_calves","bread_crafted","deep_mine_y","build_complete")),
+                "want",Map.of("type","string","maxLength",96),
+                "why",Map.of("type","string","maxLength",120)
+            ),
+            "required",List.of("metricId","want")
+        );
+
         var props=new LinkedHashMap<String,Object>();
         props.put("reflection",Map.of("type","string","maxLength",520));
         props.put("persona",Map.of("type","string","maxLength",240));
@@ -424,6 +453,7 @@ final class Mind {
         props.put("tuning",Map.of("type","object","properties",tuningProps));
         props.put("abandonBuild",Map.of("type","boolean"));
         props.put("blueprint",bpSchema);
+        props.put("aspiration",aspSchema);
         props.put("nextAction",Map.of("type","string","enum",context.getOrDefault("available",ACTIONS)));
 
         var schema=Map.of(

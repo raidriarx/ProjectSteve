@@ -1254,6 +1254,90 @@ final class BrainTestExperience {
                 "Ambitious rancher",List.of("Build cow ranch"),List.of(),"","Cow Ranch",List.of("Build pen"),0,
                 List.of("Rule A"),Map.of(),null,false,"continue"),300,0,70,0);
             assert ms.diary.size()==2 : "Duplicate diary prose across history must be skipped: "+ms.diary;
+
+            // 30. Codex 17:05 Bounded Motivational Heuristics & Externally Verified Aspirations:
+            var mot=new MotivationState();
+            var live0=new LinkedHashMap<String,Integer>(Map.of("armor_score",0,"pick_tier",3,"deep_mine_y",64,"bread_crafted",1));
+            mot.migrateLegacyIfNeeded(42,20,90,20,live0);
+            assert mot.migrated && mot.chronicStressInt()<=MotivationState.CHRONIC_STRESS_CAP
+                : "Migration must initialize bounded stress without fear lock: "+mot.chronicStressInt();
+            // (a) Productive repetition MUST NOT be punished by low novelty!
+            for(int i=0;i<10;i++) mot.recordActionOutcome("farm:harvest",true,"");
+            assert mot.driveInt()>=50 : "Productive harvesting repetition must not drain drive: "+mot.driveInt();
+            // Unproductive repetition DOES drain drive (raising derived boredom)
+            int driveBeforeStall=mot.driveInt();
+            for(int i=0;i<5;i++) mot.recordActionOutcome("move:explore",false,"");
+            assert mot.driveInt()<driveBeforeStall-15 && mot.derivedBoredom(0,false)>55
+                : "Unproductive repetition must lower drive and raise derived boredom";
+            // (b) Whitelist + reject invented, impossible, and already-met aspirations:
+            var cands=mot.eligibleCandidates(live0,false,0,0,false,0,0);
+            assert !mot.proposeAspiration("invented_metric","Win","why",cands,1,1) : "Invented metric must be rejected";
+            assert !mot.proposeAspiration("herd_calves","Breed calf","why",cands,1,1) : "Impossible herd_calves without pen must be rejected";
+            assert !mot.proposeAspiration("pick_tier","Iron pick","why",
+                mot.eligibleCandidates(Map.of("armor_score",15,"pick_tier",4,"deep_mine_y",-50,"bread_crafted",10),false,0,0,false,0,0),1,1)
+                : "Already-met pick_tier=4 must be rejected";
+            // Valid next-rung armor aspiration (0 -> 6)
+            assert mot.proposeAspiration("armor_score","Forge iron armor","stop dying to skeletons",cands,1,2)
+                && mot.activeAspiration!=null && mot.activeAspiration.target==6;
+            // (c) Interrupted aspiration survives survival detour AND JSON save/reload, then resumes!
+            assert !mot.evaluateExternal(live0,true,3) && mot.activeAspiration.pausedForSurvival;
+            Path motFile=Files.createTempDirectory("steve-mot").resolve("mindset.json");
+            try {
+                var savedMs=new Mindset();
+                savedMs.motivation=mot;
+                Files.writeString(motFile,Mindset.JSON.toJson(savedMs));
+                var reloadedMs=Mindset.load(motFile);
+                mot=reloadedMs.motivation;
+                assert mot.activeAspiration!=null && "armor_score".equals(mot.activeAspiration.metricId)
+                    && mot.activeAspiration.target==6 : "Interrupted aspiration must persist across reload";
+            } finally {
+                Files.deleteIfExists(motFile);
+                Files.deleteIfExists(motFile.getParent());
+            }
+            // (d) Survival override: while starving (food=4, meals=0), aspiration MUST NOT outrank survival/food actions!
+            var survAvail=new ArrayList<>(List.of("craft:iron_chestplate","farm:harvest","move:explore"));
+            var survAdv=new ProjectAdvisor(ranchBook,new ProjectAdvisor.Situation(sitePt,87,12,4,0,3,0,true,false,60,10,false,false),survAvail);
+            survAdv.survival(new RecipePriorities(),Map.of(),true);
+            survAdv.applyMotivation(mot);
+            survAdv.plan("rxdr",false);
+            assert survAvail.getFirst().equals("farm:harvest") && !survAvail.contains("craft:iron_chestplate")
+                : "Survival/food must always outrank aspiration: "+survAvail;
+            // When safe & fed, bounded motivation tie-break lifts matching aspiration action cleanly!
+            var safeAvail=new ArrayList<>(List.of("move:explore","craft:iron_chestplate"));
+            mot.evaluateExternal(live0,false,4);
+            var safeAdv=new ProjectAdvisor(ranchBook,new ProjectAdvisor.Situation(sitePt,87,20,18,3,3,0,true,false,40,10,false,false),safeAvail);
+            safeAdv.applyMotivation(mot);
+            safeAdv.plan("rxdr",false);
+            assert safeAvail.getFirst().equals("craft:iron_chestplate")
+                : "When safe and fed, bounded aspiration tie-break should prioritize matching action: "+safeAvail;
+            // (e) External completion + out-of-order/duplicate callback safety + drop/re-equip anti-exploit!
+            double fulfBefore=mot.fulfillment;
+            double stressBefore=mot.chronicStress;
+            var liveMet=new LinkedHashMap<String,Integer>(Map.of("armor_score",6,"pick_tier",3,"deep_mine_y",64,"bread_crafted",1));
+            assert mot.evaluateExternal(liveMet,false,10) : "First verified armor>=6 must complete aspiration";
+            assert mot.activeAspiration==null && mot.fulfillment>fulfBefore+15 && mot.chronicStress<stressBefore-10
+                : "Verified aspiration completion must raise fulfillment and relieve chronic stress";
+            double fulfAfter=mot.fulfillment;
+            // Out-of-order (seq=9) and duplicate (seq=10) callbacks MUST be ignored!
+            assert !mot.evaluateExternal(liveMet,false,9) && !mot.evaluateExternal(liveMet,false,10)
+                && Math.abs(mot.fulfillment-fulfAfter)<0.001 : "Out-of-order/duplicate callbacks must not double-reward";
+            // Drop/unequip armor (armor_score -> 0) and re-equip (armor_score -> 6) MUST NOT re-allow or retrigger armor_score:6!
+            assert !mot.evaluateExternal(Map.of("armor_score",0),false,11);
+            var afterUnequipCands=mot.eligibleCandidates(Map.of("armor_score",0,"pick_tier",3,"deep_mine_y",64,"bread_crafted",1),false,0,0,false,0,0);
+            assert afterUnequipCands.stream().noneMatch(c->"armor_score".equals(c.metricId()) && c.target()==6)
+                : "Monotonic highWater must prevent unequip/re-equip retrigger of armor_score:6";
+            assert !mot.proposeAspiration("armor_score","Re-equip cheese","exploit",
+                List.of(new MotivationState.Candidate("armor_score","gear",0,6,"fake")),2,12)
+                : "Completed aspiration key armor_score:6 must never retrigger via drop/re-equip";
+            // (f) Active-elapsed-time hedonic adaptation + fast acute vs slow chronic stress + bounded bond:
+            mot.acuteStress=80;
+            mot.chronicStress=75;
+            mot.bond=70;
+            for(int i=0;i<20;i++) mot.tickActive(15,false,20f,18,true,false,false);
+            assert mot.acuteStressInt()==0 : "Acute stress must decay fast once safe: "+mot.acuteStressInt();
+            assert mot.chronicStressInt()<65 : "Chronic stress must recover steadily when safe/fed (no fear lock): "+mot.chronicStressInt();
+            assert mot.fulfillment<fulfAfter-5 : "Fulfillment must hedonically adapt back toward baseline over active time";
+            assert mot.bondInt()<60 : "Bond must decay gently back toward baseline (never permanent following): "+mot.bondInt();
             System.out.println("Closed-loop objective, respawn guard, and strategy-switch tests passed");
         } finally {
             Files.deleteIfExists(file);

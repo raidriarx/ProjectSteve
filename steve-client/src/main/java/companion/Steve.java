@@ -237,7 +237,8 @@ public final class Steve implements ClientModInitializer {
             var pos=c.player.getBlockPos();
             var prevBuild=mindset!=null?mindset.activeBuild:null;
             if(mindset!=null) {
-                mindset.applyPonder(res,b.seconds,pos.getX(),pos.getY(),pos.getZ());
+                mindset.applyPonder(res,b.seconds,pos.getX(),pos.getY(),pos.getZ(),
+                    playerMemory.lastAspirationCandidates(),playerMemory.nextMotivationSeq());
                 currentGoal=mindset.currentPhase();
                 goalSetSec=b.seconds;
                 needs.topWant=currentGoal;
@@ -465,6 +466,10 @@ public final class Steve implements ClientModInitializer {
                 deathLogged=true;
                 playerMemory.onDeath(c);
                 needs.onDeath();
+                if(mindset!=null && mindset.motivation!=null) {
+                    mindset.motivation.onDeath(needs.deaths);
+                    mindset.save();
+                }
                 needs.save(b.memory);
                 b.memory.setProperty("deathPos",c.player.getBlockPos().toShortString());
                 b.memory.setProperty("deathEpoch",String.valueOf(System.currentTimeMillis()/1000L));
@@ -521,7 +526,11 @@ public final class Steve implements ClientModInitializer {
                 needs.onKill();
                 needs.save(b.memory);
                 String mobName=lastEngaged.getType().getName().getString();
-                b.reward(30);
+                if(mindset!=null && mindset.motivation!=null) {
+                    mindset.motivation.onStressRelief("kill:"+needs.kills,4.0,5.0);
+                } else {
+                    b.reward(30);
+                }
                 Journal.say("Victory","Defeated a "+mobName.toLowerCase(Locale.ROOT)+" (kills: "+needs.kills+").");
             }
             lastEngaged=null;
@@ -663,10 +672,21 @@ public final class Steve implements ClientModInitializer {
 
         boolean atHome=skills!=null && skills.campDistance()>=0 && skills.campDistance()<=12;
         boolean healthy=p.getHealth()>=18f && p.getHungerManager().getFoodLevel()>=16;
-        b.updateHomeMood(atHome,nightOrSunset,healthy);
-        if(atHome && !combat.danger() && healthy && b.homeSeconds>0 && b.homeSeconds%15==0) {
-            int calmFloor=mindset!=null?Math.max(15,mindset.tuning.cautionBias/2):(hardMode?25:15);
-            needs.calmAtHome(calmFloor);
+        if(mindset!=null && mindset.motivation!=null) {
+            // Single writer: active-elapsed-time update for all 4 bounded motivational families + derived Brain/Needs views.
+            mindset.motivation.tickActive(1,combat.danger(),p.getHealth(),p.getHungerManager().getFoodLevel(),
+                atHome,nightOrSunset,friend!=null && d<12);
+            b.homeSeconds=atHome?b.homeSeconds+1:0;
+            b.boredom=mindset.motivation.derivedBoredom(b.homeSeconds,nightOrSunset);
+            b.joy=mindset.motivation.derivedJoy();
+            needs.caution=mindset.motivation.derivedCaution();
+            if(b.seconds%60==0) mindset.save();
+        } else {
+            b.updateHomeMood(atHome,nightOrSunset,healthy);
+            if(atHome && !combat.danger() && healthy && b.homeSeconds>0 && b.homeSeconds%15==0) {
+                int calmFloor=Math.max(15,hardMode?25:15);
+                needs.calmAtHome(calmFloor);
+            }
         }
 
         boolean idleExpected=b.act==REST || b.act==EAT || p.isSleeping() || (skills!=null && skills.isIdleExpected());

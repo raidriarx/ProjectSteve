@@ -21,6 +21,13 @@ final class PlayerMemoryBridge {
     private Object recipeManager;
     private final Map<String,Item> equipment=new HashMap<>();
     private List<String> lastViableApproaches=List.of();
+    private Mindset activeMindset;
+    private List<MotivationState.Candidate> lastAspirationCandidates=List.of();
+    private long motivationEventSeq=0;
+    private int lastObservedY=64;
+
+    List<MotivationState.Candidate> lastAspirationCandidates() { return lastAspirationCandidates; }
+    long nextMotivationSeq() { return ++motivationEventSeq; }
 
     void open(Brain brain) {
         close();
@@ -168,6 +175,34 @@ final class PlayerMemoryBridge {
         }
         int before=book.crafts.size();
         book.result(point(c,c.player.getBlockPos()),key,success,day(c));
+        if(activeMindset!=null && activeMindset.motivation!=null) {
+            int curY=c.player.getBlockY();
+            boolean deeperMine=key.startsWith("mine:") && curY<lastObservedY;
+            boolean productive=success && (
+                !book.history.lastGained.isEmpty() ||
+                deeperMine ||
+                key.startsWith("farm:") || key.startsWith("craft:") || key.startsWith("smelt:") ||
+                key.startsWith("build:") || key.startsWith("breed:") || key.startsWith("herd:") ||
+                key.equals("interact:bed") || key.startsWith("hunt:")
+            );
+            String noveltyKey="";
+            if(success && !book.history.lastGained.isEmpty() && book.crafts.size()>before) {
+                noveltyKey="craft:"+book.history.lastGained.iterator().next();
+            } else if(success && key.equals("breed:cow")) {
+                noveltyKey="breed_cow:"+day(c);
+            }
+            if(success && "craft:bread".equals(key) && book.history.lastGained.contains("bread")) {
+                activeMindset.motivation.highWater.merge("bread_crafted",1,Integer::sum);
+            }
+            activeMindset.motivation.recordActionOutcome(key,productive,noveltyKey);
+            if(success && key.equals("interact:bed")) {
+                activeMindset.motivation.onStressRelief("sleep:"+day(c),10.0,4.0);
+            }
+            if(success && (key.startsWith("breed:") || key.startsWith("herd:"))) {
+                activeMindset.motivation.onWarmthEvent(8.0,6.0);
+            }
+            lastObservedY=curY;
+        }
         if(book.progress.activeObjective!=null) {
             int rawFood=RecipeEngine.countSmeltableFood(c);
             int foodLvl=c.player.getHungerManager().getFoodLevel();
@@ -763,7 +798,10 @@ final class PlayerMemoryBridge {
         var site=mindset!=null && mindset.hasScoutedSite && here.dimension().equals("minecraft:overworld")
             ?new ExperienceBook.Point(here.dimension(),mindset.siteX,mindset.siteY,mindset.siteZ):null;
         book.updateCamp(here,site);
-        if(mindset!=null) book.track(mindset.projectTitle,mindset.currentPhase(),day(c));
+        if(mindset!=null) {
+            activeMindset=mindset;
+            book.track(mindset.projectTitle,mindset.currentPhase(),day(c));
+        }
         boolean near=visibleFriend(c);
         if(near && !together) onSocial(c,"visit");
         if(near && b.tagging && !playing) onSocial(c,"game");
@@ -780,6 +818,39 @@ final class PlayerMemoryBridge {
         int bedDist=remBed!=null?(int)Math.round(Math.sqrt(c.player.getBlockPos().getSquaredDistance(remBed))):-1;
         advisor.duskSafety(remBed!=null,remBed!=null?remBed.toShortString():"",bedDist);
         dependencies(c,context,advisor,allowed,s.tier(),skills);
+        if(mindset!=null && mindset.motivation!=null) {
+            var extMetrics=new LinkedHashMap<String,Integer>();
+            extMetrics.put("armor_score",s.armor());
+            extMetrics.put("pick_tier",s.tier());
+            extMetrics.put("deep_mine_y",c.player.getBlockY());
+            extMetrics.put("bread_crafted",mindset.motivation.highWaterOf("bread_crafted",book.crafts.containsKey("bread")?1:0));
+            var verifiedPen=WorldSkills.HerdSkill.scanVerifiedPen(skills.ctx);
+            int[] penCounts=verifiedPen!=null?WorldSkills.HerdSkill.countInsidePen(c.world,verifiedPen,"cow"):new int[]{0,0};
+            if(verifiedPen!=null) {
+                extMetrics.put("pen_cows",penCounts[0]);
+                extMetrics.put("herd_calves",penCounts[1]);
+            }
+            int bMatched=0, bTotal=0;
+            if(mindset.activeBuild!=null) {
+                var rep=ArchitectSkill.analyzeBuild(skills.ctx,mindset.activeBuild);
+                bMatched=rep.done(); bTotal=rep.total();
+                extMetrics.put("build_complete",bMatched);
+            }
+            mindset.motivation.migrateLegacyIfNeeded(b.boredom,b.joy,s.night()?45:30,b.social,extMetrics);
+            boolean survivalDetour=s.food()<=8 || (s.meals()==0 && s.food()<=12) || s.hp()<=10 || s.night();
+            if(mindset.motivation.evaluateExternal(extMetrics,survivalDetour,nextMotivationSeq())) {
+                Journal.say("Milestone",mindset.motivation.lastAchievedSummary);
+                System.out.println(Mind.BOT_NAME+" ASPIRATION ACHIEVED: "+mindset.motivation.lastAchievedSummary);
+                mindset.save();
+            }
+            if(s.meals()>=2 && Combat.totalSafeNutrition(c)>=12) {
+                mindset.motivation.onStressRelief("food_reserve:"+day(c),8.0,3.0);
+            }
+            lastAspirationCandidates=mindset.motivation.eligibleCandidates(extMetrics,verifiedPen!=null,penCounts[0],
+                skills.ctx.count(Items.WHEAT),mindset.activeBuild!=null,bMatched,bTotal);
+            advisor.applyMotivation(mindset.motivation);
+            context.put("motivation",mindset.motivation.toPromptMap(context.containsKey("terrainMap")?lastAspirationCandidates:List.of()));
+        }
         boolean newSite=site!=null && site.distance(here)<=16*16;
         if(mindset==null || mindset.activeBuild==null) {
             for(var place:book.nearby(here)) {

@@ -28,7 +28,7 @@ final class SkillContext {
     final MinecraftClient c;
     final Brain b;
     final Walk.Navigator nav=new Walk.Navigator();
-    final Set<BlockPos> rejected=new HashSet<>();
+    final Map<BlockPos,Integer> rejectedUntil=new HashMap<>();
     final boolean allowWorldModify;
     Mindset mindset;
 
@@ -110,8 +110,18 @@ final class SkillContext {
     private final Map<BlockPos,Integer> unreachableUntil=new HashMap<>();
 
     void reject(BlockPos pos) {
-        if(rejected.size()>256) rejected.clear();
-        rejected.add(pos);
+        if(pos==null) return;
+        if(rejectedUntil.size()>256) rejectedUntil.entrySet().removeIf(e->ticks>=e.getValue());
+        if(rejectedUntil.size()>256) rejectedUntil.clear();
+        rejectedUntil.put(pos,ticks+600);
+    }
+
+    boolean isRejected(BlockPos pos) {
+        if(pos==null) return false;
+        Integer until=rejectedUntil.get(pos);
+        if(until==null) return false;
+        if(ticks>=until) { rejectedUntil.remove(pos); return false; }
+        return true;
     }
 
     /** Temporarily marks a station (table/furnace/bed/chest) unreachable so Steve doesn't loop 30x on a cliff-blocked station. */
@@ -346,7 +356,7 @@ final class SkillContext {
                 if(dist2>radius*radius || dist2>bestSq) continue;
                 for(int dy=-6;dy<=8;dy++) {
                     var q=origin.add(dx,dy,dz);
-                    if(rejected.contains(q) || !c.world.isChunkLoaded(q)) continue;
+                    if(isRejected(q) || !c.world.isChunkLoaded(q)) continue;
                     var st=c.world.getBlockState(q);
                     if(st.isAir()) continue;
                     if(pred.test(q,st)) {
@@ -449,7 +459,7 @@ final class SkillContext {
             for(int dz=-effRad;dz<=effRad;dz+=step) {
                 for(int dy=dyMin;dy<=dyMax;dy++) {
                     var q=origin.add(dx,dy,dz);
-                    if(rejected.contains(q) || isProtected(q) || !c.world.isChunkLoaded(q)) continue;
+                    if(isRejected(q) || isProtected(q) || !c.world.isChunkLoaded(q)) continue;
                     var st=c.world.getBlockState(q);
                     if(st.isAir() || Walk.hazard(st) || st.getHardness(c.world,q)<0) continue;
                     String label=classifyResource(st);

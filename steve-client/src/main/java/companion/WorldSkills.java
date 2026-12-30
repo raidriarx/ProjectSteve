@@ -61,7 +61,7 @@ final class WorldSkills {
         /** True when pos has no nearby fluid/lava, is outside protected home/build/station bounds (>=5m from stations), and has a diggable staircase envelope. */
         static boolean isDryInlandStart(SkillContext ctx,BlockPos pos) {
             var w=ctx.c.world;
-            if(w==null || pos==null || ctx.rejected.contains(pos)) return false;
+            if(w==null || pos==null || ctx.isRejected(pos)) return false;
             if(ctx.isProtected(pos) || ctx.isProtected(pos.down())) return false;
             boolean hasOpenDir=false;
             for(var d:Direction.Type.HORIZONTAL) {
@@ -808,7 +808,7 @@ final class WorldSkills {
                     if(dy<-18 || dy>10) continue;
                     var q=new BlockPos(x,topY-1,z);
                     if(w.getBlockState(q).isReplaceable()) q=q.down();
-                    if(ctx.rejected.contains(q) || ctx.isProtected(q)) continue;
+                    if(ctx.isRejected(q) || ctx.isProtected(q)) continue;
                     var st=w.getBlockState(q);
                     if(!(st.isOf(Blocks.GRASS_BLOCK) || st.isOf(Blocks.DIRT) || st.isOf(Blocks.DIRT_PATH))) continue;
                     // Never pick submerged riverbed blocks (WATER is replaceable!); allow forested riverbanks with sky light >= 9.
@@ -859,7 +859,7 @@ final class WorldSkills {
                     int dyTop=topY-1-center.getY();
                     if(dyTop>=-18 && dyTop<=10) {
                         var q=new BlockPos(x,topY-1,z);
-                        if(!ctx.rejected.contains(q) && w.getBlockState(q).isOf(Blocks.FARMLAND) && w.isAir(q.up())) {
+                        if(!ctx.isRejected(q) && w.getBlockState(q).isOf(Blocks.FARMLAND) && w.isAir(q.up())) {
                             double sq=origin.getSquaredDistance(q);
                             if(sq<bestSq) { bestSq=sq; best=q; }
                         }
@@ -868,7 +868,7 @@ final class WorldSkills {
                     if(radius<=16 || d2<=256) {
                         for(int dy=-3;dy<=4;dy++) {
                             var q=new BlockPos(x,center.getY()+dy,z);
-                            if(ctx.rejected.contains(q)) continue;
+                            if(ctx.isRejected(q)) continue;
                             if(w.getBlockState(q).isOf(Blocks.FARMLAND) && w.isAir(q.up())) {
                                 double sq=origin.getSquaredDistance(q);
                                 if(sq<bestSq) { bestSq=sq; best=q; }
@@ -977,7 +977,7 @@ final class WorldSkills {
                     int dyTop=topY-center.getY();
                     if(dyTop>=-18 && dyTop<=10) {
                         var q=new BlockPos(x,topY,z);
-                        if(!ctx.rejected.contains(q) && matchesCropState(w.getBlockState(q),wantMature)) {
+                        if(!ctx.isRejected(q) && matchesCropState(w.getBlockState(q),wantMature)) {
                             double sq=origin.getSquaredDistance(q);
                             if(sq<bestSq) { bestSq=sq; best=q; }
                         }
@@ -986,7 +986,7 @@ final class WorldSkills {
                     if(radius<=16 || d2<=256) {
                         for(int dy=-3;dy<=5;dy++) {
                             var q=new BlockPos(x,center.getY()+dy,z);
-                            if(ctx.rejected.contains(q)) continue;
+                            if(ctx.isRejected(q)) continue;
                             if(matchesCropState(w.getBlockState(q),wantMature)) {
                                 double sq=origin.getSquaredDistance(q);
                                 if(sq<bestSq) { bestSq=sq; best=q; }
@@ -1011,6 +1011,7 @@ final class WorldSkills {
                     if(!w.isChunkLoaded(new BlockPos(x,center.getY(),z))) continue;
                     for(int dy=-3;dy<=4;dy++) {
                         var q=new BlockPos(x,center.getY()+dy,z);
+                        if(ctx.isRejected(q)) continue;
                         var st=w.getBlockState(q);
                         if(st.getBlock() instanceof CropBlock || st.isOf(Blocks.NETHER_WART)) seen.add(q);
                     }
@@ -1107,12 +1108,12 @@ final class WorldSkills {
                 if(p.getEyePos().distanceTo(targetCenter)>3.8 || p.getBlockPos().equals(targetPlot.up())) {
                     // Use exact eye-height reach (q.y + 1.62), |dy|<=2, and stand on solid non-farmland ground so we NEVER trample crops!
                     boolean planned=ctx.nav.plan(w,p.getBlockPos(),
-                        q->!q.equals(targetPlot.up()) && Math.abs(q.getY()-targetPlot.getY())<=2 &&
+                        q->!q.equals(targetPlot.up()) && Math.abs(q.getY()-targetPlot.getY())<=3 &&
                            !w.getBlockState(q.down()).isOf(Blocks.FARMLAND) && !(w.getBlockState(q).getBlock() instanceof CropBlock) &&
-                           Vec3d.ofBottomCenter(q).add(0,1.62,0).distanceTo(targetCenter)<=3.6,targetPlot,4500,96);
+                           Vec3d.ofBottomCenter(q).add(0,1.62,0).distanceTo(targetCenter)<=3.8,targetPlot,4500,96);
                     BlockPos endCell=planned?ctx.nav.route.peekLast():null;
-                    boolean reaches=endCell!=null && Math.abs(endCell.getY()-targetPlot.getY())<=2 &&
-                        Vec3d.ofBottomCenter(endCell).add(0,1.62,0).distanceTo(targetCenter)<=4.0;
+                    boolean reaches=endCell!=null && Math.abs(endCell.getY()-targetPlot.getY())<=3 &&
+                        Vec3d.ofBottomCenter(endCell).add(0,1.62,0).distanceTo(targetCenter)<=4.2;
                     if(!planned || !reaches) {
                         ctx.nav.clear();
                         ctx.reject(targetPlot); targetPlot=null;

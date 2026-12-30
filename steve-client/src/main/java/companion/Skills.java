@@ -59,7 +59,7 @@ final class Skills {
         }
 
         private boolean canBreak(SkillContext ctx,BlockPos q) {
-            if(ctx.isProtected(q) || ctx.rejected.contains(q)) return false;
+            if(ctx.isProtected(q) || ctx.isRejected(q)) return false;
             var st=ctx.c.world.getBlockState(q);
             if(!matchesBlock(ctx,st) || st.getHardness(ctx.c.world,q)<0) return false;
             // Require suitable tool if block requires a tool (e.g., stone/ore needs pickaxe; logs/dirt don't!).
@@ -90,7 +90,7 @@ final class Skills {
                     if(dist2>radius*radius || (bestExposed!=null && dist2>bestExpSq)) continue;
                     for(int dy=-6;dy<=10;dy++) {
                         var q=origin.add(dx,dy,dz);
-                        if(ctx.rejected.contains(q) || ctx.isProtected(q) || !w.isChunkLoaded(q)) continue;
+                        if(ctx.isRejected(q) || ctx.isProtected(q) || !w.isChunkLoaded(q)) continue;
                         var st=w.getBlockState(q);
                         if(!matchesBlock(ctx,st) || st.getHardness(w,q)<0) continue;
                         if(st.isToolRequired() && !hasSuitableTool(ctx,st)) continue;
@@ -450,7 +450,7 @@ final class Skills {
         private boolean validSpot(SkillContext ctx,BlockPos q,boolean isBed,boolean isChest) {
             var w=ctx.c.world;
             var p=ctx.c.player;
-            if(!w.isChunkLoaded(q) || ctx.rejected.contains(q)) return false;
+            if(!w.isChunkLoaded(q) || ctx.isRejected(q)) return false;
             if(!w.getBlockState(q).isReplaceable() || !w.getFluidState(q).isEmpty()) return false;
             var below=w.getBlockState(q.down());
             if(below.getCollisionShape(w,q.down()).isEmpty() || Walk.hazard(below) ||
@@ -878,6 +878,7 @@ final class Skills {
             var p=ctx.c.player;
             if("land".equals(target)) return !p.isTouchingWater() && EscapeSkill.onOpenSurface(ctx.c.world,p.getBlockPos());
             if("bed".equals(target)) return goalPos!=null && p.getBlockPos().getSquaredDistance(goalPos)<=24*24 && ctx.hasLocalBed();
+            if("farm".equals(target)) return goalPos!=null && p.getBlockPos().getSquaredDistance(goalPos)<=14*14;
             if("furnace".equals(target)) return goalPos!=null && p.getBlockPos().getSquaredDistance(goalPos)<=12*12 && ctx.hasLocalFurnace();
             if("camp".equals(target) || "shelter".equals(target)) return ctx.campDistance()>=0 && ctx.campDistance()<=4;
             if("death_loot".equals(target)) {
@@ -1064,7 +1065,11 @@ final class Skills {
             }
             if(!ctx.nav.active()) {
                 var dest=goalPos!=null?goalPos:p.getBlockPos().add((int)Math.round(heading.x*24),0,(int)Math.round(heading.z*24));
-                if(!ctx.nav.plan(ctx.c.world,p.getBlockPos(),q->q.getSquaredDistance(dest)<=16,dest,2400,48)) {
+                boolean planned=ctx.nav.plan(ctx.c.world,p.getBlockPos(),q->q.getSquaredDistance(dest)<=16,dest,2400,48);
+                if(!planned && "farm".equals(target)) {
+                    planned=ctx.nav.plan(ctx.c.world,p.getBlockPos(),q->q.getSquaredDistance(dest)<=10*10,dest,2600,56);
+                }
+                if(!planned) {
                     // During food/explore scouting, pivot to a fresh open direction instead of failing immediately on one blocked heading!
                     if("explore".equals(target) && ++replans<=3) {
                         BlockPos alt=foodScouting && ctx.playerMemory!=null?ctx.playerMemory.foodTarget(ctx.c):null;

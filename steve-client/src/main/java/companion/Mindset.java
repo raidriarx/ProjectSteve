@@ -331,6 +331,7 @@ final class Mindset {
     String socialNote="Hope rxdr visits soon so I can share stories from the valley and show what I've been building.";
     List<String> diary=new ArrayList<>();
     Tuning tuning=new Tuning();
+    MotivationState motivation=new MotivationState();
     BuildBlueprint activeBuild;
     List<String> completedBuilds=new ArrayList<>();
     transient int lastPonderSec=-999;
@@ -395,9 +396,21 @@ final class Mindset {
         if(socialNote.length()>200) socialNote=socialNote.substring(0,200).strip();
         if(diary==null) diary=new ArrayList<>();
         diary.removeIf(s->s==null || s.isBlank());
+        // Deduplicate pre-existing repetitive diary entries on load/save so Ponder doesn't echo stale prose!
+        var dedupDiary=new ArrayList<String>();
+        for(String entry:diary) {
+            boolean dup=false;
+            for(String kept:dedupDiary) {
+                if(Mind.similar(kept,entry,0.50)) { dup=true; break; }
+            }
+            if(!dup) dedupDiary.add(entry);
+        }
+        diary=dedupDiary;
         if(diary.size()>6) diary=new ArrayList<>(diary.subList(diary.size()-6,diary.size()));
         if(tuning==null) tuning=new Tuning();
         tuning.clamp();
+        if(motivation==null) motivation=new MotivationState();
+        motivation.sanitize();
         if(completedBuilds==null) completedBuilds=new ArrayList<>();
         if(completedBuilds.size()>12) completedBuilds=new ArrayList<>(completedBuilds.subList(completedBuilds.size()-12,completedBuilds.size()));
         if(activeBuild!=null) {
@@ -413,6 +426,11 @@ final class Mindset {
 
     /** Applies a Long Think update cleanly while preserving valid defaults. */
     void applyPonder(Mind.PonderResult res,int nowSec,int fallbackX,int fallbackY,int fallbackZ) {
+        applyPonder(res,nowSec,fallbackX,fallbackY,fallbackZ,List.of(),0L);
+    }
+
+    void applyPonder(Mind.PonderResult res,int nowSec,int fallbackX,int fallbackY,int fallbackZ,
+                     List<MotivationState.Candidate> aspirationCandidates,long eventSeq) {
         if(res==null) return;
         lastPonderSec=nowSec;
         ponderCount++;
@@ -486,6 +504,17 @@ final class Mindset {
                         " d="+bp.depthZ()+" layers="+bp.layers.size()+" isHome="+bp.isHome+" validLoc="+validLocation+
                         " palette="+bp.palette);
                 }
+            }
+        }
+        if(res.aspiration()!=null && motivation!=null) {
+            boolean accepted=motivation.proposeAspiration(res.aspiration().metricId(),res.aspiration().want(),
+                res.aspiration().why(),aspirationCandidates,ponderCount,eventSeq);
+            if(accepted) {
+                System.out.println(Mind.BOT_NAME+" ASPIRATION selected metric="+res.aspiration().metricId()+
+                    " want=["+res.aspiration().want()+"]");
+            } else {
+                System.out.println(Mind.BOT_NAME+" ASPIRATION rejected metric="+res.aspiration().metricId()+
+                    " (ineligible/already-met/unknown)");
             }
         }
         sanitize();
