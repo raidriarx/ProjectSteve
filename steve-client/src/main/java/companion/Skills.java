@@ -77,37 +77,60 @@ final class Skills {
 
         public boolean isSatisfied(SkillContext ctx) { return gathered>=batchGoal && pickupTicks>=10; }
 
+        private static boolean isDryOpen(net.minecraft.client.world.ClientWorld w,BlockPos pos) {
+            if(!w.isChunkLoaded(pos) || !w.getFluidState(pos).isEmpty()) return false;
+            var st=w.getBlockState(pos);
+            return st.isAir() || st.isReplaceable();
+        }
+
+        private static boolean hasDryStandNearby(net.minecraft.client.world.ClientWorld w,BlockPos q) {
+            for(int dx=-3;dx<=3;dx++) {
+                for(int dz=-3;dz<=3;dz++) {
+                    if(dx*dx+dz*dz>10) continue;
+                    for(int dy=-2;dy<=1;dy++) {
+                        var stand=q.add(dx,dy,dz);
+                        if(Walk.safe(w,stand) && w.getFluidState(stand).isEmpty() && w.getFluidState(stand.up()).isEmpty())
+                            return true;
+                    }
+                }
+            }
+            return false;
+        }
+
         private BlockPos findNearestTarget(SkillContext ctx) {
-            // Prefer exposed blocks (touching air/replaceable space) so Steve doesn't aim at buried stone behind dirt.
+            // Prefer dry, exposed blocks with a reachable dry standing tile nearby (skip submerged riverbed stone & water-locked trees!).
             var w=ctx.c.world;
             var origin=ctx.c.player.getBlockPos();
-            BlockPos bestExposed=null, bestAny=null;
-            double bestExpSq=Double.POSITIVE_INFINITY, bestAnySq=Double.POSITIVE_INFINITY;
+            BlockPos bestDryExposed=null, bestExposed=null, bestAny=null;
+            double bestDrySq=Double.POSITIVE_INFINITY, bestExpSq=Double.POSITIVE_INFINITY, bestAnySq=Double.POSITIVE_INFINITY;
             int radius=44;
             for(int dx=-radius;dx<=radius;dx++) {
                 for(int dz=-radius;dz<=radius;dz++) {
                     int dist2=dx*dx+dz*dz;
-                    if(dist2>radius*radius || (bestExposed!=null && dist2>bestExpSq)) continue;
+                    if(dist2>radius*radius || (bestDryExposed!=null && dist2>bestDrySq)) continue;
                     for(int dy=-6;dy<=10;dy++) {
                         var q=origin.add(dx,dy,dz);
                         if(ctx.isRejected(q) || ctx.isProtected(q) || !w.isChunkLoaded(q)) continue;
                         var st=w.getBlockState(q);
                         if(!matchesBlock(ctx,st) || st.getHardness(w,q)<0) continue;
                         if(st.isToolRequired() && !hasSuitableTool(ctx,st)) continue;
+                        // Skip blocks submerged under water (water.isReplaceable() is true, so riverbed stone otherwise looks "exposed"!).
+                        if(!w.getFluidState(q.up()).isEmpty()) continue;
                         double sq=origin.getSquaredDistance(q);
-                        boolean topOpen=w.getBlockState(q.up()).isAir() || w.getBlockState(q.up()).isReplaceable();
+                        boolean topOpen=isDryOpen(w,q.up());
                         boolean sideOpen=false;
                         for(var d:Direction.Type.HORIZONTAL) {
-                            var nb=w.getBlockState(q.offset(d));
-                            if(nb.isAir() || nb.isReplaceable()) { sideOpen=true; break; }
+                            if(isDryOpen(w,q.offset(d))) { sideOpen=true; break; }
                         }
-                        // Prefer top-exposed or eye-level blocks so Steve doesn't stare through grass at buried stone!
-                        boolean goodExposure=topOpen || (sideOpen && q.getY()>=origin.getY());
+                        if(!topOpen && !sideOpen) continue;
+                        boolean goodExposure=topOpen || (sideOpen && q.getY()>=origin.getY()-1);
+                        if(goodExposure && sq<bestDrySq && hasDryStandNearby(w,q)) { bestDrySq=sq; bestDryExposed=q; }
                         if(goodExposure && sq<bestExpSq) { bestExpSq=sq; bestExposed=q; }
-                        if((topOpen || sideOpen) && sq<bestAnySq) { bestAnySq=sq; bestAny=q; }
+                        if(sq<bestAnySq) { bestAnySq=sq; bestAny=q; }
                     }
                 }
             }
+            if(bestDryExposed!=null) return bestDryExposed;
             return bestExposed!=null?bestExposed:bestAny;
         }
 
@@ -246,7 +269,9 @@ final class Skills {
             if(hit!=null) {
                 var hitPos=hit.getBlockPos();
                 var hitSt=w.getBlockState(hitPos);
-                if(hitPos.equals(targetBlock) || matchesBlock(ctx,hitSt) || hitSt.isIn(BlockTags.LEAVES) || hitSt.isReplaceable()) {
+                boolean safeClearFoliage=!ctx.isProtected(hitPos) &&
+                    (hitSt.isIn(BlockTags.LEAVES) || (hitSt.isReplaceable() && !(hitSt.getBlock() instanceof net.minecraft.block.CropBlock)));
+                if(hitPos.equals(targetBlock) || (!ctx.isProtected(hitPos) && matchesBlock(ctx,hitSt)) || safeClearFoliage) {
                     ctx.mineBlock(hitPos,hit.getSide());
                     aimTicks=0;
                     return Status.RUNNING;
@@ -1156,13 +1181,15 @@ final class Skills {
                 }
             }
             var p=ctx.c.player;
-            // A solid bank can have water directly below its soil.
-            boolean inWater=p.isTouchingWater() || (!p.isOnGround() &&
-                !ctx.c.world.getFluidState(p.getBlockPos()).isEmpty());
+            // Stay smoothly in swim mode while bobbing on the water surface (don't flicker Swimming <-> Moving (land) every 0.3s!).
+            boolean feetInFluid=!ctx.c.world.getFluidState(p.getBlockPos()).isEmpty();
+            boolean bobbingOverWater=!p.isOnGround() && (feetInFluid || !ctx.c.world.getFluidState(p.getBlockPos().down()).isEmpty());
+            boolean inWater=p.isTouchingWater() || bobbingOverWater;
             if(inWater) {
+                ctx.nav.clear();
                 boolean fixedDest="farm".equals(target) || "bed".equals(target) || "furnace".equals(target) || "camp".equals(target) || "death_loot".equals(target);
                 BlockPos swimTarget=goalPos;
-                if(!fixedDest && moveTicks%25==0) {
+                if(!fixedDest && (swimTarget==null || moveTicks%25==0)) {
                     var shore=scanNearestLand(ctx.c.world,p.getBlockPos());
                     if(shore!=null) { goalPos=shore; heading=Vec3d.ofBottomCenter(shore).subtract(p.getPos()).normalize(); swimTarget=shore; }
                 } else if(fixedDest && swimTarget==null) {
@@ -1171,7 +1198,7 @@ final class Skills {
                 Vec3d steer=swimTarget!=null?Vec3d.ofBottomCenter(swimTarget):p.getPos().add(heading.x*20,0,heading.z*20);
                 ctx.label("Swimming toward "+(fixedDest?target+" ("+Math.round(p.getPos().distanceTo(steer))+"m)":(swimTarget!=null?"shore ("+Math.round(p.getPos().distanceTo(steer))+"m)":target)));
                 Walk.moveToward(ctx.c,steer,true);
-                ctx.c.options.jumpKey.setPressed(true);
+                if(feetInFluid || p.isSubmergedInWater() || p.horizontalCollision) ctx.c.options.jumpKey.setPressed(true);
                 return Status.RUNNING;
             }
             if(!ctx.nav.active()) {

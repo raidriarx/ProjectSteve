@@ -103,6 +103,7 @@ final class Walk {
                     if(!w.isChunkLoaded(adj)) continue;
                     var st=w.getBlockState(adj);
                     if(hazard(st)) pen+=2.5;
+                    else if(tallObstacle(w,adj) || tallObstacle(w,adj.up())) pen+=1.5; // Prefer open center of paths over scraping along fences/walls.
                     else if(st.getCollisionShape(w,adj).isEmpty() &&
                         w.getBlockState(adj.down()).getCollisionShape(w,adj.down()).isEmpty() &&
                         w.getBlockState(adj.down(2)).getCollisionShape(w,adj.down(2)).isEmpty()) {
@@ -244,18 +245,30 @@ final class Walk {
 
             if(recoverTicks>0) {
                 recoverTicks--;
-                c.options.forwardKey.setPressed(true);
-                if(strafeSign>0) c.options.rightKey.setPressed(true);
-                else c.options.leftKey.setPressed(true);
-                if(p.isTouchingWater() || (p.isOnGround() &&
-                   !c.world.getBlockState(p.getBlockPos()).isOf(Blocks.FARMLAND) &&
-                   !c.world.getBlockState(next.down()).isOf(Blocks.FARMLAND))) c.options.jumpKey.setPressed(true);
-                return StepResult.MOVING;
+                // Never bunny-hop left/right in water; on land gently nudge toward open waypoint center without jumping into fences.
+                if(p.isTouchingWater()) {
+                    recoverTicks=0;
+                } else {
+                    var targetCenter=Vec3d.ofBottomCenter(next);
+                    face(c,new Vec3d(targetCenter.x,p.getEyeY()-0.08,targetCenter.z));
+                    c.options.forwardKey.setPressed(true);
+                    if(strafeSign>0) c.options.rightKey.setPressed(true);
+                    else c.options.leftKey.setPressed(true);
+                    if(p.isOnGround() && (targetCenter.y-p.getY())>0.45 &&
+                       !c.world.getBlockState(p.getBlockPos()).isOf(Blocks.FARMLAND) &&
+                       !c.world.getBlockState(next.down()).isOf(Blocks.FARMLAND)) {
+                        c.options.jumpKey.setPressed(true);
+                    }
+                    return StepResult.MOVING;
+                }
             }
 
             var target=Vec3d.ofBottomCenter(next);
             double horiz=Math.hypot(target.x-p.getX(),target.z-p.getZ());
-            if(horiz<0.62 && Math.abs(target.y-p.getY())<1.45) {
+            // Tighten arrival radius near fences/walls/corners so we reach tile center before turning instead of clipping fence posts!
+            boolean tightCorner=route.size()>1 && hasAdjacentObstacle(c.world,next);
+            double arrivalRadius=tightCorner?0.34:0.55;
+            if(horiz<arrivalRadius && Math.abs(target.y-p.getY())<1.45) {
                 route.removeFirst();
                 stuckTicks=0;
                 lastProgressPos=p.getPos();
@@ -278,12 +291,12 @@ final class Walk {
                 stuckTicks++;
             }
 
-            if(stuckTicks==18) {
-                recoverTicks=7;
+            if(!p.isTouchingWater() && stuckTicks==14) {
+                recoverTicks=5;
                 strafeSign=-strafeSign;
                 return StepResult.MOVING;
             }
-            if(stuckTicks>38) {
+            if(stuckTicks>(p.isTouchingWater()?42:26)) {
                 markBlocked(next,240);
                 clear();
                 return StepResult.STUCK;
@@ -297,6 +310,15 @@ final class Walk {
         }
     }
 
+    static boolean hasAdjacentObstacle(ClientWorld w,BlockPos p) {
+        for(int i=0;i<4;i++) {
+            var adj=p.add(AStar.DX[i],0,AStar.DZ[i]);
+            if(!w.isChunkLoaded(adj)) continue;
+            if(tallObstacle(w,adj) || !w.getBlockState(adj).getCollisionShape(w,adj).isEmpty()) return true;
+        }
+        return false;
+    }
+
     static void moveToward(MinecraftClient c,Vec3d target,boolean sprint) {
         var p=c.player;
         var delta=target.subtract(p.getPos());
@@ -304,13 +326,20 @@ final class Walk {
         double hLen=delta.horizontalLength();
         if(hLen>0.08) {
             double align=p.getRotationVec(1).dotProduct(new Vec3d(delta.x/hLen,0,delta.z/hLen));
-            if(align>0.72) {
+            if(align>0.68) {
                 c.options.forwardKey.setPressed(true);
                 if(sprint && align>0.9 && delta.y<0.45) c.options.sprintKey.setPressed(true);
                 var dest=BlockPos.ofFloored(target);
                 boolean cropLanding=c.world.getBlockState(dest.down()).isOf(Blocks.FARMLAND) ||
                     c.world.getBlockState(dest).isOf(Blocks.FARMLAND);
-                if(!cropLanding && p.isOnGround() && (delta.y>0.45 || p.horizontalCollision))
+                // Only auto-jump on horizontal collision if stepping up onto a jumpable block (NOT into a 1.5m fence or 2-block wall!).
+                boolean jumpableStep=delta.y>0.45;
+                if(!jumpableStep && p.horizontalCollision) {
+                    var ahead=BlockPos.ofFloored(p.getX()+(delta.x/hLen)*0.8,p.getY(),p.getZ()+(delta.z/hLen)*0.8);
+                    jumpableStep=!tallObstacle(c.world,ahead) && !c.world.getBlockState(ahead).getCollisionShape(c.world,ahead).isEmpty()
+                        && clear(c.world,ahead.up()) && clear(c.world,ahead.up(2));
+                }
+                if(!cropLanding && p.isOnGround() && jumpableStep)
                     c.options.jumpKey.setPressed(true);
             }
         }
