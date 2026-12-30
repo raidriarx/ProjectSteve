@@ -339,19 +339,23 @@ final class SkillContext {
         if(c.world==null || c.player==null) return false;
         var w=c.world;
         var pos=c.player.getBlockPos();
-        if(w.isSkyVisible(pos)) return false;
+        if(w.isSkyVisible(pos)) {
+            // Even when a narrow staircase skylight opens overhead, being down inside a quarry pit (Y<=58, not on open surface)
+            // IS underground so mine:descend can continue deeper and mine:surface can climb back out!
+            return pos.getY()<=58 && !Skills.EscapeSkill.onOpenSurface(w,pos);
+        }
         int skyLight=w.getLightLevel(net.minecraft.world.LightType.SKY,pos);
-        if(skyLight>=7 && pos.getY()>=56) return false;
+        if(skyLight>=7 && pos.getY()>=60) return false;
         for(int dy=1;dy<=12;dy++) {
             var q=pos.up(dy);
             if(!w.isChunkLoaded(q)) break;
             var st=w.getBlockState(q);
             if(st.isAir() || st.isReplaceable()) continue;
             if(st.isIn(BlockTags.LEAVES) || st.isIn(BlockTags.LOGS)) return false;
-            if(pos.getY()>=58 && (w.isSkyVisible(q.up()) || w.isSkyVisible(q.up(2)))) return false;
+            if(pos.getY()>=60 && (w.isSkyVisible(q.up()) || w.isSkyVisible(q.up(2)))) return false;
             break;
         }
-        if(pos.getY()>=56) {
+        if(pos.getY()>=60) {
             for(int r=2;r<=5;r+=3) {
                 if(w.isSkyVisible(pos.north(r)) || w.isSkyVisible(pos.south(r)) ||
                    w.isSkyVisible(pos.east(r)) || w.isSkyVisible(pos.west(r))) return false;
