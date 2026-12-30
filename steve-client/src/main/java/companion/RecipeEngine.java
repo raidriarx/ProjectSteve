@@ -84,6 +84,13 @@ final class RecipeEngine {
             }
             return false;
         }
+        // Universal deduplication for all other non-stackable gear/wands/weapons/utilities (vanilla + modded!):
+        if(candidate.getMaxCount()==1) {
+            if(p.getOffHandStack().isOf(item) && durabilityRatio(p.getOffHandStack())>0.25f) return true;
+            for(var s:p.getInventory().main) {
+                if(s.isOf(item) && durabilityRatio(s)>0.25f) return true;
+            }
+        }
         return false;
     }
 
