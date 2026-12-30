@@ -1343,6 +1343,10 @@ final class BrainTestExperience {
                 assert !ActionHistory.openEndedTravel(destination);
             }
             assert ActionHistory.openEndedTravel("explore");
+            assert !ActionHistory.verifiedExcursion("explore",0,0);
+            assert !ActionHistory.verifiedExcursion("east",0.7,0);
+            assert ActionHistory.verifiedExcursion("explore",6,-8);
+            assert !ActionHistory.verifiedExcursion("bed",20,0);
             assert PastureRules.canExtendBank(2,2,true,false);
             assert !PastureRules.canExtendBank(0,4,true,false);
             assert !PastureRules.canExtendBank(1,1,true,false);
@@ -1401,6 +1405,10 @@ final class BrainTestExperience {
                 Files.deleteIfExists(farmFile.getParent());
             }
             var expandAvail=new ArrayList<>(List.of("gather:logs","build:work","hunt:sheep","move:explore","farm:till","farm:plant","farm:harvest"));
+            assert MotionWindow.followCommitment("move:bed",true,false,"");
+            assert !MotionWindow.followCommitment("move:bed",true,true,"");
+            assert !MotionWindow.followCommitment("move:bed",true,false,"move:bed -> FAIL:unreachable");
+            assert !MotionWindow.followCommitment("move:explore",true,false,"");
             var motionTest=new MotionWindow();
             for(int i=0;i<8;i++) motionTest.sample(i,-583.075,65+i%2,2455.925,true,true,"move:camp");
             assert motionTest.stuck : "Fence collision and repeated jumping must not count as travel";

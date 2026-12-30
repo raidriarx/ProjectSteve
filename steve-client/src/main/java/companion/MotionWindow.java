@@ -27,6 +27,13 @@ final class MotionWindow {
             "status",stuck?"blocked: change route or approach":moving?"navigating":"stationary");
     }
 
+    static boolean followCommitment(String action,boolean night,boolean blocked,String outcome){
+        if(blocked || action.isEmpty() || outcome.contains(" -> FAIL")) return false;
+        if(action.equals("move:bed") || action.equals("move:camp")) return night;
+        return !night && Set.of("move:farm","move:furnace","move:explore","move:north","move:south",
+            "move:west","move:east","move:land").contains(action);
+    }
+
     static boolean routine(String action,boolean night,boolean blocked){
         if(action.equals("interact:bed")) return night;
         if(night || blocked) return false;

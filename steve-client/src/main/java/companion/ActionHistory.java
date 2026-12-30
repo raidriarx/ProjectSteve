@@ -72,6 +72,10 @@ final class ActionHistory {
     }
 
     // Only a scouting trip can finish without arriving at a specific destination.
+    static boolean verifiedExcursion(String target,double dx,double dz) {
+        return openEndedTravel(target) && dx*dx+dz*dz>=100;
+    }
+
     static boolean openEndedTravel(String target) {
         return switch(target) {
             case "explore","north","south","east","west" -> true;

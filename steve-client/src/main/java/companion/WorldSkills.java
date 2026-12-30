@@ -735,7 +735,7 @@ final class WorldSkills {
             p.swingHand(Hand.MAIN_HAND);
         }
         private BlockPos targetPlot;
-        private int done, maxBatch, aimTicks, replans, pickupTicks;
+        private int done, maxBatch, aimTicks, replans, pickupTicks, staleTicks;
         private String failReason="";
 
         FarmSkill(String mode) {
@@ -765,7 +765,7 @@ final class WorldSkills {
         public boolean isSatisfied(SkillContext ctx) { return done>=maxBatch; }
 
         public void onStart(SkillContext ctx) {
-            targetPlot=null; done=0; aimTicks=0; replans=0; pickupTicks=0; failReason="";
+            targetPlot=null; done=0; aimTicks=0; replans=0; pickupTicks=0; staleTicks=0; failReason="";
             ctx.nav.clear();
             ctx.intent(project(),"Working the farm ("+mode+").");
         }
@@ -1245,6 +1245,14 @@ final class WorldSkills {
             var p=ctx.c.player;
             var w=ctx.c.world;
 
+            if(++staleTicks>600) {
+                if(targetPlot!=null) ctx.reject(targetPlot);
+                ctx.nav.clear();
+                failReason="timeout";
+                if(done==0) System.out.println("FARM fail mode="+mode+" reason="+failReason);
+                return done>0?Status.SUCCEEDED:Status.FAILED;
+            }
+
             if(pickupTicks>0) {
                 pickupTicks++;
                 var drops=w.getEntitiesByClass(ItemEntity.class,p.getBoundingBox().expand(4.5),e->e.isAlive());
@@ -1328,13 +1336,20 @@ final class WorldSkills {
 
             if("seeds".equals(mode)) {
                 var st=w.getBlockState(targetPlot);
-                if(st.isAir()) { done++; targetPlot=null; aimTicks=0; pickupTicks=1; return Status.RUNNING; }
+                if(st.isAir()) { done++; staleTicks=0; targetPlot=null; aimTicks=0; pickupTicks=1; return Status.RUNNING; }
                 ctx.label("Gathering seeds ("+done+"/"+maxBatch+")");
                 Walk.face(ctx.c,targetPlot.toCenterPos());
                 ctx.c.interactionManager.attackBlock(targetPlot,Direction.UP);
                 p.swingHand(Hand.MAIN_HAND);
                 ctx.waitUntil=ctx.ticks+3;
-                if(++aimTicks>10) { ctx.reject(targetPlot); targetPlot=null; aimTicks=0; }
+                if(++aimTicks>10) {
+                    ctx.reject(targetPlot); targetPlot=null; aimTicks=0;
+                    if(++replans>8) {
+                        failReason="occluded_plot";
+                        if(done==0) System.out.println("FARM fail mode="+mode+" reason="+failReason);
+                        return done>0?Status.SUCCEEDED:Status.FAILED;
+                    }
+                }
                 return Status.RUNNING;
             }
 

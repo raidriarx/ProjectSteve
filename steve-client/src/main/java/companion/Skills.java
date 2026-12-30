@@ -963,7 +963,15 @@ final class Skills {
     // -------------------------------------------------------------------------
     static final class MoveSkill implements Skill {
         private final String target;
-        private int moveTicks, legs, replans;
+        private int moveTicks, legs, replans, stillTicks;
+        private Vec3d progressAnchor;
+        private String blockedReason="";
+        public String failureReason(){return blockedReason;}
+        private boolean scouted(SkillContext ctx){
+            var pos=ctx.c.player.getBlockPos();
+            return startPos!=null && ActionHistory.verifiedExcursion(target,
+                pos.getX()-startPos.getX(),pos.getZ()-startPos.getZ());
+        }
         private Vec3d heading;
         private BlockPos goalPos, lastLegPos, startPos;
         private String startBiome="";
@@ -1019,7 +1027,7 @@ final class Skills {
             moveTicks=0; legs=0; replans=0; goalPos=null; heading=null; canopyHelper=null; foodScouting=false;
             ctx.nav.clear();
             var p=ctx.c.player.getBlockPos();
-            startPos=p;
+            startPos=p; progressAnchor=ctx.c.player.getPos(); stillTicks=0; blockedReason="";
             lastLegPos=p;
             startBiome=ctx.c.world.getBiome(p).getKey().map(k->k.getValue().getPath()).orElse("");
             boolean needFood=Combat.countSafeFood(ctx.c.player)<2 || ctx.c.player.getHungerManager().getFoodLevel()<=14;
@@ -1138,14 +1146,31 @@ final class Skills {
 
         public Status tick(SkillContext ctx) {
             if(canopyHelper!=null) return canopyHelper.tick(ctx);
-            if(isSatisfied(ctx)) return Status.SUCCEEDED;
             boolean expedition=ActionHistory.openEndedTravel(target);
+            if(isSatisfied(ctx) && (!expedition || scouted(ctx))) return Status.SUCCEEDED;
+            // A* can keep replanning while the body remains pinned. Measure across route changes.
+            var body=ctx.c.player;
+            var now=body.getPos();
+            if(body.isTouchingWater() || Math.hypot(now.x-progressAnchor.x,now.z-progressAnchor.z)>=1.5 ||
+                (body.isOnGround() && Math.abs(now.y-progressAnchor.y)>=2)) {
+                progressAnchor=now;
+                stillTicks=0;
+            } else if(++stillTicks==100) {
+                var next=ctx.nav.route.peekFirst();
+                if(next!=null) ctx.nav.markBlocked(next,240);
+                ctx.nav.clear();
+                System.out.println("TRAVEL stalled "+target+" at "+now+" next="+next+" yaw="+body.getYaw()+" collision="+body.horizontalCollision);
+            } else if(stillTicks>=200) {
+                ctx.nav.clear();
+                blockedReason="blocked_no_displacement";
+                return Status.FAILED;
+            }
             boolean longTravel=expedition || "farm".equals(target) || "bed".equals(target) || "furnace".equals(target);
             int maxTicks=longTravel?700:300;
             if(++moveTicks>maxTicks) {
                 ctx.nav.clear();
                 // isSatisfied was checked above. Timed exploration may finish anywhere.
-                return expedition?Status.SUCCEEDED:Status.FAILED;
+                return scouted(ctx)?Status.SUCCEEDED:Status.FAILED;
             }
             // While scouting for food, yield once we've moved >=10m and a reachable live edible animal comes into view!
             if(foodScouting && moveTicks>=20 && moveTicks%10==0 && startPos!=null &&
@@ -1239,7 +1264,7 @@ final class Skills {
                     ctx.nav.clear();
                     return Status.RUNNING;
                 }
-                boolean doneOk=expedition || isSatisfied(ctx);
+                boolean doneOk=expedition?scouted(ctx):isSatisfied(ctx);
                 if(doneOk && expedition && foodScouting) {
                     if(seesLiveFoodAnimal(ctx)) ctx.emptyFoodExplores=0;
                     else ctx.emptyFoodExplores=Math.min(12,ctx.emptyFoodExplores+1);

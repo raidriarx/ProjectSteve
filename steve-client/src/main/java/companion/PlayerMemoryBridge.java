@@ -133,6 +133,11 @@ final class PlayerMemoryBridge {
     private String lastReadyGearAction="";
     private String lastReadyMealAction="";
     /** Returns active objective's exact target & next actions (plus any ready bag meal or zero-missing tier upgrade!) so they survive caps. */
+    String committedStep() {
+        if(book==null || book.progress==null || book.progress.commitment==null) return "";
+        return Objects.toString(book.progress.commitment.nextAction,"");
+    }
+
     List<String> priorityObjectiveActions() {
         var out=new ArrayList<String>();
         if(lastReadyMealAction!=null && !lastReadyMealAction.isEmpty()) out.add(lastReadyMealAction);

@@ -361,7 +361,7 @@ final class Walk {
         final Deque<BlockPos> route=new ArrayDeque<>();
         final Map<BlockPos,Integer> blockedUntil=new HashMap<>();
         private Vec3d lastProgressPos;
-        private int tickCount, stuckTicks, recoverTicks, strafeSign=1, lastGateTick=-20;
+        private int tickCount, stuckTicks, waypointTicks, recoverTicks, strafeSign=1, lastGateTick=-20;
         private BlockPos openedGate;
 
         boolean active() { return !route.isEmpty(); }
@@ -370,6 +370,7 @@ final class Walk {
         void clear() {
             route.clear();
             stuckTicks=0;
+            waypointTicks=0;
             recoverTicks=0;
             lastProgressPos=null;
         }
@@ -498,12 +499,24 @@ final class Walk {
             if(horiz<arrivalRadius && Math.abs(target.y-p.getY())<1.45) {
                 route.removeFirst();
                 stuckTicks=0;
+                waypointTicks=0;
                 lastProgressPos=p.getPos();
                 return route.isEmpty()?StepResult.ARRIVED:StepResult.MOVING;
             }
 
             if(!safe(c.world,next) && !waterSurface(c.world,next) && !fenceHopTop(c.world,next)) {
                 markBlocked(next,200);
+                clear();
+                return StepResult.STUCK;
+            }
+
+            // Hard per-waypoint deadline that sideways wall-sliding (recoverTicks) can NEVER reset!
+            int maxWaypointTicks=p.isTouchingWater()?75:44;
+            if(++waypointTicks>maxWaypointTicks) {
+                System.out.println("WALK_STUCK pos="+p.getBlockPos().toShortString()+" next="+next.toShortString()+
+                    " yaw="+Math.round(p.getYaw())+" hCol="+p.horizontalCollision+" rem="+route.size()+
+                    " nextBlk="+net.minecraft.registry.Registries.BLOCK.getId(c.world.getBlockState(next).getBlock()));
+                markBlocked(next,240);
                 clear();
                 return StepResult.STUCK;
             }

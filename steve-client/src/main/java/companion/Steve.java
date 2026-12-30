@@ -205,6 +205,19 @@ public final class Steve implements ClientModInitializer {
                 edges.add(dir+"="+net.minecraft.registry.Registries.BLOCK.getId(c.world.getBlockState(q).getBlock()));
         }
         update.put("unsafeSides",edges);
+        if(motion.stuck) {
+            var blocked=new ArrayList<String>();
+            for(var dir:net.minecraft.util.math.Direction.Type.HORIZONTAL) {
+                var q=pos.offset(dir);
+                for(var cell:List.of(q.down(),q,q.up())) {
+                    var state=c.world.getBlockState(cell);
+                    if(Walk.tallObstacle(c.world,cell) || (!state.isAir() && cell.getY()>=pos.getY() &&
+                        !state.getCollisionShape(c.world,cell).isEmpty()))
+                        blocked.add(dir+" dy="+(cell.getY()-pos.getY())+" "+net.minecraft.registry.Registries.BLOCK.getId(state.getBlock()));
+                }
+            }
+            update.put("nearbyCollisionBlocks",blocked);
+        }
         update.put("current",skills.observedAction());
         update.put("lastResult",skills.lastOutcome);
         latestMotion=Map.copyOf(update);
@@ -219,8 +232,10 @@ public final class Steve implements ClientModInitializer {
            c.player.currentScreenHandler!=c.player.playerScreenHandler || c.player.getHealth()<=9 ||
            c.player.isTouchingWater() || combat==null || combat.danger()) return;
         routineBudget--;
+        String committed=playerMemory.committedStep();
         for(String full:allowed) {
-            if(!MotionWindow.routine(full,night,motion.stuck)) continue;
+            if(!MotionWindow.routine(full,night,motion.stuck) &&
+               !(committed.equals(full) && MotionWindow.followCommitment(full,night,motion.stuck,skills.lastOutcome))) continue;
             int sep=full.indexOf(':');
             if(skills.direct(full.substring(0,sep),full.substring(sep+1),archetype,needs.caution,loopWatch,b.seconds,false)){
                 planner.chosen(full);
@@ -796,6 +811,8 @@ public final class Steve implements ClientModInitializer {
         finishThought();
         if(longThought!=null && routineBudget>0 && skills!=null && !skills.hasActiveSkill() && b.seconds>=b.quietUntil){
             var work=new ArrayList<>(skills.availableActions(archetype,needs.caution,loopWatch,b.seconds,nightOrSunset));
+            // Do not kick off arbitrary new work after a setback. Use the last approved route.
+            work.removeIf(a->!a.equals(playerMemory.committedStep()) && !a.equals("interact:bed"));
             continueRoutine(work,nightOrSunset);
         }
         boolean blockedReview=motion.stuck && b.seconds-lastBlockedSurvey>=30;
