@@ -861,7 +861,7 @@ final class Skills {
         }
 
         private BlockPos locate(SkillContext ctx) {
-            if(("bed".equals(query) || "sleep".equals(query)) && ctx.hasLocalBed()) return ctx.bed;
+            if("bed".equals(query) || "sleep".equals(query)) return ctx.hasLocalBed()?ctx.bed:null;
             return ctx.findNearestBlock(this::matches,32);
         }
 
@@ -872,6 +872,11 @@ final class Skills {
             targetPos=locate(ctx);
             ctx.nav.clear();
             ctx.intent(project(),"Heading to "+query+" at "+(targetPos!=null?targetPos.toShortString():"nearby")+".");
+        }
+        public void onStop(SkillContext ctx) {
+            if(clicks==0 && targetPos!=null && (ctx.c.player==null || !ctx.c.player.isSleeping()) && (replans>=2 || ctx.nav.active())) {
+                ctx.markStationUnreachable(targetPos,900);
+            }
         }
         public Status tick(SkillContext ctx) {
             var p=ctx.c.player;
@@ -888,12 +893,17 @@ final class Skills {
             if(targetPos==null) return Status.FAILED;
             if(ctx.nav.active()) {
                 ctx.label("Walking to "+query+"  |  "+ctx.nav.remaining()+" steps");
-                if(ctx.nav.follow(ctx.c,true)==Walk.Navigator.StepResult.STUCK && ++replans>3) return Status.FAILED;
+                if(ctx.nav.follow(ctx.c,true)==Walk.Navigator.StepResult.STUCK && ++replans>3) {
+                    ctx.markStationUnreachable(targetPos,1800);
+                    return Status.FAILED;
+                }
                 return Status.RUNNING;
             }
             if(p.getEyePos().distanceTo(targetPos.toCenterPos())>3.8) {
-                if(++replans>4 || !ctx.nav.plan(ctx.c.world,p.getBlockPos(),q->q.getSquaredDistance(targetPos)<=4,targetPos,3000,64))
+                if(++replans>4 || !ctx.nav.plan(ctx.c.world,p.getBlockPos(),q->q.getSquaredDistance(targetPos)<=4,targetPos,3000,64)) {
+                    ctx.markStationUnreachable(targetPos,1800);
                     return Status.FAILED;
+                }
                 return Status.RUNNING;
             }
             ctx.label("Using "+query);
@@ -909,7 +919,10 @@ final class Skills {
                 p.swingHand(Hand.MAIN_HAND);
                 clicks++;
                 ctx.waitUntil=ctx.ticks+25;
-            } else if(retries>36) return Status.FAILED;
+            } else if(retries>36) {
+                ctx.markStationUnreachable(targetPos,1800);
+                return Status.FAILED;
+            }
             return Status.RUNNING;
         }
     }

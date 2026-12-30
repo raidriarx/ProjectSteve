@@ -150,7 +150,12 @@ final class SkillContext {
 
     private static boolean isProtectedStationBlock(BlockState st) {
         var b=st.getBlock();
-        return st.isOf(Blocks.CRAFTING_TABLE) || b instanceof net.minecraft.block.AbstractFurnaceBlock ||
+        boolean moddedEntityStation=b instanceof net.minecraft.block.BlockEntityProvider &&
+            !(b instanceof net.minecraft.block.SpawnerBlock) &&
+            !(b instanceof net.minecraft.block.SculkCatalystBlock) &&
+            !(b instanceof net.minecraft.block.SculkShriekerBlock) &&
+            !(b instanceof net.minecraft.block.SculkSensorBlock);
+        return moddedEntityStation || st.isOf(Blocks.CRAFTING_TABLE) || b instanceof net.minecraft.block.AbstractFurnaceBlock ||
             isStorageBlock(st) || st.isIn(BlockTags.BEDS) || st.isOf(Blocks.COMPOSTER) ||
             b instanceof net.minecraft.block.AnvilBlock || st.isOf(Blocks.LECTERN) ||
             st.isOf(Blocks.ENCHANTING_TABLE) || st.isOf(Blocks.BREWING_STAND) ||
@@ -236,22 +241,20 @@ final class SkillContext {
     boolean hasLocalFurnace() { return hasFurnaceWithin(64); }
     boolean hasFurnaceWithin(int radius) {
         loadLandmarks();
+        // Ownership safeguard: only interact with furnaces placed/owned by this bot — never hijack unknown village/player furnaces!
         if(isLocallyAccessible(furnace,radius)) {
             if(!c.world.isChunkLoaded(furnace) || c.world.getBlockState(furnace).isOf(Blocks.FURNACE)) return true;
         }
-        var found=findNearestBlock(st->st.isOf(Blocks.FURNACE),Math.min(28,radius));
-        if(found!=null && isLocallyAccessible(found,radius)) { furnace=found; return true; }
         return false;
     }
 
     boolean hasLocalBed() { return hasBedWithin(85); }
     boolean hasBedWithin(int radius) {
         loadLandmarks();
+        // Ownership safeguard: only use beds placed/bound by this bot — never auto-adopt foreign village or player beds!
         if(isLocallyAccessible(bed,radius)) {
             if(!c.world.isChunkLoaded(bed) || c.world.getBlockState(bed).isIn(BlockTags.BEDS)) return true;
         }
-        var found=findNearestBlock(st->st.isIn(BlockTags.BEDS),Math.min(28,radius));
-        if(found!=null && isLocallyAccessible(found,radius)) { bed=found; return true; }
         return false;
     }
 

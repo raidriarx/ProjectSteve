@@ -146,8 +146,8 @@ final class SkillRunner {
             }
         }
 
-        // 2. Bed interaction locally, OR long-range dusk/night return (`move:bed`) to last verified bed beyond local range (no fixed radius cap!).
-        boolean localBedNow=ctx.hasLocalBed() || ctx.findNearestBlock(st->st.isIn(BlockTags.BEDS),24)!=null;
+        // 2. Bed interaction locally (bot-owned bed only), OR long-range dusk/night return (`move:bed`) to last verified bed beyond local range!
+        boolean localBedNow=ctx.hasLocalBed();
         if((nightOrSunset || !ctx.bedBound) && localBedNow) {
             choices.add("interact:bed");
         } else if(nightOrSunset && (ctx.bed!=null || (playerMemory!=null && playerMemory.rememberedBed(ctx.c)!=null))) {
