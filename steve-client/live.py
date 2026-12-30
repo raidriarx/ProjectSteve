@@ -33,7 +33,7 @@ def detect_best_local_model() -> str:
     if os.environ.get("STEVE_MODEL"):
         return os.environ["STEVE_MODEL"]
     try:
-        data = json.loads(urllib.request.urlopen("http://127.0.0.1:11434/api/tags", timeout=2).read())
+        data = json.loads(urllib.request.urlopen("http://127.0.0.1:11434/api/tags", timeout=4).read())
         names = [m.get("name", "") for m in data.get("models", [])]
         for pref in ("qwen3-vl:8b", "qwen3-vl:8b-instruct", "qwen3:8b", "qwen3-vl:4b"):
             if pref in names:
@@ -64,7 +64,7 @@ def main() -> int:
     win_w, win_h = (960, 540) if modpack else (1280, 720)
     options = (
         "pauseOnLostFocus:false\njoinedFirstServer:true\nskipMultiplayerWarning:true\n"
-        f"onboardAccessibility:false\nrenderDistance:{render_dist}\nmaxFps:60\nfullscreen:false\n"
+        f"onboardAccessibility:false\nautoJump:false\nrenderDistance:{render_dist}\nmaxFps:60\nfullscreen:false\n"
         "guiScale:2\ntutorialStep:none\n"
     )
     difficulty = os.environ.get("STEVE_DIFFICULTY", "hard")

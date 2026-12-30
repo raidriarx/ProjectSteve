@@ -75,9 +75,11 @@ def prepare_modded_client(client_dir: Path, options: str, include_viewer: bool =
     (client_dir / "options.txt").write_text(options, encoding="utf-8")
     for sub in ("config", "defaultconfigs", "resourcepacks"):
         _ensure_junction(client_dir / sub, MODPACK_CLIENT_SRC / sub)
-    # Sync modpack JARs (skipping stale steve copies, background FPS throttle, & unused shader pipeline; we copy our freshly built Steve + probe JARs below).
-    for old_skip in (*mods_dir.glob("dynamic-fps*.jar"), *mods_dir.glob("iris-*.jar")):
-        old_skip.unlink(missing_ok=True)
+    # Sync modpack JARs (removing any stale steve/Steve copies, background FPS throttle, & unused shader pipeline; we copy freshly built Steve + probe JARs below).
+    for old_jar in list(mods_dir.glob("*.jar")):
+        low = old_jar.name.lower()
+        if low.startswith("steve") or low.startswith("dynamic-fps") or low.startswith("iris-"):
+            old_jar.unlink(missing_ok=True)
     src_mods = MODPACK_CLIENT_SRC / "mods"
     if src_mods.is_dir():
         for jar in src_mods.glob("*.jar"):

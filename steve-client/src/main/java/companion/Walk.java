@@ -325,16 +325,18 @@ final class Walk {
         face(c,new Vec3d(target.x,p.getEyeY()-0.08,target.z));
         double hLen=delta.horizontalLength();
         if(hLen>0.08) {
-            double align=p.getRotationVec(1).dotProduct(new Vec3d(delta.x/hLen,0,delta.z/hLen));
-            if(align>0.68) {
+            // Pure 2D horizontal yaw alignment (independent of pitch so looking up/down never drops forwardKey!).
+            double rad=Math.toRadians(p.getYaw());
+            double align=(-Math.sin(rad)*(delta.x/hLen))+(Math.cos(rad)*(delta.z/hLen));
+            if(align>0.50) {
                 c.options.forwardKey.setPressed(true);
-                if(sprint && align>0.9 && delta.y<0.45) c.options.sprintKey.setPressed(true);
+                if(sprint && align>0.82 && delta.y<0.45) c.options.sprintKey.setPressed(true);
                 var dest=BlockPos.ofFloored(target);
                 boolean cropLanding=c.world.getBlockState(dest.down()).isOf(Blocks.FARMLAND) ||
                     c.world.getBlockState(dest).isOf(Blocks.FARMLAND);
                 // Only auto-jump on horizontal collision if stepping up onto a jumpable block (NOT into a 1.5m fence or 2-block wall!).
                 boolean jumpableStep=delta.y>0.45;
-                if(!jumpableStep && p.horizontalCollision) {
+                if(!jumpableStep && !p.isTouchingWater() && p.horizontalCollision) {
                     var ahead=BlockPos.ofFloored(p.getX()+(delta.x/hLen)*0.8,p.getY(),p.getZ()+(delta.z/hLen)*0.8);
                     jumpableStep=!tallObstacle(c.world,ahead) && !c.world.getBlockState(ahead).getCollisionShape(c.world,ahead).isEmpty()
                         && clear(c.world,ahead.up()) && clear(c.world,ahead.up(2));
@@ -350,8 +352,8 @@ final class Walk {
         var delta=point.subtract(p.getEyePos());
         float yaw=(float)Math.toDegrees(Math.atan2(-delta.x,delta.z));
         float pitch=(float)-Math.toDegrees(Math.atan2(delta.y,delta.horizontalLength()));
-        p.setYaw(MathHelper.stepUnwrappedAngleTowards(p.getYaw(),yaw,26));
-        p.setPitch(MathHelper.stepTowards(p.getPitch(),pitch,20));
+        p.setYaw(MathHelper.stepUnwrappedAngleTowards(p.getYaw(),yaw,42));
+        p.setPitch(MathHelper.stepTowards(p.getPitch(),pitch,26));
     }
 
     static void release(MinecraftClient c) {

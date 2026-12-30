@@ -608,8 +608,8 @@ public final class Steve implements ClientModInitializer {
             crouch=now;
         }
         boolean danger=combat!=null && combat.danger();
-        // Suspend slow Ponder calls immediately if a hostile threat appears so Alden fights/evades instead of standing still!
-        if(danger && longThought!=null) {
+        // Suspend slow Ponder calls immediately if a hostile threat appears OR if submerged in water so Eine never drowns pondering!
+        if((danger || c.player.isSubmergedInWater() || c.player.isTouchingWater()) && longThought!=null) {
             longThought.cancel(true);
             longThought=null;
             if(skills!=null && skills.isPondering()) skills.stopActive();
@@ -724,8 +724,8 @@ public final class Steve implements ClientModInitializer {
 
         finishLongThink();
         finishThought();
-        // Gentle natural Long Think triggers: after scouting a new site, completing a build, or after ponderIntervalSec while safe & idle!
-        boolean naturalPonder=mindset!=null && longThought==null && thought==null && !combat.danger() && !b.tagging && b.seconds>=b.quietUntil && (
+        // Gentle natural Long Think triggers: only on dry ground when safe & idle (never while swimming/drowning in water!).
+        boolean naturalPonder=mindset!=null && longThought==null && thought==null && !combat.danger() && !p.isTouchingWater() && !b.tagging && b.seconds>=b.quietUntil && (
             (mindset.ponderCount==0 && b.seconds>=12) ||
             (skills!=null && skills.lastOutcome.startsWith("Scout homestead site -> OK") && b.seconds-mindset.lastPonderSec>=15) ||
             (skills!=null && skills.lastOutcome.startsWith("Build:") && skills.lastOutcome.endsWith("-> OK") && mindset.activeBuild==null && b.seconds-mindset.lastPonderSec>=20) ||
