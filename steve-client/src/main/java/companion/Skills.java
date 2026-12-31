@@ -517,6 +517,17 @@ final class Skills {
             if(below.getCollisionShape(w,q.down()).isEmpty() || Walk.hazard(below) ||
                below.isIn(BlockTags.LEAVES) || below.isIn(BlockTags.LOGS)) return false;
             if(p.getBoundingBox().intersects(new Box(q))) return false;
+            // Never plug the player's last walkable horizontal exit (e.g. dropping a furnace in the 1-wide doorway of a stone shelter!).
+            var origin=p.getBlockPos();
+            if(origin.getManhattanDistance(q)==1) {
+                int otherExits=0;
+                for(var d:Direction.Type.HORIZONTAL) {
+                    var nb=origin.offset(d);
+                    if(nb.equals(q)) continue;
+                    if(Walk.safe(w,nb) || Walk.safe(w,nb.up()) || Walk.safe(w,nb.down())) otherExits++;
+                }
+                if(otherExits==0) return false;
+            }
             if(item==Items.COMPOSTER && (below.isOf(Blocks.FARMLAND) || !w.getBlockState(q.up()).isAir())) return false;
             if(isChest && w.getBlockState(q.up()).isSolidBlock(w,q.up())) return false;
             if(isBed) {

@@ -512,7 +512,16 @@ final class SkillRunner {
         boolean strandedOnCanopy=ctx.allowWorldModify && w.getBlockState(pos.down()).isIn(BlockTags.LEAVES) &&
             !Skills.EscapeSkill.onOpenSurface(w,pos) &&
             recentTrace.stream().filter(t->t.contains("-> FAIL")).count()>=2;
-        boolean shouldAutoEscape=active==null && !insideShelter && (deepWater || undergroundEmergency || strandedOnCanopy);
+        // Detect being physically sealed in a 1x1 enclosure with ZERO walkable cardinal exits (e.g. doorway plugged by a block/furnace):
+        // EscapeSkill.clearable() preserves station blocks and carves a non-station wall to exit cleanly!
+        boolean hasWalkableExit=false;
+        for(var d:net.minecraft.util.math.Direction.Type.HORIZONTAL) {
+            var nb=pos.offset(d);
+            if(Walk.safe(w,nb) || Walk.safe(w,nb.up()) || Walk.safe(w,nb.down())) { hasWalkableExit=true; break; }
+        }
+        boolean sealedIn=ctx.allowWorldModify && !hasWalkableExit && !p.isSleeping() && !Walk.tallObstacle(w,pos) &&
+            ((w.getTimeOfDay()%24000)<12000 || recentTrace.stream().filter(t->t.contains("-> FAIL")).count()>=2);
+        boolean shouldAutoEscape=active==null && (sealedIn || (!insideShelter && (deepWater || undergroundEmergency || strandedOnCanopy)));
         if(shouldAutoEscape) {
             var esc=new Skills.EscapeSkill();
             if(esc.canRun(ctx) && !isCoolingDown("escape")) {
