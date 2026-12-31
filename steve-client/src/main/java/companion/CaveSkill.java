@@ -234,7 +234,7 @@ final class CaveSkill implements Skill {
         if(retreating) return tickRetreat(ctx);
 
         // 5. Keep dark cave galleries lit BEFORE pushing deeper (reserving final 3 torches for return!).
-        if(!w.isSkyVisible(pos) && w.getLightLevel(LightType.BLOCK,pos)<=5 && ctx.count(Items.TORCH)>CaveRules.RESERVE_RETURN_TORCHES) {
+        if(!w.isSkyVisible(pos) && w.getLightLevel(LightType.BLOCK,pos)<=7 && ctx.count(Items.TORCH)>CaveRules.RESERVE_RETURN_TORCHES) {
             int before=ctx.count(Items.TORCH);
             var placed=WorldSkills.MineSkill.placeVerifiedTorch(ctx,rejectedTorchSpots);
             if(placed!=null) {
@@ -246,13 +246,14 @@ final class CaveSkill implements Skill {
             }
         }
 
-        // 6. Mine any visible, fluid-safe exposed useful ore vein inline!
+        // 6. Mine any visible, fluid-safe exposed useful ore vein inline (including spotting ore mid-walk!).
         if(activeBreak!=null || !veinQueue.isEmpty()) {
             return tickOreVein(ctx);
         }
-        if(!ctx.nav.active()) {
-            var ore=findVisibleExposedOre(ctx,8);
+        if(!ctx.nav.active() || ctx.ticks%10==0) {
+            var ore=findVisibleExposedOre(ctx,12);
             if(ore!=null) {
+                ctx.nav.clear();
                 seedVisibleVein(ctx,ore);
                 if(!veinQueue.isEmpty()) return tickOreVein(ctx);
             }
@@ -504,8 +505,9 @@ final class CaveSkill implements Skill {
                     boolean darkUnlit=light<=5;
                     boolean hasOre=hasVisibleOreNear(ctx,w,cur,4);
                     double dist=Math.sqrt(distSq);
-                    double score=(hasOre?40.0:0.0)+(darkUnlit?22.0:4.0)+(visible?12.0:0.0)
-                        +(cur.getY()<=origin.getY()?6.0:0.0)-Math.abs(dist-10.0)*1.1;
+                    double yBias=cur.getY()<=origin.getY()?8.0:(cur.getY()>origin.getY()+2?-14.0:0.0);
+                    double score=(hasOre?45.0:0.0)+(darkUnlit?22.0:4.0)+(visible?12.0:0.0)
+                        +yBias-Math.abs(dist-10.0)*1.1;
                     if(score>bestScore) { bestScore=score; best=cur; }
                 }
             }
@@ -589,7 +591,7 @@ final class CaveSkill implements Skill {
         return false;
     }
 
-    private static boolean hasClearLineOfSight(ClientWorld w,Vec3d from,Vec3d to,BlockPos targetBlock) {
+    static boolean hasClearLineOfSight(ClientWorld w,Vec3d from,Vec3d to,BlockPos targetBlock) {
         var mc=net.minecraft.client.MinecraftClient.getInstance();
         if(mc==null || mc.player==null) return false;
         var hit=w.raycast(new RaycastContext(from,to,RaycastContext.ShapeType.COLLIDER,RaycastContext.FluidHandling.NONE,mc.player));

@@ -206,11 +206,12 @@ final class SkillRunner {
                 isCoolingDown("mine:stone") || isCoolingDown("mine"));
             if(!source.isEmpty()) choices.add(source);
             // Stone has one source of truth above. Do not reinsert it as generic gathering when stocked.
-            gatherable.stream().filter(resource->!"stone".equals(resource)).limit(4)
+            // Underground, exposed ores are handled by mine:vein (line-of-sight verified) instead of blind 44m gather:*_ore!
+            boolean trulyUnderground=ctx.isTrulyUnderground();
+            gatherable.stream().filter(resource->!"stone".equals(resource) && !(trulyUnderground && resource.endsWith("_ore"))).limit(4)
                 .forEach(resource->choices.add("gather:"+resource));
 
             // 6. Universal underground mining affordances (genuinely underground — NEVER fire mine:surface under birch canopies at Y=74!)
-            boolean trulyUnderground=ctx.isTrulyUnderground();
             int pickTier=ctx.bestPickaxeTier();
             if(pickTier>0) {
                 if(trulyUnderground && WorldSkills.MineSkill.findNearbyOre(ctx,12)!=null) choices.add("mine:vein");

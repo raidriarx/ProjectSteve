@@ -297,9 +297,9 @@ final class Skills {
     // -------------------------------------------------------------------------
     static final class CraftSkill implements Skill {
         private final String query;
-        private Item targetItem;
+        private Item targetItem, lastStepOut;
         private RecipeEngine.RecipePlan stepPlan;
-        private int startCount, invRecipeTick, invAttempts, retries, replans, totalTicks, stillTicks, tableSwaps;
+        private int startCount, invRecipeTick, invAttempts, benchAttempts, retries, replans, totalTicks, stillTicks, tableSwaps;
         private Vec3d lastMoveAnchor;
         private boolean freedSpace;
         private String failReason="";
@@ -324,9 +324,11 @@ final class Skills {
         }
 
         public void onStart(SkillContext ctx) {
-            invRecipeTick=0; invAttempts=0; retries=0; replans=0; totalTicks=0; stillTicks=0; tableSwaps=0;
+            invRecipeTick=0; invAttempts=0; benchAttempts=0; retries=0; replans=0; totalTicks=0; stillTicks=0; tableSwaps=0;
+            lastStepOut=null;
             lastMoveAnchor=ctx.c.player!=null?ctx.c.player.getPos():null;
             freedSpace=false; failReason="";
+            ctx.benchTicks=0;
             targetItem=RecipeEngine.resolveItem(ctx.c,query);
             startCount=targetItem==null?0:ctx.count(targetItem);
             ctx.nav.clear();
@@ -454,7 +456,20 @@ final class Skills {
             }
             ctx.label("Using workbench for "+stepPlan.output().getName().getString().toLowerCase(Locale.ROOT));
             ctx.pendingRecipe=stepPlan;
-            if(ctx.benchTicks>0) { retries=0; ctx.benchTicks=0; }
+            if(lastStepOut!=stepPlan.output()) {
+                lastStepOut=stepPlan.output();
+                retries=0;
+                benchAttempts=0;
+            }
+            if(ctx.benchTicks>0) {
+                ctx.benchTicks=0;
+                if(++benchAttempts>=2 && !isSatisfied(ctx)) {
+                    failReason=ctx.freeInventorySlots()==0?"inventory_full":"bench_no_output";
+                    System.out.println("CRAFT fail target="+query+" reason="+failReason);
+                    return Status.FAILED;
+                }
+                retries=0;
+            }
             Walk.face(ctx.c,directHit.getPos());
             if(retries==0 || retries%8==0) {
                 ctx.benchTicks=0;

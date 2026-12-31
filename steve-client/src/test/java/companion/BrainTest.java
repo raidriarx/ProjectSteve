@@ -466,8 +466,9 @@ public class BrainTest {
         assert !CaveRules.canStart(18f,16,8,2,60,2,10,10) : "Under 12 safe nutrition must NOT start cave exploration";
         assert !CaveRules.hasNaturalCaveGeometry(true,true,false,false,2) : "Straight 1x2 N-S strip-mine tunnel must not count as natural cave gallery";
         assert !CaveRules.hasNaturalCaveGeometry(false,false,true,true,2) : "Straight 1x2 E-W strip-mine tunnel must not count as natural cave gallery";
-        assert CaveRules.hasNaturalCaveGeometry(true,false,true,false,2) && CaveRules.hasNaturalCaveGeometry(true,true,false,false,3)
-            : "Lateral corner/gallery or tall cavern (>=3 headroom) should qualify";
+        assert !CaveRules.hasNaturalCaveGeometry(true,true,false,false,3) : "Straight 1x3 N-S player staircase must not count as natural cave gallery";
+        assert CaveRules.hasNaturalCaveGeometry(true,false,true,false,2) && CaveRules.hasNaturalCaveGeometry(true,true,false,false,4)
+            : "Lateral corner/gallery or tall cavern (>=4 headroom) should qualify";
         assert "low_torches".equals(CaveRules.retreatReason(18f,16,3,2,60,10,2,12.0,200)) : "Should retreat when hitting 3-torch return reserve";
         assert "worn_pickaxe".equals(CaveRules.retreatReason(18f,16,8,2,12,10,2,12.0,200)) : "Should retreat on worn pickaxe (<16 dur)";
         assert "low_hp".equals(CaveRules.retreatReason(10f,16,8,2,60,10,2,12.0,200)) : "Should retreat on low HP";

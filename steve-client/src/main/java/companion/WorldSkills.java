@@ -242,14 +242,20 @@ final class WorldSkills {
         }
 
         static BlockPos findNearbyOre(SkillContext ctx,int radius) {
+            if(ctx.c.player==null || ctx.c.world==null) return null;
+            var w=ctx.c.world;
+            var p=ctx.c.player;
+            var eye=p.getEyePos();
+            var pos=p.getBlockPos();
             return ctx.findNearestBlockPos((q,st)->{
                 if(!SkillContext.isOre(st)) return false;
                 String kind=SkillContext.classifyResource(st);
                 return !ctx.isResourceSaturated(kind)
                     && RecipeEngine.isUsefulOreResource(ctx.c,kind)
                     && ctx.hasSuitableToolFor(st)
-                    && SkillContext.isBlockExposed(ctx.c.world,q)
-                    && !hasAdjacentFluidHazard(ctx,q);
+                    && SkillContext.isBlockExposed(w,q)
+                    && !hasAdjacentFluidHazard(ctx,q)
+                    && (pos.getSquaredDistance(q)<=16 || CaveSkill.hasClearLineOfSight(w,eye,q.toCenterPos(),q));
             },radius);
         }
 
@@ -503,6 +509,7 @@ final class WorldSkills {
             // Never abort descent for buried ore behind solid stone that mine:vein cannot see.
             if(stepsDone>=1 && activeBreak==null) {
                 int coalHave=ctx.count(Items.COAL)+ctx.count(Items.CHARCOAL);
+                var eye=p.getEyePos();
                 var exposedOre=ctx.findNearestBlockPos((q,st)->{
                     if(!SkillContext.isOre(st) || !ctx.hasSuitableToolFor(st)) return false;
                     if(!SkillContext.isBlockExposed(w,q) || hasAdjacentFluidHazard(ctx,q)) return false;
@@ -510,9 +517,9 @@ final class WorldSkills {
                     if(ctx.isResourceSaturated(kind)) return false;
                     if(!RecipeEngine.isUsefulOreResource(ctx.c,kind)) return false;
                     if("descend".equals(mode) && coalHave>=8 && "coal_ore".equals(kind)) return false;
-                    return true;
-                },4);
-                if(exposedOre!=null && pos.getSquaredDistance(exposedOre)<=16) {
+                    return pos.getSquaredDistance(q)<=16 || CaveSkill.hasClearLineOfSight(w,eye,q.toCenterPos(),q);
+                },7);
+                if(exposedOre!=null && pos.getSquaredDistance(exposedOre)<=49) {
                     String kind=SkillContext.classifyResource(w.getBlockState(exposedOre));
                     System.out.println("MINE inline_vein kind="+kind+" at="+exposedOre.toShortString()+" Y="+exposedOre.getY());
                     Journal.say("Mining","Spotted exposed "+kind+" at Y="+exposedOre.getY()+" — mining the vein!");
