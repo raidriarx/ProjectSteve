@@ -99,10 +99,10 @@ final class SkillRunner {
         boolean homeConsolidated=surfaceSky && discipline>=60 && (ctx.hasLocalShelter() || (ctx.mindset!=null && (ctx.mindset.hasScoutedSite || ctx.mindset.activeBuild!=null)));
         // A station usable for a local action must suppress duplicate crafts too.
         int stationRadius=homeConsolidated?160:64;
-        boolean nearTable=ctx.hasWorkbenchWithin(stationRadius);
-        boolean nearFurnace=ctx.hasFurnaceWithin(stationRadius);
-        boolean nearBed=ctx.hasBedWithin(homeConsolidated?96:32);
-        boolean nearChest=ctx.hasChestWithin(stationRadius);
+        boolean nearTable=ctx.hasKnownStationForDedup("table",stationRadius);
+        boolean nearFurnace=ctx.hasKnownStationForDedup("furnace",stationRadius);
+        boolean nearBed=ctx.hasKnownStationForDedup("bed",homeConsolidated?96:32);
+        boolean nearChest=ctx.hasKnownStationForDedup("chest",stationRadius);
 
         if(active!=null && loopWatch.activeAlert.isEmpty()) choices.add("continue");
         // Voluntary Long Think ("ponder"): agent can pause to reflect anytime — EXCEPT while actively mining an exposed ore vein!
@@ -520,11 +520,10 @@ final class SkillRunner {
         boolean strandedOnCanopy=ctx.allowWorldModify && w.getBlockState(pos.down()).isIn(BlockTags.LEAVES) &&
             !Skills.EscapeSkill.onOpenSurface(w,pos) &&
             recentTrace.stream().filter(t->t.contains("-> FAIL")).count()>=2;
-        // Detect being physically sealed in a 1x1 enclosure with ZERO traversable cardinal exits (exact Walk edge validity
-        // checking headroom for step-up and clearance for step-down, e.g. furnace in doorway under cobble roof!):
-        // EscapeSkill.clearable() preserves station blocks and carves a non-station wall out cleanly!
+        // Detect being physically sealed in a 1x1 pillbox OR a tiny 2..8-tile sealed burrow (no open surface & no bed inside)
+        // using exact AStar step-up/step-down headroom validity; EscapeSkill preserves stations and carves cleanly out!
         boolean hasWalkableExit=Walk.hasWalkableExit(w,pos,null);
-        boolean sealedIn=ctx.allowWorldModify && !hasWalkableExit && !p.isSleeping() && !Walk.tallObstacle(w,pos);
+        boolean sealedIn=ctx.allowWorldModify && (!hasWalkableExit || Walk.isSealedInTinyBurrow(w,pos)) && !p.isSleeping() && !Walk.tallObstacle(w,pos);
         boolean shouldAutoEscape=active==null && (sealedIn || (!insideShelter && (deepWater || undergroundEmergency || strandedOnCanopy)));
         if(shouldAutoEscape) {
             var esc=new Skills.EscapeSkill();

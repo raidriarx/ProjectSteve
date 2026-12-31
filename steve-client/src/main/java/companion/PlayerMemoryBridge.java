@@ -570,8 +570,14 @@ final class PlayerMemoryBridge {
         var goal=index.nearestUpgrade(tier,bag,dominated,allowed);
         var tierGoal=index.nearestTierUpgrade(tier,bag,dominated,allowed);
         var armorGoal=(tier>=3 && advisor.situation().armor()<8)?index.nearestMineableArmorUpgrade(bag,dominated,allowed):null;
-        // When already at iron pick tier (tier>=3) but dangerously under-armored (armor<8), prioritize attainable
-        // mineable iron/Paladin armor ahead of rare diamond_pickaxe or unreachable non-mining robes!
+        // Keep mining/upgrade commitments strictly non-contradictory:
+        // - While below iron pick tier (tier<3), prioritize the missing pickaxe tier upgrade (iron_pickaxe) ahead of
+        //   unready armor that also needs iron ingots (matching RecipeEngine's iron conservation & ProjectAdvisor.mining()).
+        // - Once at tier>=3 and under-armored (armor<8), prioritize attainable mineable iron/Paladin armor ahead of rare diamonds!
+        if(tier<3 && tierGoal!=null && index.requiresMining(tierGoal.deficits()) &&
+           goal!=null && goal.missing()>0 && goal.tier()<=tier && !goal.output().equals(tierGoal.output())) {
+            goal=tierGoal;
+        }
         if(armorGoal!=null && (goal==null || goal.missing()>0)) {
             boolean goalReadyNow=goal!=null && goal.missing()==0;
             if(!goalReadyNow) goal=armorGoal;

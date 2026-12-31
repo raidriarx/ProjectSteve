@@ -114,6 +114,26 @@ final class Walk {
         return false;
     }
 
+    /**
+     * True iff `from` is trapped inside a tiny sealed enclosure (<=8 reachable tiles via exact AStar step/headroom rules)
+     * with no open-sky surface exit and no bed inside — catches 1x2/2x2 sealed burrows that fool 1-step hasWalkableExit!
+     */
+    static boolean isSealedInTinyBurrow(ClientWorld w,BlockPos from) {
+        if(w==null || from==null) return false;
+        var enc=AStar.floodEnclosure(worldGrid(w,false),new AStar.Cell(from.getX(),from.getY(),from.getZ()),9);
+        if(!enc.bounded()) return false;
+        for(var cell:enc.interior()) {
+            var p=new BlockPos(cell.x(),cell.y(),cell.z());
+            if(w.isSkyVisible(p) && Skills.EscapeSkill.onOpenSurface(w,p)) return false;
+            if(w.getBlockState(p).isIn(BlockTags.BEDS) || w.getBlockState(p.down()).isIn(BlockTags.BEDS)) return false;
+            for(var d:Direction.Type.HORIZONTAL) {
+                var nb=p.offset(d);
+                if(w.isChunkLoaded(nb) && w.getBlockState(nb).isIn(BlockTags.BEDS)) return false;
+            }
+        }
+        return true;
+    }
+
     static boolean waterSurface(ClientWorld w,BlockPos p) {
         if(!w.isChunkLoaded(p) || !w.getWorldBorder().contains(p)) return false;
         var cur=w.getBlockState(p);

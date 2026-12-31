@@ -89,10 +89,10 @@ final class ProjectAdvisor {
         }
         nightInterruptActive=!nightSafetyAction.isEmpty() || (book.progress.commitment!=null && book.progress.commitment.pauseReasons!=null && book.progress.commitment.pauseReasons.contains("dusk_safety"));
         if(nightInterruptActive) {
-            // Suppress unrelated build/stone/log detours at dusk/night while preserving safety, emergency food/bed crafting & failover!
+            // Suppress unrelated build/stone/log/duplicate-station detours at dusk/night while preserving safety, emergency food/bed crafting & failover!
             var keep=new HashSet<String>(List.of("interact:bed","move:bed","shelter","move:camp","move:land",
                 "escape","mine:surface","rest","ponder","continue","visit","invite","smelt:collect","store:withdraw",
-                "craft:white_bed","place:white_bed","craft:crafting_table","place:crafting_table","craft:furnace","place:furnace"));
+                "craft:white_bed","place:white_bed","craft:crafting_table","place:crafting_table"));
             var obj=book.progress.activeObjective;
             if(obj!=null) {
                 obj.ensureLists();

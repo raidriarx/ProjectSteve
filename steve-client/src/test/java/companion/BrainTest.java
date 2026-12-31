@@ -558,6 +558,18 @@ public class BrainTest {
         assert !AStar.hasStepExit(openRoofBox,new AStar.Cell(0,0,0),0,1,true)
             : "Reserving sole doorway (0,1) during PlaceSkill must leave 0 other exits";
 
+        // 2-tile sealed dirt burrow regression (e.g. (-620,60,2440) + (-621,60,2440) over a furnace):
+        // Single-step hasStepExit is TRUE (can step back & forth between the 2 cells!),
+        // but AStar.floodEnclosure(..., 9) MUST report bounded==true with size 2!
+        AStar.Grid twoTileBurrow=new AStar.Grid() {
+            public boolean isSafe(int x,int y,int z) { return y==0 && z==0 && (x==0 || x==-1); }
+            public boolean isClear(int x,int y,int z) { return y>=0 && y<=1 && z==0 && (x==0 || x==-1); }
+        };
+        assert AStar.hasStepExit(twoTileBurrow,new AStar.Cell(0,0,0),0,0,false) : "2-tile burrow fools 1-step hasStepExit";
+        var burrowEnc=AStar.floodEnclosure(twoTileBurrow,new AStar.Cell(0,0,0),9);
+        assert burrowEnc.bounded() && burrowEnc.interior().size()==2
+            : "floodEnclosure must detect sealed 2-tile burrow so EscapeSkill frees the player cleanly";
+
         // Reversible cave AStar grid (allowDrop2=false) must refuse one-way 2-block ledge drops!
         AStar.Grid drop2Ledge=new AStar.Grid() {
             public boolean isSafe(int x,int y,int z) { return (x==0 && y==2 && z==0) || (x==1 && y==0 && z==0); }

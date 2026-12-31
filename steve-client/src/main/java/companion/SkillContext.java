@@ -324,6 +324,55 @@ final class SkillContext {
         return best;
     }
 
+    /**
+     * Deduplication check for station crafting (separate from active interaction reachability!):
+     * True if an owned/known station of {@code kind} exists within {@code radius}, IGNORING temporary
+     * unreachable cooldowns or an active furnaceReadyTick batch so transient obstacles never trigger station spam!
+     */
+    boolean hasKnownStationForDedup(String kind,int radius) {
+        loadLandmarks();
+        if(c.player==null || c.world==null) return false;
+        var pos=c.player.getBlockPos();
+        double r2=(double)radius*radius;
+        BlockPos primary=switch(kind) {
+            case "table" -> table;
+            case "furnace" -> furnace;
+            case "chest" -> chest;
+            case "bed" -> bed;
+            default -> null;
+        };
+        if(primary!=null && pos.getSquaredDistance(primary)<=r2) {
+            boolean matches=!c.world.isChunkLoaded(primary) || switch(kind) {
+                case "table" -> c.world.getBlockState(primary).isOf(Blocks.CRAFTING_TABLE);
+                case "furnace" -> c.world.getBlockState(primary).isOf(Blocks.FURNACE);
+                case "chest" -> isStorageBlock(c.world.getBlockState(primary));
+                case "bed" -> c.world.getBlockState(primary).isIn(BlockTags.BEDS);
+                default -> false;
+            };
+            if(matches) return true;
+        }
+        if(playerMemory!=null) {
+            var mem=playerMemory.rememberedStation(c,kind);
+            if(mem!=null && pos.getSquaredDistance(mem)<=r2) return true;
+        }
+        if("furnace".equals(kind) || "chest".equals(kind)) {
+            var dim=c.world.getRegistryKey().getValue().toString();
+            var list=stationCache.get(dim+"|"+kind);
+            if(list!=null) {
+                for(var cand:list) {
+                    if(cand!=null && pos.getSquaredDistance(cand)<=r2) return true;
+                }
+            }
+        }
+        return switch(kind) {
+            case "table" -> hasWorkbenchWithin(radius);
+            case "furnace" -> hasFurnaceWithin(radius);
+            case "chest" -> hasChestWithin(radius);
+            case "bed" -> hasBedWithin(radius);
+            default -> false;
+        };
+    }
+
     boolean hasLocalFurnace() { return hasFurnaceWithin(64); }
     boolean hasFurnaceWithin(int radius) {
         loadLandmarks();
@@ -1142,7 +1191,7 @@ final class SkillContext {
         boolean needTorches=count(Items.TORCH)<12;
         boolean needLogs=countTag(ItemTags.LOGS)<8;
         for(String path:snap.keySet()) {
-            if(path.equals("iron_ingot") || path.equals("diamond") || path.endsWith("_wool")) return true;
+            if(isUpgradeMaterialPath(path) || path.endsWith("_wool")) return true;
             if(needTorches && (path.equals("torch") || path.equals("coal") || path.equals("charcoal"))) return true;
             if(needLogs && path.endsWith("_log")) return true;
             if(needFood && (path.equals("bread") || path.startsWith("cooked_") || path.equals("apple") || path.equals("carrot") || path.equals("baked_potato"))) return true;
@@ -1198,7 +1247,7 @@ final class SkillContext {
                 String path=Registries.ITEM.getId(stack.getItem()).getPath();
                 boolean want=(needFood && stack.contains(DataComponentTypes.FOOD)) ||
                     (needTorches && (stack.isOf(Items.TORCH) || stack.isOf(Items.COAL) || stack.isOf(Items.CHARCOAL))) ||
-                    path.equals("iron_ingot") || path.equals("diamond") || stack.isIn(ItemTags.LOGS) || stack.isIn(ItemTags.WOOL);
+                    isUpgradeMaterialPath(path) || stack.isIn(ItemTags.LOGS) || stack.isIn(ItemTags.WOOL);
                 if(want) {
                     click(i,0,SlotActionType.QUICK_MOVE);
                     chestDone=true;
@@ -1214,6 +1263,16 @@ final class SkillContext {
         }
 
         if(chestTicks>=20) c.player.closeHandledScreen();
+    }
+
+    /** True for ores, raw metals, ingots, nuggets, gems, and leather needed for tool/armor upgrades (vanilla + modded!). */
+    static boolean isUpgradeMaterialPath(String path) {
+        if(path==null || path.isBlank()) return false;
+        return path.equals("diamond") || path.equals("emerald") || path.equals("lapis_lazuli") || path.equals("leather") ||
+            path.equals("iron_ingot") || path.equals("raw_iron") || path.equals("iron_nugget") ||
+            path.equals("copper_ingot") || path.equals("raw_copper") ||
+            path.equals("gold_ingot") || path.equals("raw_gold") || path.equals("netherite_ingot") || path.equals("netherite_scrap") ||
+            path.endsWith("_ingot") || path.startsWith("raw_") || path.endsWith("_ore");
     }
 
     private boolean hasRoomInContainer(GenericContainerScreenHandler h,int containerSlots,ItemStack stack) {
@@ -1233,12 +1292,12 @@ final class SkillContext {
            item instanceof BowItem || item instanceof CrossbowItem || item instanceof ArmorItem) return true;
         if(item==Items.TORCH || item==Items.WATER_BUCKET || item==Items.BUCKET || item==Items.ARROW) return true;
         if(stack.contains(DataComponentTypes.FOOD) || isCropSeed(stack)) return true;
-        // Keep active crafting & gear-progression materials so deposit never ping-pongs with withdraw or hides ingots before crafting!
+        // Keep active crafting & gear-progression materials (ores, raw metals, ingots, nuggets, gems, leather)
+        // so store:deposit never stashes upgrade materials or ping-pongs with store:withdraw!
         String path=Registries.ITEM.getId(item).getPath();
         if(item==Items.COAL || item==Items.CHARCOAL || item==Items.STICK || item==Items.WHEAT ||
-           item==Items.DIAMOND || item==Items.EMERALD || item==Items.IRON_INGOT || item==Items.RAW_IRON ||
-           stack.isIn(ItemTags.LOGS) || stack.isIn(ItemTags.PLANKS) || stack.isIn(ItemTags.WOOL) ||
-           (path.contains("ingot") && RecipeEngine.isUsefulOreResource(c,path.replace("_ingot","_ore")))) {
+           isUpgradeMaterialPath(path) ||
+           stack.isIn(ItemTags.LOGS) || stack.isIn(ItemTags.PLANKS) || stack.isIn(ItemTags.WOOL)) {
             // Keep first stack of each progression material; deposit surplus stacks beyond 1 stack!
             for(int i=containerSlots;i<slotIdx;i++)
                 if(h.getSlot(i).getStack().isOf(item)) return false;
