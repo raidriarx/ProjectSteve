@@ -690,6 +690,37 @@ final class SkillContext {
         return hit.getType()==net.minecraft.util.hit.HitResult.Type.BLOCK?hit:null;
     }
 
+    /**
+     * Returns an unobstructed BlockHitResult hitting {@code target} from eye position {@code eye} within {@code maxDist}.
+     * Probes block center plus visible top/side faces facing {@code eye} so stations behind solid walls never pass arrival checks!
+     */
+    net.minecraft.util.hit.BlockHitResult visibleBlockHitFrom(net.minecraft.util.math.Vec3d eye,BlockPos target,double maxDist) {
+        if(c.player==null || c.world==null || eye==null || target==null) return null;
+        var center=target.toCenterPos();
+        if(eye.distanceTo(center)>maxDist+0.55) return null;
+        net.minecraft.util.math.Vec3d[] probes={
+            center,
+            center.add(0,0.42,0),
+            center.add(eye.x>=center.x?0.45:-0.45,0,0),
+            center.add(0,0,eye.z>=center.z?0.45:-0.45)
+        };
+        for(var pt:probes) {
+            if(eye.distanceTo(pt)>maxDist) continue;
+            var hit=c.world.raycast(new net.minecraft.world.RaycastContext(
+                eye, pt, net.minecraft.world.RaycastContext.ShapeType.OUTLINE,
+                net.minecraft.world.RaycastContext.FluidHandling.NONE, c.player));
+            if(hit.getType()==net.minecraft.util.hit.HitResult.Type.BLOCK && hit.getBlockPos().equals(target)) {
+                return hit;
+            }
+        }
+        return null;
+    }
+
+    boolean canReachBlockFrom(BlockPos standPos,BlockPos target,double maxEyeDist) {
+        if(standPos==null || target==null) return false;
+        return visibleBlockHitFrom(net.minecraft.util.math.Vec3d.ofBottomCenter(standPos).add(0,1.62,0),target,maxEyeDist)!=null;
+    }
+
     boolean isActivelyMining() { return ticks-lastMineTick<=4; }
 
     /** Camera-independent survival block breaking via interactionManager (respects tool speed & mining time, immune to ShoulderSurfing!). */
@@ -961,6 +992,11 @@ final class SkillContext {
             }
             return;
         }
+        // Step 1b: If slot 0 holds a stale unburning item different from our target, reclaim it to inventory first!
+        if(furnaceTicks==11 && !h.getSlot(0).getStack().isEmpty() &&
+           !matchesPendingSmelt(h.getSlot(0).getStack()) && !h.isBurning() && freeInventorySlots()>0) {
+            click(0,0,SlotActionType.QUICK_MOVE);
+        }
         // Step 2: Load target smeltable stack into slot 0.
         if(furnaceTicks==14 && h.getSlot(0).getStack().isEmpty()) {
             int raw=findSmeltableSlot(h);
@@ -978,6 +1014,7 @@ final class SkillContext {
                 }
             }
             if(!matchedBatch || expectedOutput==null) {
+                System.out.println("SMELT screen fail target="+pendingSmeltTarget+" reason=no_match slot0="+(input.isEmpty()?"empty":input.getItem()));
                 furnaceReadyTick=h.isBurning() && !input.isEmpty()?ticks+180:0;
                 smeltFailed=true;
                 c.player.closeHandledScreen();
@@ -995,6 +1032,11 @@ final class SkillContext {
                 click(fuel,0,SlotActionType.PICKUP);
                 for(int k=0;k<needed;k++) click(1,1,SlotActionType.PICKUP);
                 if(!h.getCursorStack().isEmpty()) click(fuel,0,SlotActionType.PICKUP);
+            } else if(!h.isBurning()) {
+                System.out.println("SMELT screen fail target="+pendingSmeltTarget+" reason=no_fuel");
+                smeltFailed=true;
+                c.player.closeHandledScreen();
+                return;
             }
         }
         // A long batch is only queued. A separate collection must prove output in inventory.
@@ -1002,6 +1044,7 @@ final class SkillContext {
         if(furnaceTicks==36 && h.isBurning() && input.getCount()>2 && matchedBatch && matchesPendingSmelt(input)) {
             furnaceReadyTick=ticks+Math.min(400,input.getCount()*180);
             smeltDone=true;
+            System.out.println("SMELT screen queued target="+pendingSmeltTarget+" count="+input.getCount());
             Journal.say("Smelting","Queued "+input.getCount()+"x "+input.getName().getString()+".");
             c.player.closeHandledScreen();
             return;
@@ -1015,6 +1058,7 @@ final class SkillContext {
             return;
         }
         if(furnaceTicks>=260) {
+            System.out.println("SMELT screen fail target="+pendingSmeltTarget+" reason=timeout burning="+h.isBurning()+" slot0="+(input.isEmpty()?"empty":input.getCount()+"x"+input.getItem()));
             furnaceReadyTick=h.isBurning() && !input.isEmpty()?ticks+180:0;
             smeltFailed=true;
             c.player.closeHandledScreen();

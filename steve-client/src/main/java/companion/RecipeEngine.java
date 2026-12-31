@@ -111,19 +111,20 @@ final class RecipeEngine {
         return 0.0;
     }
 
-    /** Universal fuel burn time in ticks via Fabric FuelRegistry, strictly excluding tools, weapons, armor, and camp stations! */
+    /** Universal fuel burn time in ticks via Fabric FuelRegistry, strictly excluding tools, weapons, armor, wool, and camp stations! */
     static int fuelBurnTime(ItemStack stack) {
         if(stack==null || stack.isEmpty()) return 0;
         Item item=stack.getItem();
         if(item instanceof ToolItem || item instanceof ArmorItem || item instanceof BowItem ||
            item instanceof CrossbowItem || item instanceof ShieldItem) return 0;
-        if(stack.isIn(ItemTags.BEDS) || item==Items.CRAFTING_TABLE || item==Items.CHEST ||
+        if(stack.isIn(ItemTags.BEDS) || stack.isIn(ItemTags.WOOL) ||
+           item==Items.CRAFTING_TABLE || item==Items.CHEST ||
            item==Items.BARREL || item==Items.TRAPPED_CHEST || item==Items.JUKEBOX || item==Items.NOTE_BLOCK) return 0;
         Integer time=FuelRegistry.INSTANCE.get(item);
         return time==null?0:time;
     }
 
-    /** Preference score for choosing which fuel to burn first (coal/charcoal > blaze/kelp > planks > sticks > logs). */
+    /** Preference score for choosing which fuel to burn first (coal/charcoal > blaze/kelp > planks > sticks > logs > fences/gates). */
     static int fuelPriority(ItemStack stack) {
         int burn=fuelBurnTime(stack);
         if(burn<=0) return -1;
@@ -133,6 +134,9 @@ final class RecipeEngine {
         if(stack.isIn(ItemTags.PLANKS)) return 500;
         if(item==Items.STICK || item==Items.BAMBOO) return 400;
         if(stack.isIn(ItemTags.LOGS)) return 200;
+        if(stack.isIn(ItemTags.FENCES) || stack.isIn(ItemTags.FENCE_GATES) ||
+           stack.isIn(ItemTags.WOODEN_DOORS) || stack.isIn(ItemTags.WOODEN_TRAPDOORS) ||
+           stack.isIn(ItemTags.SIGNS) || stack.isIn(ItemTags.BOATS)) return 100;
         return 300;
     }
 

@@ -426,13 +426,14 @@ final class Skills {
             }
             Vec3d tableCenter=ctx.table.toCenterPos();
             boolean sameLedge=Math.abs(p.getBlockY()-ctx.table.getY())<=1;
-            if(!sameLedge || p.getEyePos().distanceTo(tableCenter)>3.6) {
+            var directHit=sameLedge?ctx.visibleBlockHitFrom(p.getEyePos(),ctx.table,3.8):null;
+            if(directHit==null) {
                 boolean planned=++replans<=4 && ctx.nav.plan(ctx.c.world,p.getBlockPos(),
-                    q->Math.abs(q.getY()-ctx.table.getY())<=1 && Vec3d.ofBottomCenter(q).add(0,1.62,0).distanceTo(tableCenter)<=3.4,
+                    q->Math.abs(q.getY()-ctx.table.getY())<=1 && ctx.canReachBlockFrom(q,ctx.table,3.5),
                     ctx.table,3500,68);
                 BlockPos endCell=planned?ctx.nav.route.peekLast():null;
                 boolean reaches=endCell!=null && Math.abs(endCell.getY()-ctx.table.getY())<=1 &&
-                    Vec3d.ofBottomCenter(endCell).add(0,1.62,0).distanceTo(tableCenter)<=3.8;
+                    ctx.canReachBlockFrom(endCell,ctx.table,3.85);
                 if(!planned || !reaches) {
                     BlockPos badTable=ctx.table;
                     ctx.nav.clear();
@@ -453,21 +454,25 @@ final class Skills {
             }
             ctx.label("Using workbench for "+stepPlan.output().getName().getString().toLowerCase(Locale.ROOT));
             ctx.pendingRecipe=stepPlan;
-            Walk.face(ctx.c,tableCenter);
-            var hit=ctx.eyeRaycast(ctx.table);
-            if(hit!=null && hit.getBlockPos().equals(ctx.table)) {
-                ctx.benchTicks=0; retries=0;
-                ctx.c.interactionManager.interactBlock(p,Hand.MAIN_HAND,hit);
-                ctx.waitUntil=ctx.ticks+12;
-            } else if(++retries==8 && p.getEyePos().distanceTo(tableCenter)<=3.8) {
-                // Direct top-face interact fallback when hillside grass/corner occludes crosshair raycast!
+            if(ctx.benchTicks>0) { retries=0; ctx.benchTicks=0; }
+            Walk.face(ctx.c,directHit.getPos());
+            if(retries==0 || retries%8==0) {
                 ctx.benchTicks=0;
-                ctx.c.interactionManager.interactBlock(p,Hand.MAIN_HAND,new BlockHitResult(tableCenter.add(0,0.45,0),Direction.UP,ctx.table,false));
+                ctx.c.interactionManager.interactBlock(p,Hand.MAIN_HAND,directHit);
                 ctx.waitUntil=ctx.ticks+12;
-            } else if(retries>36) {
-                ctx.markStationUnreachable(ctx.table,1800);
+            }
+            if(++retries>24) {
+                BlockPos badTable=ctx.table;
+                ctx.markStationUnreachable(badTable,1800);
+                ctx.table=null;
+                retries=0;
+                replans=0;
+                stillTicks=0;
+                if(++tableSwaps<3 && ctx.hasLocalWorkbench() && ctx.table!=null && !ctx.table.equals(badTable)) {
+                    return Status.RUNNING;
+                }
                 failReason="table_occluded";
-                System.out.println("CRAFT fail target="+query+" reason="+failReason+" table="+ctx.table.toShortString());
+                System.out.println("CRAFT fail target="+query+" reason="+failReason+" table="+(badTable!=null?badTable.toShortString():"none"));
                 return Status.FAILED;
             }
             return Status.RUNNING;
@@ -673,12 +678,12 @@ final class Skills {
                 }
                 return Status.RUNNING;
             }
-            Vec3d fCenter=ctx.furnace.toCenterPos();
-            if(p.getEyePos().distanceTo(fCenter)>3.8) {
+            var directHit=ctx.visibleBlockHitFrom(p.getEyePos(),ctx.furnace,3.8);
+            if(directHit==null) {
                 boolean planned=++replans<=4 && ctx.nav.plan(ctx.c.world,p.getBlockPos(),
-                    q->Vec3d.ofBottomCenter(q).add(0,1.62,0).distanceTo(fCenter)<=3.6,ctx.furnace,3500,68);
+                    q->ctx.canReachBlockFrom(q,ctx.furnace,3.6),ctx.furnace,3500,68);
                 BlockPos endCell=planned?ctx.nav.route.peekLast():null;
-                boolean reaches=endCell!=null && Vec3d.ofBottomCenter(endCell).add(0,1.62,0).distanceTo(fCenter)<=4.0;
+                boolean reaches=endCell!=null && ctx.canReachBlockFrom(endCell,ctx.furnace,3.95);
                 if(!planned || !reaches) {
                     BlockPos badF=ctx.furnace;
                     ctx.nav.clear();
@@ -689,6 +694,7 @@ final class Skills {
                     if(!"collect".equals(query) && ++furnaceSwaps<3 && ctx.hasLocalFurnace() && ctx.furnace!=null && !ctx.furnace.equals(badF)) {
                         return Status.RUNNING;
                     }
+                    System.out.println("SMELT fail target="+query+" reason=unreachable_furnace furnace="+(badF!=null?badF.toShortString():"none"));
                     if("collect".equals(query)) ctx.furnaceReadyTick=ctx.ticks+600;
                     return Status.FAILED;
                 }
@@ -697,17 +703,26 @@ final class Skills {
                 return Status.RUNNING;
             }
             ctx.label("Using furnace");
-            Walk.face(ctx.c,ctx.furnace.toCenterPos());
-            var hit=ctx.eyeRaycast(ctx.furnace);
-            if(hit!=null && hit.getBlockPos().equals(ctx.furnace)) {
+            Walk.face(ctx.c,directHit.getPos());
+            if(retries==0 || retries%8==0) {
                 ctx.furnaceTicks=0;
-                ctx.c.interactionManager.interactBlock(p,Hand.MAIN_HAND,hit);
+                ctx.c.interactionManager.interactBlock(p,Hand.MAIN_HAND,directHit);
                 ctx.waitUntil=ctx.ticks+15;
-            } else if(++retries==8 && p.getEyePos().distanceTo(fCenter)<=3.8) {
-                ctx.furnaceTicks=0;
-                ctx.c.interactionManager.interactBlock(p,Hand.MAIN_HAND,new BlockHitResult(fCenter,Direction.UP,ctx.furnace,false));
-                ctx.waitUntil=ctx.ticks+15;
-            } else if(retries>36) return Status.FAILED;
+            }
+            if(++retries>24) {
+                BlockPos badF=ctx.furnace;
+                ctx.markStationUnreachable(badF,1800);
+                ctx.furnace=null;
+                retries=0;
+                replans=0;
+                stillTicks=0;
+                if(!"collect".equals(query) && ++furnaceSwaps<3 && ctx.hasLocalFurnace() && ctx.furnace!=null && !ctx.furnace.equals(badF)) {
+                    return Status.RUNNING;
+                }
+                System.out.println("SMELT fail target="+query+" reason=furnace_occluded furnace="+(badF!=null?badF.toShortString():"none"));
+                if("collect".equals(query)) ctx.furnaceReadyTick=ctx.ticks+600;
+                return Status.FAILED;
+            }
             return Status.RUNNING;
         }
     }
