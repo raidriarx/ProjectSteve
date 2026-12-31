@@ -493,7 +493,10 @@ final class SkillRunner {
             return;
         }
         // Universal dark-area torch lighting reflex (underground caves/mines & dark home rooms at night, 3s cadence!).
-        if(ctx.allowWorldModify && ctx.ticks%60==15 && !isPondering() && !(active instanceof CaveSkill) && WorldSkills.MineSkill.tryPlaceTorch(ctx)) {
+        // Never overlap CaveSkill / MineSkill / EscapeSkill, which manage dig-path-safe lighting themselves!
+        if(ctx.allowWorldModify && ctx.ticks%60==15 && !isPondering() &&
+           !(active instanceof CaveSkill) && !(active instanceof WorldSkills.MineSkill) && !(active instanceof Skills.EscapeSkill) &&
+           WorldSkills.MineSkill.tryPlaceTorch(ctx)) {
             return;
         }
         if(ctx.ticks<ctx.waitUntil) {

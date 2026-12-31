@@ -29,7 +29,19 @@ final class SkillContext {
     final Brain b;
     final Walk.Navigator nav=new Walk.Navigator();
     final Map<BlockPos,Integer> rejectedUntil=new HashMap<>();
+    final Map<BlockPos,Integer> torchCooldownUntil=new HashMap<>();
+    int lastTorchPlaceTick=-999;
     final boolean allowWorldModify;
+
+    boolean isTorchCoolingDown(BlockPos spot) {
+        if(torchCooldownUntil.size()>96) torchCooldownUntil.entrySet().removeIf(e->ticks>=e.getValue());
+        return CaveRules.torchCooldownActive(ticks,lastTorchPlaceTick,spot==null?null:torchCooldownUntil.get(spot));
+    }
+
+    void noteTorchAttempt(BlockPos spot) {
+        lastTorchPlaceTick=ticks;
+        if(spot!=null) torchCooldownUntil.put(spot.toImmutable(),ticks+CaveRules.TORCH_SPOT_COOLDOWN_TICKS);
+    }
     Mindset mindset;
 
     BlockPos home, table, furnace, bed, chest, mineEntrance, farm, deathPos;

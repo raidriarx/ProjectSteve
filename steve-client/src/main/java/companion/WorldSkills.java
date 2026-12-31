@@ -298,51 +298,96 @@ final class WorldSkills {
         }
 
         static boolean tryPlaceTorch(SkillContext ctx) {
-            return placeVerifiedTorch(ctx,Set.of())!=null;
+            return placeVerifiedTorch(ctx,Set.of(),Set.of(),null)!=null;
+        }
+
+        static BlockPos placeVerifiedTorch(SkillContext ctx,Set<BlockPos> rejectSpots) {
+            return placeVerifiedTorch(ctx,rejectSpots,Set.of(),null);
+        }
+
+        private static boolean hasNearbyTorch(net.minecraft.client.world.ClientWorld w,BlockPos origin,int radius) {
+            for(int dx=-radius;dx<=radius;dx++) for(int dy=-2;dy<=2;dy++) for(int dz=-radius;dz<=radius;dz++) {
+                var q=origin.add(dx,dy,dz);
+                if(!w.isChunkLoaded(q)) continue;
+                var st=w.getBlockState(q);
+                if(st.isOf(Blocks.TORCH) || st.isOf(Blocks.WALL_TORCH) || st.isOf(Blocks.SOUL_TORCH) || st.isOf(Blocks.SOUL_WALL_TORCH))
+                    return true;
+            }
+            return false;
+        }
+
+        private static boolean validTorchSupport(net.minecraft.client.world.ClientWorld w,BlockPos anchor,Direction face) {
+            if(!w.isChunkLoaded(anchor)) return false;
+            var st=w.getBlockState(anchor);
+            if(st.getBlock() instanceof FallingBlock || st.getBlock() instanceof CropBlock || st.isOf(Blocks.FARMLAND))
+                return false;
+            return st.isSideSolidFullSquare(w,anchor,face);
         }
 
         /**
-         * Places a torch on a verified solid dry floor or adjacent solid wall face (rejecting slabs/glass/fluids),
-         * returning the target BlockPos if interaction was accepted so callers (e.g. CaveSkill) can confirm actual
-         * torch block / light-level increase on the next tick!
+         * Places a torch on a verified solid dry floor or adjacent solid wall face (rejecting slabs/glass/fluids/sand/gravel),
+         * sharing per-cell & global cooldowns in SkillContext and strictly excluding active dig-path & support blocks!
          */
-        static BlockPos placeVerifiedTorch(SkillContext ctx,Set<BlockPos> rejectSpots) {
+        static BlockPos placeVerifiedTorch(SkillContext ctx,Set<BlockPos> rejectSpots,Set<BlockPos> excludedBlocks,Direction preferBack) {
             var p=ctx.c.player;
             var w=ctx.c.world;
             if(p==null || w==null || ctx.count(Items.TORCH)<=0) return null;
+            if(CaveRules.torchCooldownActive(ctx.ticks,ctx.lastTorchPlaceTick,null)) return null;
             var pos=p.getBlockPos();
             boolean sky=w.isSkyVisible(pos);
             boolean night=(w.getTimeOfDay()%24000)>=12500;
             int blockLight=w.getLightLevel(LightType.BLOCK,pos);
             if(sky && !night) return null;
             if(blockLight>(sky?2:5)) return null;
+            if(hasNearbyTorch(w,pos,3)) return null;
 
             BlockPos placeAt=null;
             BlockPos anchor=null;
             Direction face=Direction.UP;
 
-            // 1. Prefer verified full-square dry floor at feet or adjacent cardinal tiles.
+            // 1. Prefer verified full-square dry floor behind player or side tiles before feet (never into excluded dig path!).
             List<BlockPos> floorSpots=new ArrayList<>(5);
-            floorSpots.add(pos);
-            for(var d:Direction.Type.HORIZONTAL) floorSpots.add(pos.offset(d));
+            if(preferBack!=null) {
+                floorSpots.add(pos.offset(preferBack));
+                floorSpots.add(pos.offset(preferBack.rotateYClockwise()));
+                floorSpots.add(pos.offset(preferBack.rotateYCounterclockwise()));
+                floorSpots.add(pos);
+            } else {
+                floorSpots.add(pos);
+                for(var d:Direction.Type.HORIZONTAL) floorSpots.add(pos.offset(d));
+            }
             for(var spot:floorSpots) {
+                var below=spot.down();
+                if(ctx.isTorchCoolingDown(spot)) continue;
                 if(rejectSpots!=null && rejectSpots.contains(spot)) continue;
+                if(excludedBlocks!=null && (excludedBlocks.contains(spot) || excludedBlocks.contains(below))) continue;
                 if(!w.isChunkLoaded(spot)) continue;
-                if(w.getBlockState(spot).isReplaceable() && w.getFluidState(spot).isEmpty() &&
-                   w.getBlockState(spot.down()).isSideSolidFullSquare(w,spot.down(),Direction.UP)) {
-                    placeAt=spot; anchor=spot.down(); face=Direction.UP; break;
+                var curSt=w.getBlockState(spot);
+                if((curSt.isAir() || curSt.isReplaceable()) && w.getFluidState(spot).isEmpty() &&
+                   validTorchSupport(w,below,Direction.UP)) {
+                    placeAt=spot; anchor=below; face=Direction.UP; break;
                 }
             }
-            // 2. Fallback: wall-mount on an adjacent solid stone/block face at eye/chest height.
+            // 2. Fallback: wall-mount on an adjacent solid non-excluded wall face at eye/chest height (prefer side/back walls!).
             if(placeAt==null) {
-                BlockPos[] wallSpots={pos.up(),pos};
+                BlockPos[] wallSpots=preferBack!=null
+                    ? new BlockPos[]{pos.offset(preferBack).up(),pos.up(),pos}
+                    : new BlockPos[]{pos.up(),pos};
+                Direction[] wallDirs=preferBack!=null
+                    ? new Direction[]{preferBack.rotateYClockwise(),preferBack.rotateYCounterclockwise(),preferBack}
+                    : new Direction[]{Direction.NORTH,Direction.SOUTH,Direction.EAST,Direction.WEST};
                 outer:
                 for(var spot:wallSpots) {
+                    if(ctx.isTorchCoolingDown(spot)) continue;
                     if(rejectSpots!=null && rejectSpots.contains(spot)) continue;
-                    if(!w.isChunkLoaded(spot) || !w.getBlockState(spot).isReplaceable() || !w.getFluidState(spot).isEmpty()) continue;
-                    for(var d:Direction.Type.HORIZONTAL) {
+                    if(excludedBlocks!=null && excludedBlocks.contains(spot)) continue;
+                    if(!w.isChunkLoaded(spot)) continue;
+                    var curSt=w.getBlockState(spot);
+                    if(!(curSt.isAir() || curSt.isReplaceable()) || !w.getFluidState(spot).isEmpty()) continue;
+                    for(var d:wallDirs) {
                         var wall=spot.offset(d);
-                        if(w.isChunkLoaded(wall) && w.getBlockState(wall).isSideSolidFullSquare(w,wall,d.getOpposite())) {
+                        if(excludedBlocks!=null && excludedBlocks.contains(wall)) continue;
+                        if(validTorchSupport(w,wall,d.getOpposite())) {
                             placeAt=spot; anchor=wall; face=d.getOpposite(); break outer;
                         }
                     }
@@ -354,10 +399,24 @@ final class WorldSkills {
             Walk.face(ctx.c,aim);
             var hit=new BlockHitResult(aim,face,anchor,false);
             var result=ctx.c.interactionManager.interactBlock(p,Hand.MAIN_HAND,hit);
+            ctx.noteTorchAttempt(placeAt);
             if(!result.isAccepted()) return null;
             p.swingHand(Hand.MAIN_HAND);
-            ctx.waitUntil=ctx.ticks+6;
+            ctx.waitUntil=ctx.ticks+8;
             return placeAt;
+        }
+
+        private boolean tryPlaceDigSafeTorch(SkillContext ctx,int dyStep) {
+            var p=ctx.c.player;
+            if(p==null || heading==null) return false;
+            var pos=p.getBlockPos();
+            var excluded=new HashSet<BlockPos>();
+            for(var cell:CaveRules.digPathExcludedCells(pos.getX(),pos.getY(),pos.getZ(),
+                heading.getOffsetX(),heading.getOffsetZ(),dyStep)) {
+                excluded.add(new BlockPos(cell.x(),cell.y(),cell.z()));
+            }
+            if(activeBreak!=null) excluded.add(activeBreak);
+            return placeVerifiedTorch(ctx,Set.of(),excluded,heading.getOpposite())!=null;
         }
 
         public Status tick(SkillContext ctx) {
@@ -540,8 +599,9 @@ final class WorldSkills {
                 ctx.b.reward(25);
                 return finishMine(ctx,Status.SUCCEEDED,"batch_done");
             }
-            if(tryPlaceTorch(ctx)) return Status.RUNNING;
-            return digStep(ctx,"descend".equals(mode)?-1:0);
+            int dyStep="descend".equals(mode)?-1:0;
+            if(activeBreak==null && tryPlaceDigSafeTorch(ctx,dyStep)) return Status.RUNNING;
+            return digStep(ctx,dyStep);
         }
 
         private Status tickVein(SkillContext ctx) {
@@ -685,7 +745,9 @@ final class WorldSkills {
 
             for(var q:toClear) {
                 var st=w.getBlockState(q);
-                if(st.isAir() || st.isReplaceable()) continue;
+                // Never mine air, replaceable foliage, or placed torches (torches are non-replaceable but zero-collision/passable!).
+                if(st.isAir() || st.isReplaceable() || st.isOf(Blocks.TORCH) || st.isOf(Blocks.WALL_TORCH) ||
+                   st.isOf(Blocks.SOUL_TORCH) || st.isOf(Blocks.SOUL_WALL_TORCH)) continue;
                 // Protect stations/active builds without letting an underground workbench brick the tunnel walls!
                 boolean protectedBlock=isMineProtected(ctx,pos,q,dyStep>0);
                 boolean fluid=hasAdjacentFluidHazard(ctx,q,dyStep>0);
@@ -758,7 +820,9 @@ final class WorldSkills {
             var hit=ctx.eyeRaycast(q);
             if(hit!=null) {
                 var hp=hit.getBlockPos();
-                if(hp.equals(q) || w.getBlockState(hp).isReplaceable()) {
+                var hst=w.getBlockState(hp);
+                if(!hst.isOf(Blocks.TORCH) && !hst.isOf(Blocks.WALL_TORCH) &&
+                   (hp.equals(q) || hst.isReplaceable())) {
                     // Gravel / sand overhead guard: if breaking under a FallingBlock, step back immediately after!
                     boolean fallingAbove=w.getBlockState(q.up()).getBlock() instanceof FallingBlock;
                     ctx.mineBlock(hp,hit.getSide());

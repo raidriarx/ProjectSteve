@@ -569,6 +569,20 @@ public class BrainTest {
         assert CaveRules.retreatBudgetTicks(10.0,2)==400 : "Short cave retreat should keep 400-tick (20s) floor";
         assert CaveRules.retreatBudgetTicks(45.0,8)>=1000 : "Long 45m / 8-crumb cave retreat should scale budget proportionally";
 
+        // Codex 10:08-10:09 torch place/break loop prevention:
+        // Dig-path exclusion must cover upcoming steps & support blocks while allowing safe rear tiles,
+        // and shared global (30t) + per-spot (600t) cooldowns must prevent rapid torch cycling!
+        var descendExcl=CaveRules.digPathExcludedCells(10,50,10,1,0,-1);
+        assert descendExcl.contains(new AStar.Cell(11,49,10)) && descendExcl.contains(new AStar.Cell(11,50,10))
+            && descendExcl.contains(new AStar.Cell(11,51,10)) && descendExcl.contains(new AStar.Cell(12,48,10))
+            : "Descend dig-path exclusion must cover current and next step blocks + floor ahead: "+descendExcl;
+        assert !descendExcl.contains(new AStar.Cell(9,50,10)) && !descendExcl.contains(new AStar.Cell(9,49,10))
+            : "Safe rear tile behind player must remain eligible for torch placement";
+        assert CaveRules.torchCooldownActive(100,80,null) : "Within 30t global cooldown must block torch placement";
+        assert !CaveRules.torchCooldownActive(120,80,null) : "After 30t global cooldown must allow fresh spot";
+        assert CaveRules.torchCooldownActive(200,80,680) : "Active 600t per-spot cooldown must block same spot";
+        assert !CaveRules.torchCooldownActive(700,80,680) : "Expired per-spot cooldown must re-allow spot";
+
         Files.delete(file); Files.delete(dir);
     }
 }

@@ -67,4 +67,40 @@ final class CaveRules {
         int ticks=(int)Math.round(Math.max(0.0,routeBlocks)*16.0)+Math.max(1,breadcrumbCount)*40;
         return Math.clamp(ticks,400,1200);
     }
+
+    static final int TORCH_GLOBAL_COOLDOWN_TICKS=30;   // 1.5s min spacing across all torch placement paths
+    static final int TORCH_SPOT_COOLDOWN_TICKS=600;    // 30s per-cell cooldown so a broken/popped torch can never loop
+
+    /** True if global or per-position torch placement cooldown is still active. */
+    static boolean torchCooldownActive(int nowTick,int lastGlobalTick,Integer spotCooldownUntil) {
+        if(nowTick-lastGlobalTick<TORCH_GLOBAL_COOLDOWN_TICKS) return true;
+        return spotCooldownUntil!=null && nowTick<spotCooldownUntil;
+    }
+
+    /**
+     * Pure-Java computation of upcoming mine dig-path cells (current + next step) that must NEVER receive a torch
+     * or serve as a torch's support block (prevents placing a torch in front of the pickaxe or on a block about to be dug!).
+     */
+    static java.util.Set<AStar.Cell> digPathExcludedCells(int px,int py,int pz,int dx,int dz,int dyStep) {
+        var out=new java.util.HashSet<AStar.Cell>();
+        int cx=px, cy=py, cz=pz;
+        for(int step=0;step<2;step++) {
+            int sx=cx+dx, sy=cy+dyStep, sz=cz+dz;
+            if(dyStep>0) {
+                out.add(new AStar.Cell(cx,cy+2,cz));
+                out.add(new AStar.Cell(sx,sy,sz));
+                out.add(new AStar.Cell(sx,sy+1,sz));
+            } else {
+                if(dyStep<0) {
+                    out.add(new AStar.Cell(cx+dx,cy+1,cz+dz));
+                    out.add(new AStar.Cell(sx,sy+2,sz));
+                    out.add(new AStar.Cell(cx+dx,cy,cz+dz));
+                }
+                out.add(new AStar.Cell(sx,sy,sz));
+                out.add(new AStar.Cell(sx,sy+1,sz));
+            }
+            cx=sx; cy=sy; cz=sz;
+        }
+        return out;
+    }
 }
