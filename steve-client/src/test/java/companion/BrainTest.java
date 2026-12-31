@@ -501,6 +501,17 @@ public class BrainTest {
         assert !AStar.hasStepExit(openRoofBox,new AStar.Cell(0,0,0),0,1,true)
             : "Reserving sole doorway (0,1) during PlaceSkill must leave 0 other exits";
 
+        // Reversible cave AStar grid (allowDrop2=false) must refuse one-way 2-block ledge drops!
+        AStar.Grid drop2Ledge=new AStar.Grid() {
+            public boolean isSafe(int x,int y,int z) { return (x==0 && y==2 && z==0) || (x==1 && y==0 && z==0); }
+            public boolean isClear(int x,int y,int z) { return true; }
+            public boolean allowDrop2() { return false; }
+        };
+        assert AStar.findPath(drop2Ledge,new AStar.Cell(0,2,0),c->c.x()==1,new AStar.Cell(1,0,0),null,32,8).isEmpty()
+            : "Reversible cave grid (allowDrop2=false) must NOT drop down a 2-block one-way ledge";
+        assert CaveRules.retreatBudgetTicks(10.0,2)==400 : "Short cave retreat should keep 400-tick (20s) floor";
+        assert CaveRules.retreatBudgetTicks(45.0,8)>=1000 : "Long 45m / 8-crumb cave retreat should scale budget proportionally";
+
         Files.delete(file); Files.delete(dir);
     }
 }

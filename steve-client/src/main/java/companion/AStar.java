@@ -13,6 +13,7 @@ final class AStar {
         boolean isSafe(int x,int y,int z);
         boolean isClear(int x,int y,int z);
         default boolean canLand(int x,int y,int z) { return true; }
+        default boolean allowDrop2() { return true; }
         default double penalty(int x,int y,int z) { return 0.0; }
     }
 
@@ -76,6 +77,7 @@ final class AStar {
                     if(rx*rx+rz*rz>maxRadiusSq) continue;
                 }
                 for(int dy:DY) {
+                    if(dy==-2 && !grid.allowDrop2()) continue;
                     int ny=cur.cell.y+dy;
                     var next=new Cell(nx,ny,nz);
                     if(closed.contains(next)) break;
@@ -125,6 +127,7 @@ final class AStar {
             for(int i=0;i<4;i++) {
                 int nx=cur.x+DX[i], nz=cur.z+DZ[i];
                 for(int dy:DY) {
+                    if(dy==-2 && !grid.allowDrop2()) continue;
                     int ny=cur.y+dy;
                     var next=new Cell(nx,ny,nz);
                     if(visited.contains(next)) break;
@@ -152,6 +155,7 @@ final class AStar {
             int nx=from.x+DX[i], nz=from.z+DZ[i];
             if(ignoreBlocked && nx==blockedX && nz==blockedZ) continue;
             for(int dy:DY) {
+                if(dy==-2 && !grid.allowDrop2()) continue;
                 int ny=from.y+dy;
                 if(!grid.isSafe(nx,ny,nz)) continue;
                 if(dy!=0 && !grid.canLand(nx,ny,nz)) continue;

@@ -198,15 +198,16 @@ final class SkillRunner {
             boolean inOpenWater=p!=null && w!=null && (p.isTouchingWater() || !w.getFluidState(p.getBlockPos()).isEmpty()) && !ctx.isTrulyUnderground();
             boolean gatherPaused=inOpenWater || (failures.getOrDefault("gather",0)>=2 && isCoolingDown("gather"));
             var gatherable=gatherPaused?List.<String>of():ctx.scanGatherableResources(44);
-            boolean needStone=!inOpenWater && ctx.hasPickaxe() && ctx.count(Items.COBBLESTONE)<12;
+            boolean needStone=!inOpenWater && ctx.hasPickaxe() &&
+                ActionHistory.needsStone(ctx.count(Items.COBBLESTONE),buildMissing,
+                    nearSurfaceSky && nightOrSunset && !ctx.hasLocalShelter());
             String source=ActionHistory.stoneSource(needStone,gatherable.contains("stone"),
                 isCoolingDown("gather:stone") || loopWatch.isBanned(seconds,"gather:stone") || loopWatch.isBanned(seconds,"gather"),
                 isCoolingDown("mine:stone") || isCoolingDown("mine"));
             if(!source.isEmpty()) choices.add(source);
-            for(int i=0;i<Math.min(4,gatherable.size());i++) {
-                String resource=gatherable.get(i);
-                if(!resource.equals("stone") || !needStone) choices.add("gather:"+resource);
-            }
+            // Stone has one source of truth above. Do not reinsert it as generic gathering when stocked.
+            gatherable.stream().filter(resource->!"stone".equals(resource)).limit(4)
+                .forEach(resource->choices.add("gather:"+resource));
 
             // 6. Universal underground mining affordances (genuinely underground — NEVER fire mine:surface under birch canopies at Y=74!)
             boolean trulyUnderground=ctx.isTrulyUnderground();

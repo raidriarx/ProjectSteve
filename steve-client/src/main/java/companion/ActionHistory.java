@@ -72,6 +72,12 @@ final class ActionHistory {
     }
 
     // Only a scouting trip can finish without arriving at a specific destination.
+    // The architect already subtracted inventory. An actual material deficit overrides the spare stock budget.
+    static boolean needsStone(int cobble,Map<String,Integer> missing,boolean preparingShelter) {
+        return cobble<(preparingShelter?16:12) || missing.getOrDefault("cobblestone",0)>0 ||
+            missing.getOrDefault("stone",0)>0;
+    }
+
     static String stoneSource(boolean needed,boolean visible,boolean surfaceBlocked,boolean quarryBlocked) {
         if(!needed) return "";
         if(visible && !surfaceBlocked) return "gather:stone";

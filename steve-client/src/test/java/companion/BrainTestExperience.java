@@ -1401,6 +1401,10 @@ final class BrainTestExperience {
             for(String destination:List.of("farm","bed","camp","furnace","land","death_loot")) {
                 assert !ActionHistory.openEndedTravel(destination);
             }
+            assert !ActionHistory.needsStone(28,Map.of("acacia_fence",3),false);
+            assert ActionHistory.needsStone(28,Map.of("cobblestone",4),false);
+            assert ActionHistory.needsStone(14,Map.of(),true);
+            assert ActionHistory.needsStone(2,Map.of(),false);
             assert ActionHistory.stoneSource(true,true,false,false).equals("gather:stone");
             assert ActionHistory.stoneSource(true,true,true,false).equals("mine:stone");
             assert ActionHistory.stoneSource(true,false,false,false).equals("mine:stone");

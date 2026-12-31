@@ -61,4 +61,10 @@ final class CaveRules {
         long sz=(z>>4) & 0x3FFFFFL;
         return (sx<<42) | (sy<<22) | sz;
     }
+
+    /** Proportional retreat tick budget based on actual route length + breadcrumb count (20s..60s). */
+    static int retreatBudgetTicks(double routeBlocks,int breadcrumbCount) {
+        int ticks=(int)Math.round(Math.max(0.0,routeBlocks)*16.0)+Math.max(1,breadcrumbCount)*40;
+        return Math.clamp(ticks,400,1200);
+    }
 }

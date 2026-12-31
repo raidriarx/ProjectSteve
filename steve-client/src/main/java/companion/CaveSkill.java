@@ -22,14 +22,15 @@ import net.minecraft.world.RaycastContext;
 final class CaveSkill implements Skill {
     private static final Map<Long,Integer> DEPLETED_UNTIL=new HashMap<>();
 
-    private BlockPos entryPos, targetFrontier, activeBreak, pendingTorchPos;
+    private BlockPos entryPos, targetFrontier, activeBreak, pendingTorchPos, lastRetreatPos;
     private int pendingTorchCount, pendingTorchTicks, torchesPlaced;
-    private final Deque<BlockPos> breadcrumbs=new ArrayDeque<>();
+    private final List<BlockPos> breadcrumbs=new ArrayList<>();
     private final Set<BlockPos> visitedFrontiers=new HashSet<>();
     private final Set<BlockPos> rejectedTorchSpots=new HashSet<>();
     private final Deque<BlockPos> veinQueue=new ArrayDeque<>();
     private final Set<BlockPos> veinSeen=new HashSet<>();
-    private int stepsDone, oreBroken, pickupTicks, aimTicks, replans, staleTicks, retreatTicks, startTick;
+    private int stepsDone, oreBroken, pickupTicks, aimTicks, replans, staleTicks, retreatTicks, retreatBudget, retreatMoves, crumbFails, startTick;
+    private double retreatStartDist;
     private boolean retreating;
     private String failReason="";
 
@@ -98,15 +99,16 @@ final class CaveSkill implements Skill {
 
     public void onStart(SkillContext ctx) {
         entryPos=ctx.c.player.getBlockPos();
-        targetFrontier=null; activeBreak=null; pendingTorchPos=null;
+        targetFrontier=null; activeBreak=null; pendingTorchPos=null; lastRetreatPos=null;
         pendingTorchCount=0; pendingTorchTicks=0; torchesPlaced=0;
         breadcrumbs.clear(); visitedFrontiers.clear(); rejectedTorchSpots.clear();
         veinQueue.clear(); veinSeen.clear();
-        stepsDone=0; oreBroken=0; pickupTicks=0; aimTicks=0; replans=0; staleTicks=0; retreatTicks=0;
+        stepsDone=0; oreBroken=0; pickupTicks=0; aimTicks=0; replans=0; staleTicks=0;
+        retreatTicks=0; retreatBudget=400; retreatMoves=0; crumbFails=0; retreatStartDist=0.0;
         retreating=false; failReason="";
         startTick=ctx.ticks;
         ctx.nav.clear();
-        breadcrumbs.addLast(entryPos);
+        breadcrumbs.add(entryPos);
         visitedFrontiers.add(entryPos);
         ctx.deliberateUnderground=true;
         ctx.intent(project(),"Exploring visible natural cave gallery safely with torches.");
@@ -120,12 +122,38 @@ final class CaveSkill implements Skill {
         }
     }
 
+    private void beginRetreat(SkillContext ctx,BlockPos pos,String reason) {
+        if(retreating) return;
+        retreating=true;
+        activeBreak=null;
+        veinQueue.clear();
+        targetFrontier=null;
+        ctx.nav.clear();
+        failReason=reason;
+        lastRetreatPos=pos;
+        retreatMoves=0;
+        crumbFails=0;
+        double routeDist=0.0;
+        BlockPos prev=pos;
+        for(int i=breadcrumbs.size()-1;i>=0;i--) {
+            BlockPos c=breadcrumbs.get(i);
+            routeDist+=Math.sqrt(prev.getSquaredDistance(c));
+            prev=c;
+        }
+        retreatStartDist=entryPos==null?routeDist:Math.max(routeDist,Math.sqrt(pos.getSquaredDistance(entryPos)));
+        retreatBudget=CaveRules.retreatBudgetTicks(retreatStartDist,breadcrumbs.size());
+    }
+
     private Status finishCave(SkillContext ctx,Status status,String reason) {
         if(status==Status.FAILED) failReason=reason;
         int elapsedSec=Math.max(0,(ctx.ticks-startTick)/20);
-        int endY=ctx.c.player!=null?ctx.c.player.getBlockPos().getY():0;
+        BlockPos endPos=ctx.c.player!=null?ctx.c.player.getBlockPos():null;
+        int endY=endPos!=null?endPos.getY():0;
+        int endDist=(endPos!=null && entryPos!=null)?(int)Math.round(Math.sqrt(endPos.getSquaredDistance(entryPos))):0;
         System.out.println("CAVE stop status="+status+" reason="+reason+
-            " frontiers="+stepsDone+" ores="+oreBroken+" torches="+torchesPlaced+" endY="+endY+" sec="+elapsedSec);
+            " frontiers="+stepsDone+" ores="+oreBroken+" torches="+torchesPlaced+
+            " retreatMoves="+retreatMoves+" startDist="+Math.round(retreatStartDist)+" endDist="+endDist+
+            " budget="+retreatBudget+" endY="+endY+" sec="+elapsedSec);
         return status;
     }
 
@@ -173,11 +201,18 @@ final class CaveSkill implements Skill {
             pickupTicks=0;
         }
 
-        // 3. Record dry safe breadcrumbs every 5 blocks of forward progress.
-        if(!retreating && Walk.safe(w,pos) && w.getFluidState(pos).isEmpty() &&
-           (breadcrumbs.isEmpty() || breadcrumbs.peekLast().getSquaredDistance(pos)>=25)) {
-            if(breadcrumbs.size()>=48) breadcrumbs.removeFirst();
-            breadcrumbs.addLast(pos);
+        // 3. Record actual traversed dry safe breadcrumbs every 4 blocks (collapsing loops back to earlier crumbs!).
+        if(!retreating && Walk.safe(w,pos) && w.getFluidState(pos).isEmpty()) {
+            int earlierLoop=-1;
+            for(int i=0;i<breadcrumbs.size()-1;i++) {
+                if(breadcrumbs.get(i).getSquaredDistance(pos)<=12) { earlierLoop=i; break; }
+            }
+            if(earlierLoop>=0) {
+                while(breadcrumbs.size()>earlierLoop+1) breadcrumbs.remove(breadcrumbs.size()-1);
+            } else if(breadcrumbs.isEmpty() || breadcrumbs.get(breadcrumbs.size()-1).getSquaredDistance(pos)>=16) {
+                if(breadcrumbs.size()>=48) breadcrumbs.remove(1); // preserve entryPos at index 0!
+                breadcrumbs.add(pos);
+            }
         }
 
         // 4. Retreat check on danger, return torch reserve (<=3), worn pickaxe, hunger, full bag, or excursion bounds.
@@ -194,12 +229,7 @@ final class CaveSkill implements Skill {
             distFromEntry,
             ctx.ticks-startTick);
         if(!retreating && !stopWhy.isEmpty()) {
-            retreating=true;
-            activeBreak=null;
-            veinQueue.clear();
-            targetFrontier=null;
-            ctx.nav.clear();
-            failReason=stopWhy;
+            beginRetreat(ctx,pos,stopWhy);
         }
         if(retreating) return tickRetreat(ctx);
 
@@ -238,8 +268,7 @@ final class CaveSkill implements Skill {
                 targetFrontier=null;
                 if(++replans>4) {
                     markGalleryDepleted(ctx.ticks,pos);
-                    retreating=true;
-                    failReason="blocked_gallery";
+                    beginRetreat(ctx,pos,"blocked_gallery");
                     return tickRetreat(ctx);
                 }
             } else if(res==Walk.Navigator.StepResult.ARRIVED) {
@@ -256,16 +285,14 @@ final class CaveSkill implements Skill {
         // 8. Pick next visible contiguous natural cave frontier (zero x-ray!).
         if(++staleTicks>180) {
             markGalleryDepleted(ctx.ticks,pos);
-            retreating=true;
-            failReason="no_more_frontiers";
+            beginRetreat(ctx,pos,"no_more_frontiers");
             return tickRetreat(ctx);
         }
         var next=findVisibleCaveFrontier(ctx,visitedFrontiers,pos);
         if(next==null) {
             markGalleryDepleted(ctx.ticks,pos);
             if(entryPos!=null) markGalleryDepleted(ctx.ticks,entryPos);
-            retreating=true;
-            failReason="cave_exhausted";
+            beginRetreat(ctx,pos,"cave_exhausted");
             return tickRetreat(ctx);
         }
         targetFrontier=next;
@@ -276,8 +303,7 @@ final class CaveSkill implements Skill {
             targetFrontier=null;
             if(++replans>4) {
                 markGalleryDepleted(ctx.ticks,pos);
-                retreating=true;
-                failReason="unreachable_frontier";
+                beginRetreat(ctx,pos,"unreachable_frontier");
                 return tickRetreat(ctx);
             }
             return Status.RUNNING;
@@ -289,8 +315,13 @@ final class CaveSkill implements Skill {
         var p=ctx.c.player;
         var w=ctx.c.world;
         var pos=p.getBlockPos();
+        if(lastRetreatPos==null) lastRetreatPos=pos;
+        else if(!pos.equals(lastRetreatPos)) {
+            retreatMoves+=(int)Math.max(1,Math.round(Math.sqrt(pos.getSquaredDistance(lastRetreatPos))));
+            lastRetreatPos=pos;
+        }
         boolean madeProgress=stepsDone>0 || oreBroken>0 || torchesPlaced>0;
-        if(++retreatTicks>320) {
+        if(++retreatTicks>retreatBudget) {
             ctx.nav.clear();
             String reason=failReason.isEmpty()?"retreat_timeout":(failReason+":retreat_timeout");
             return finishCave(ctx,Status.FAILED,reason);
@@ -306,30 +337,39 @@ final class CaveSkill implements Skill {
                 return Status.RUNNING;
             }
         }
+        // Pop breadcrumbs ONLY once physically reached (never drop a crumb before arriving!).
+        while(!breadcrumbs.isEmpty() && breadcrumbs.get(breadcrumbs.size()-1).getSquaredDistance(pos)<=12) {
+            breadcrumbs.remove(breadcrumbs.size()-1);
+            crumbFails=0;
+        }
+        if(entryPos!=null && pos.getSquaredDistance(entryPos)<=16) {
+            breadcrumbs.clear();
+            ctx.nav.clear();
+            if(!ctx.isTrulyUnderground()) ctx.deliberateUnderground=false;
+            if(madeProgress) ctx.b.reward(25);
+            return finishCave(ctx,madeProgress?Status.SUCCEEDED:Status.FAILED,failReason.isEmpty()?"explored":failReason);
+        }
         if(ctx.nav.active()) {
             ctx.label("Retreating along cave breadcrumbs  |  "+ctx.nav.remaining()+" steps");
             var res=ctx.nav.follow(ctx.c,true);
-            if(res==Walk.Navigator.StepResult.STUCK) ctx.nav.clear();
+            if(res==Walk.Navigator.StepResult.STUCK) { ctx.nav.clear(); crumbFails++; }
             else return Status.RUNNING;
         }
-        while(!breadcrumbs.isEmpty() && breadcrumbs.peekLast().getSquaredDistance(pos)<=12) {
-            breadcrumbs.removeLast();
-        }
         if(breadcrumbs.isEmpty()) {
-            if(entryPos==null || pos.getSquaredDistance(entryPos)<=16) {
-                if(!ctx.isTrulyUnderground()) ctx.deliberateUnderground=false;
-                if(madeProgress) ctx.b.reward(25);
-                return finishCave(ctx,madeProgress?Status.SUCCEEDED:Status.FAILED,failReason.isEmpty()?"explored":failReason);
-            }
-            boolean toEntry=ctx.nav.planWithGrid(caveGrid(w),w,pos,q->q.getSquaredDistance(entryPos)<=9,entryPos,2400,36);
+            boolean toEntry=ctx.nav.planWithGrid(caveGrid(w),w,pos,q->q.getSquaredDistance(entryPos)<=9,entryPos,2600,40);
             if(!toEntry) {
                 String reason=failReason.isEmpty()?"retreat_unreachable":(failReason+":retreat_unreachable");
                 return finishCave(ctx,Status.FAILED,reason);
             }
             return Status.RUNNING;
         }
-        BlockPos crumb=breadcrumbs.removeLast();
-        ctx.nav.planWithGrid(caveGrid(w),w,pos,q->q.getSquaredDistance(crumb)<=9,crumb,2000,32);
+        BlockPos crumb=breadcrumbs.get(breadcrumbs.size()-1);
+        boolean planned=ctx.nav.planWithGrid(caveGrid(w),w,pos,q->q.getSquaredDistance(crumb)<=9,crumb,2200,34);
+        if(!planned || crumbFails>=2) {
+            // Only skip an unreached crumb if planning to it actually failed — try next earlier crumb!
+            breadcrumbs.remove(breadcrumbs.size()-1);
+            crumbFails=0;
+        }
         return Status.RUNNING;
     }
 
@@ -568,6 +608,7 @@ final class CaveSkill implements Skill {
             }
             public boolean canLand(int x,int y,int z) { return base.canLand(x,y,z); }
             public boolean isClear(int x,int y,int z) { return base.isClear(x,y,z); }
+            public boolean allowDrop2() { return false; } // Every cave move must be physically reversible (no one-way 2-block drops)!
             public double penalty(int x,int y,int z) {
                 double pen=base.penalty(x,y,z);
                 for(int i=0;i<4;i++) {
