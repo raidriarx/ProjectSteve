@@ -594,6 +594,10 @@ public class BrainTest {
         assert !CaveRules.torchCooldownActive(120,80,null) : "After 30t global cooldown must allow fresh spot";
         assert CaveRules.torchCooldownActive(200,80,680) : "Active 600t per-spot cooldown must block same spot";
         assert !CaveRules.torchCooldownActive(700,80,680) : "Expired per-spot cooldown must re-allow spot";
+        assert !CaveRules.torchPlacementVerified(false,12,12) : "Unchanged high light without torch block must NOT count as verified";
+        assert !CaveRules.torchPlacementVerified(false,3,7) : "Minor light flicker (<10) without torch block must NOT count as verified";
+        assert CaveRules.torchPlacementVerified(false,3,13) && CaveRules.torchPlacementVerified(true,3,3)
+            : "Actual torch block or genuine light rise to >=10 should verify torch placement";
 
         Files.delete(file); Files.delete(dir);
     }

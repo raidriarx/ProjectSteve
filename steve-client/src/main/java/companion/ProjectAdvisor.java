@@ -69,7 +69,8 @@ final class ProjectAdvisor {
         if(allowed.contains("interact:bed")) {
             offer("interact:bed",124,"sleep in nearby bed before monsters overwhelm you");
             nightSafetyAction="interact:bed";
-        } else if(allowed.contains("move:bed") && hasRememberedBed) {
+        } else if(allowed.contains("move:bed") && hasRememberedBed &&
+                  !(allowed.contains("mine:surface") && book.experience(s.here,"move:bed",s.day)<=-1)) {
             // Protect low-armor players from dangerous long night sprints across modded terrain: prefer immediate shelter when far from bed!
             int safeNightRun=s.armor<4?90:(s.armor<8?160:260);
             boolean tooFarAtNight=bedDist>=0 && bedDist>safeNightRun && allowed.contains("shelter");
@@ -78,6 +79,9 @@ final class ProjectAdvisor {
             offer("move:bed",score,"return to "+label+" for the night");
             if(allowed.contains("shelter")) offer("shelter",tooFarAtNight?118:112,"build nearby night refuge");
             nightSafetyAction=tooFarAtNight?"shelter":"move:bed";
+        } else if(allowed.contains("mine:surface") && hasRememberedBed) {
+            offer("mine:surface",118,"climb to surface before heading to bed");
+            nightSafetyAction="mine:surface";
         } else if(allowed.contains("shelter")) {
             offer("shelter",118,"build safe refuge for the night");
             nightSafetyAction="shelter";

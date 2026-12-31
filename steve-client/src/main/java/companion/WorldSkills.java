@@ -302,10 +302,14 @@ final class WorldSkills {
         }
 
         static BlockPos placeVerifiedTorch(SkillContext ctx,Set<BlockPos> rejectSpots) {
-            return placeVerifiedTorch(ctx,rejectSpots,Set.of(),null);
+            return placeVerifiedTorch(ctx,rejectSpots,Set.of(),null,5);
         }
 
-        private static boolean hasNearbyTorch(net.minecraft.client.world.ClientWorld w,BlockPos origin,int radius) {
+        static BlockPos placeVerifiedTorch(SkillContext ctx,Set<BlockPos> rejectSpots,int maxBlockLight) {
+            return placeVerifiedTorch(ctx,rejectSpots,Set.of(),null,maxBlockLight);
+        }
+
+        static boolean hasNearbyTorch(net.minecraft.client.world.ClientWorld w,BlockPos origin,int radius) {
             for(int dx=-radius;dx<=radius;dx++) for(int dy=-2;dy<=2;dy++) for(int dz=-radius;dz<=radius;dz++) {
                 var q=origin.add(dx,dy,dz);
                 if(!w.isChunkLoaded(q)) continue;
@@ -329,6 +333,10 @@ final class WorldSkills {
          * sharing per-cell & global cooldowns in SkillContext and strictly excluding active dig-path & support blocks!
          */
         static BlockPos placeVerifiedTorch(SkillContext ctx,Set<BlockPos> rejectSpots,Set<BlockPos> excludedBlocks,Direction preferBack) {
+            return placeVerifiedTorch(ctx,rejectSpots,excludedBlocks,preferBack,5);
+        }
+
+        static BlockPos placeVerifiedTorch(SkillContext ctx,Set<BlockPos> rejectSpots,Set<BlockPos> excludedBlocks,Direction preferBack,int maxBlockLight) {
             var p=ctx.c.player;
             var w=ctx.c.world;
             if(p==null || w==null || ctx.count(Items.TORCH)<=0) return null;
@@ -338,7 +346,7 @@ final class WorldSkills {
             boolean night=(w.getTimeOfDay()%24000)>=12500;
             int blockLight=w.getLightLevel(LightType.BLOCK,pos);
             if(sky && !night) return null;
-            if(blockLight>(sky?2:5)) return null;
+            if(blockLight>(sky?2:maxBlockLight)) return null;
             if(hasNearbyTorch(w,pos,3)) return null;
 
             BlockPos placeAt=null;

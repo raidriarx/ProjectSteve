@@ -18,6 +18,8 @@ final class SkillRunner {
     private final Map<String,Integer> cooldownUntil=new HashMap<>();
     private final Map<String,Integer> failures=new HashMap<>();
     final Deque<String> recentTrace=new ArrayDeque<>();
+    private net.minecraft.util.math.BlockPos immobileAnchor;
+    private int immobileTicks;
     private int lastSetbackLog=-400;
     boolean readyForNextDecision;
     AdaptiveMemory planner;
@@ -241,9 +243,10 @@ final class SkillRunner {
             var craftables=RecipeEngine.craftableNow(ctx.c,ctx.hasLocalWorkbench(),nearTable,nearFurnace,nearBed,nearChest,6,craftBoost);
             for(var item:craftables) if(!item.equals("composter") || compostStep.equals("craft:composter")) choices.add("craft:"+item);
 
-            // 8. Placeable utility blocks in bag (only on dry land, never while floating in open water!)
+            // 8. Placeable utility blocks ALREADY in bag: gate by local reachability (NOT 160m dedup radius!)
+            // so a player underground at Y=37 carrying a crafting_table can actually place it when the surface table is unreachable!
             if(!inOpenWater) {
-                for(var item:RecipeEngine.placeableUtilityInBag(ctx.c,nearTable,nearFurnace,nearBed,nearChest))
+                for(var item:RecipeEngine.placeableUtilityInBag(ctx.c,ctx.hasLocalWorkbench(),ctx.hasLocalFurnace(),ctx.hasLocalBed(),ctx.hasLocalChest()))
                     if(!item.equals("composter") || compostStep.equals("place:composter")) choices.add("place:"+item);
             }
 
@@ -520,12 +523,29 @@ final class SkillRunner {
         boolean strandedOnCanopy=ctx.allowWorldModify && w.getBlockState(pos.down()).isIn(BlockTags.LEAVES) &&
             !Skills.EscapeSkill.onOpenSurface(w,pos) &&
             recentTrace.stream().filter(t->t.contains("-> FAIL")).count()>=2;
+        // Generic sustained immobilization recovery (Codex 10:59): even if a single theoretical adjacent exit exists,
+        // if stuck within <3m horizontally & <2m vertically for >=80s while actions keep failing off open surface, trigger EscapeSkill!
+        if(!p.isSleeping() && !isPondering()) {
+            if(immobileAnchor==null ||
+               Math.hypot(pos.getX()-immobileAnchor.getX(),pos.getZ()-immobileAnchor.getZ())>=3.0 ||
+               Math.abs(pos.getY()-immobileAnchor.getY())>=2) {
+                immobileAnchor=pos;
+                immobileTicks=0;
+            } else {
+                immobileTicks++;
+            }
+        }
+        boolean sustainedImmobilized=ctx.allowWorldModify && immobileTicks>=1600 && !p.isSleeping() &&
+            !Skills.EscapeSkill.onOpenSurface(w,pos) &&
+            recentTrace.stream().filter(t->t.contains("-> FAIL")).count()>=3;
         // Detect being physically sealed in a 1x1 pillbox OR a tiny 2..8-tile sealed burrow (no open surface & no bed inside)
         // using exact AStar step-up/step-down headroom validity; EscapeSkill preserves stations and carves cleanly out!
         boolean hasWalkableExit=Walk.hasWalkableExit(w,pos,null);
         boolean sealedIn=ctx.allowWorldModify && (!hasWalkableExit || Walk.isSealedInTinyBurrow(w,pos)) && !p.isSleeping() && !Walk.tallObstacle(w,pos);
-        boolean shouldAutoEscape=active==null && (sealedIn || (!insideShelter && (deepWater || undergroundEmergency || strandedOnCanopy)));
+        boolean shouldAutoEscape=active==null && (sealedIn || sustainedImmobilized || (!insideShelter && (deepWater || undergroundEmergency || strandedOnCanopy)));
         if(shouldAutoEscape) {
+            immobileTicks=0;
+            immobileAnchor=pos;
             var esc=new Skills.EscapeSkill();
             if(esc.canRun(ctx) && !isCoolingDown("escape")) {
                 active=esc;

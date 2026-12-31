@@ -71,6 +71,11 @@ final class CaveRules {
     static final int TORCH_GLOBAL_COOLDOWN_TICKS=30;   // 1.5s min spacing across all torch placement paths
     static final int TORCH_SPOT_COOLDOWN_TICKS=600;    // 30s per-cell cooldown so a broken/popped torch can never loop
 
+    /** Strict world verification for a placed torch: requires actual torch block OR real block-light increase to >=10 (never spentTorch alone!). */
+    static boolean torchPlacementVerified(boolean blockIsTorch,int lightBefore,int lightAfter) {
+        return blockIsTorch || (lightAfter>lightBefore && lightAfter>=10);
+    }
+
     /** True if global or per-position torch placement cooldown is still active. */
     static boolean torchCooldownActive(int nowTick,int lastGlobalTick,Integer spotCooldownUntil) {
         if(nowTick-lastGlobalTick<TORCH_GLOBAL_COOLDOWN_TICKS) return true;

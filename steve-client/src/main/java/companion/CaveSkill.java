@@ -22,11 +22,13 @@ import net.minecraft.world.RaycastContext;
 final class CaveSkill implements Skill {
     private static final Map<Long,Integer> DEPLETED_UNTIL=new HashMap<>();
 
-    private BlockPos entryPos, targetFrontier, activeBreak, pendingTorchPos, lastRetreatPos;
-    private int pendingTorchCount, pendingTorchTicks, torchesPlaced;
+    private BlockPos entryPos, targetFrontier, activeBreak, pendingTorchPos, lastRetreatPos, lastStepMetricPos;
+    private int pendingTorchLightBefore, pendingTorchTicks, torchesPlaced, torchFails, darkTorchFails;
+    private int minLightObserved, darkSteps, visibleOresSpotted, oreItemsAtStart;
     private final List<BlockPos> breadcrumbs=new ArrayList<>();
     private final Set<BlockPos> visitedFrontiers=new HashSet<>();
     private final Set<BlockPos> rejectedTorchSpots=new HashSet<>();
+    private final Set<BlockPos> spottedOres=new HashSet<>();
     private final Deque<BlockPos> veinQueue=new ArrayDeque<>();
     private final Set<BlockPos> veinSeen=new HashSet<>();
     private int stepsDone, oreBroken, pickupTicks, aimTicks, replans, staleTicks, retreatTicks, retreatBudget, retreatMoves, crumbFails, startTick;
@@ -97,11 +99,27 @@ final class CaveSkill implements Skill {
             (entryPos==null || ctx.c.player.getBlockPos().getSquaredDistance(entryPos)<=16);
     }
 
+    private static int countCarriedOreDrops(SkillContext ctx) {
+        if(ctx==null || ctx.c==null || ctx.c.player==null) return 0;
+        int total=0;
+        for(var s:ctx.c.player.getInventory().main) {
+            if(s.isEmpty()) continue;
+            String path=net.minecraft.registry.Registries.ITEM.getId(s.getItem()).getPath();
+            if(path.startsWith("raw_") || path.endsWith("_ore") || path.equals("coal") || path.equals("diamond") ||
+               path.equals("emerald") || path.equals("lapis_lazuli") || path.equals("redstone")) {
+                total+=s.getCount();
+            }
+        }
+        return total;
+    }
+
     public void onStart(SkillContext ctx) {
         entryPos=ctx.c.player.getBlockPos();
-        targetFrontier=null; activeBreak=null; pendingTorchPos=null; lastRetreatPos=null;
-        pendingTorchCount=0; pendingTorchTicks=0; torchesPlaced=0;
-        breadcrumbs.clear(); visitedFrontiers.clear(); rejectedTorchSpots.clear();
+        targetFrontier=null; activeBreak=null; pendingTorchPos=null; lastRetreatPos=null; lastStepMetricPos=entryPos;
+        pendingTorchLightBefore=0; pendingTorchTicks=0; torchesPlaced=0; torchFails=0; darkTorchFails=0;
+        minLightObserved=15; darkSteps=0; visibleOresSpotted=0;
+        oreItemsAtStart=countCarriedOreDrops(ctx);
+        breadcrumbs.clear(); visitedFrontiers.clear(); rejectedTorchSpots.clear(); spottedOres.clear();
         veinQueue.clear(); veinSeen.clear();
         stepsDone=0; oreBroken=0; pickupTicks=0; aimTicks=0; replans=0; staleTicks=0;
         retreatTicks=0; retreatBudget=400; retreatMoves=0; crumbFails=0; retreatStartDist=0.0;
@@ -150,8 +168,10 @@ final class CaveSkill implements Skill {
         BlockPos endPos=ctx.c.player!=null?ctx.c.player.getBlockPos():null;
         int endY=endPos!=null?endPos.getY():0;
         int endDist=(endPos!=null && entryPos!=null)?(int)Math.round(Math.sqrt(endPos.getSquaredDistance(entryPos))):0;
+        int oresGained=Math.max(0,countCarriedOreDrops(ctx)-oreItemsAtStart);
         System.out.println("CAVE stop status="+status+" reason="+reason+
-            " frontiers="+stepsDone+" ores="+oreBroken+" torches="+torchesPlaced+
+            " frontiers="+stepsDone+" oresBroken="+oreBroken+" oresGained="+oresGained+" visibleOres="+visibleOresSpotted+
+            " torches="+torchesPlaced+" torchFails="+torchFails+" minLight="+minLightObserved+" darkSteps="+darkSteps+
             " retreatMoves="+retreatMoves+" startDist="+Math.round(retreatStartDist)+" endDist="+endDist+
             " budget="+retreatBudget+" endY="+endY+" sec="+elapsedSec);
         return status;
@@ -161,29 +181,36 @@ final class CaveSkill implements Skill {
         var p=ctx.c.player;
         var w=ctx.c.world;
         var pos=p.getBlockPos();
+        int curBlockLight=w.getLightLevel(LightType.BLOCK,pos);
+        if(!w.isSkyVisible(pos)) {
+            minLightObserved=Math.min(minLightObserved,curBlockLight);
+            if(lastStepMetricPos==null || !pos.equals(lastStepMetricPos)) {
+                lastStepMetricPos=pos;
+                if(curBlockLight<=5) darkSteps++;
+            }
+            if(curBlockLight>5) darkTorchFails=0;
+        }
 
-        // 1. Verify any just-placed torch via actual world block or light-level increase!
+        // 1. Verify any just-placed torch strictly via actual world block OR real light rise vs before (never spentTorch alone!).
         if(pendingTorchPos!=null) {
             pendingTorchTicks++;
             boolean blockIsTorch=w.isChunkLoaded(pendingTorchPos) &&
                 (w.getBlockState(pendingTorchPos).isOf(Blocks.TORCH) || w.getBlockState(pendingTorchPos).isOf(Blocks.WALL_TORCH));
-            boolean lightRose=w.isChunkLoaded(pendingTorchPos) && w.getLightLevel(LightType.BLOCK,pendingTorchPos)>=10;
-            boolean spentTorch=ctx.count(Items.TORCH)<pendingTorchCount;
-            if(blockIsTorch || lightRose || spentTorch) {
+            int lightAfter=w.isChunkLoaded(pendingTorchPos)?w.getLightLevel(LightType.BLOCK,pendingTorchPos):0;
+            if(CaveRules.torchPlacementVerified(blockIsTorch,pendingTorchLightBefore,lightAfter)) {
                 torchesPlaced++;
+                darkTorchFails=0;
                 pendingTorchPos=null;
                 pendingTorchTicks=0;
-            } else if(pendingTorchTicks>=5) {
+            } else if(pendingTorchTicks>=6) {
                 rejectedTorchSpots.add(pendingTorchPos);
+                torchFails++;
+                if(!w.isSkyVisible(pos) && curBlockLight<=5) darkTorchFails++;
                 pendingTorchPos=null;
                 pendingTorchTicks=0;
-                int before=ctx.count(Items.TORCH);
-                var retry=WorldSkills.MineSkill.placeVerifiedTorch(ctx,rejectedTorchSpots);
-                if(retry!=null) {
-                    pendingTorchPos=retry;
-                    pendingTorchCount=before;
-                    pendingTorchTicks=0;
-                    return Status.RUNNING;
+                if(!retreating && darkTorchFails>=3) {
+                    beginRetreat(ctx,pos,"dark_unlightable");
+                    return tickRetreat(ctx);
                 }
             } else {
                 return Status.RUNNING;
@@ -233,16 +260,23 @@ final class CaveSkill implements Skill {
         }
         if(retreating) return tickRetreat(ctx);
 
-        // 5. Keep dark cave galleries lit BEFORE pushing deeper (reserving final 3 torches for return!).
-        if(!w.isSkyVisible(pos) && w.getLightLevel(LightType.BLOCK,pos)<=7 && ctx.count(Items.TORCH)>CaveRules.RESERVE_RETURN_TORCHES) {
-            int before=ctx.count(Items.TORCH);
-            var placed=WorldSkills.MineSkill.placeVerifiedTorch(ctx,rejectedTorchSpots);
+        // 5. Keep dark cave galleries lit BEFORE pushing deeper (aligned maxBlockLight=7; retreat if truly dark & unlightable!).
+        if(!w.isSkyVisible(pos) && curBlockLight<=7 && ctx.count(Items.TORCH)>CaveRules.RESERVE_RETURN_TORCHES &&
+           !CaveRules.torchCooldownActive(ctx.ticks,ctx.lastTorchPlaceTick,null)) {
+            int lightBefore=curBlockLight;
+            var placed=WorldSkills.MineSkill.placeVerifiedTorch(ctx,rejectedTorchSpots,7);
             if(placed!=null) {
                 pendingTorchPos=placed;
-                pendingTorchCount=before;
+                pendingTorchLightBefore=w.isChunkLoaded(placed)?w.getLightLevel(LightType.BLOCK,placed):lightBefore;
                 pendingTorchTicks=0;
                 ctx.label("Lighting cave gallery ("+torchesPlaced+" torches)");
                 return Status.RUNNING;
+            } else if(curBlockLight<=5 && !WorldSkills.MineSkill.hasNearbyTorch(w,pos,3)) {
+                torchFails++;
+                if(++darkTorchFails>=3) {
+                    beginRetreat(ctx,pos,"dark_unlightable");
+                    return tickRetreat(ctx);
+                }
             }
         }
 
@@ -253,6 +287,7 @@ final class CaveSkill implements Skill {
         if(!ctx.nav.active() || ctx.ticks%10==0) {
             var ore=findVisibleExposedOre(ctx,12);
             if(ore!=null) {
+                if(spottedOres.add(ore)) visibleOresSpotted++;
                 ctx.nav.clear();
                 seedVisibleVein(ctx,ore);
                 if(!veinQueue.isEmpty()) return tickOreVein(ctx);
@@ -328,12 +363,12 @@ final class CaveSkill implements Skill {
             return finishCave(ctx,Status.FAILED,reason);
         }
         // Use reserved return torches if retreating through an unlit dark stretch!
-        if(!w.isSkyVisible(pos) && w.getLightLevel(LightType.BLOCK,pos)<=3 && ctx.count(Items.TORCH)>0) {
-            int before=ctx.count(Items.TORCH);
-            var placed=WorldSkills.MineSkill.placeVerifiedTorch(ctx,rejectedTorchSpots);
+        if(!w.isSkyVisible(pos) && w.getLightLevel(LightType.BLOCK,pos)<=3 && ctx.count(Items.TORCH)>0 &&
+           !CaveRules.torchCooldownActive(ctx.ticks,ctx.lastTorchPlaceTick,null)) {
+            var placed=WorldSkills.MineSkill.placeVerifiedTorch(ctx,rejectedTorchSpots,5);
             if(placed!=null) {
                 pendingTorchPos=placed;
-                pendingTorchCount=before;
+                pendingTorchLightBefore=w.isChunkLoaded(placed)?w.getLightLevel(LightType.BLOCK,placed):0;
                 pendingTorchTicks=0;
                 return Status.RUNNING;
             }
@@ -347,8 +382,10 @@ final class CaveSkill implements Skill {
             breadcrumbs.clear();
             ctx.nav.clear();
             if(!ctx.isTrulyUnderground()) ctx.deliberateUnderground=false;
-            if(madeProgress) ctx.b.reward(25);
-            return finishCave(ctx,madeProgress?Status.SUCCEEDED:Status.FAILED,failReason.isEmpty()?"explored":failReason);
+            int oresGained=Math.max(0,countCarriedOreDrops(ctx)-oreItemsAtStart);
+            boolean realProgress=oresGained>0 || torchesPlaced>0 || stepsDone>0;
+            if(realProgress) ctx.b.reward(25);
+            return finishCave(ctx,realProgress?Status.SUCCEEDED:Status.FAILED,failReason.isEmpty()?"explored":failReason);
         }
         if(ctx.nav.active()) {
             ctx.label("Retreating along cave breadcrumbs  |  "+ctx.nav.remaining()+" steps");
@@ -502,11 +539,14 @@ final class CaveSkill implements Skill {
                 boolean visible=hasClearLineOfSight(w,eye,cur.toCenterPos().add(0,0.8,0),cur);
                 if(visible || ctx.isTrulyUnderground()) {
                     int light=w.getLightLevel(LightType.BLOCK,cur);
-                    boolean darkUnlit=light<=5;
-                    boolean hasOre=hasVisibleOreNear(ctx,w,cur,4);
+                    boolean darkUnlit=light<=7;
+                    boolean hasOre=hasVisibleOreNear(ctx,w,cur,5);
+                    boolean unlitOrFresh=darkUnlit || hasOre || !WorldSkills.MineSkill.hasNearbyTorch(w,cur,6);
+                    // Skip already-lit tunnels with no exposed ore so mine:cave explores genuine new terrain & resources!
+                    if(!unlitOrFresh) continue;
                     double dist=Math.sqrt(distSq);
                     double yBias=cur.getY()<=origin.getY()?8.0:(cur.getY()>origin.getY()+2?-14.0:0.0);
-                    double score=(hasOre?45.0:0.0)+(darkUnlit?22.0:4.0)+(visible?12.0:0.0)
+                    double score=(hasOre?48.0:0.0)+(darkUnlit?24.0:4.0)+(visible?12.0:0.0)
                         +yBias-Math.abs(dist-10.0)*1.1;
                     if(score>bestScore) { bestScore=score; best=cur; }
                 }
