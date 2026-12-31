@@ -477,6 +477,30 @@ public class BrainTest {
         assert CaveRules.galleryKey(16,32,48)==CaveRules.galleryKey(31,47,63)
             && CaveRules.galleryKey(16,32,48)!=CaveRules.galleryKey(32,32,48) : "Gallery cooldown keys should bucket by 16x16x16 section";
 
+        // Exact 1x1 shelter pillbox entrapment regression: 3 cobble walls, cobble roof at y=2, south doorway plugged by 1-tall furnace
+        // (top of furnace y=1 is safe, but cobble roof at (0,2,0) blocks jumping up -> hasStepExit MUST be false!).
+        AStar.Grid sealedPillbox=new AStar.Grid() {
+            public boolean isSafe(int x,int y,int z) {
+                if(x==0 && y==0 && z==0) return true; // inside pillbox
+                if(x==0 && y==1 && z==1) return true; // on top of furnace in doorway
+                return false;
+            }
+            public boolean isClear(int x,int y,int z) {
+                if(x==0 && y==2 && z==0) return false; // cobble roof directly overhead!
+                return true;
+            }
+        };
+        assert !AStar.hasStepExit(sealedPillbox,new AStar.Cell(0,0,0),0,0,false)
+            : "Furnace in doorway under cobble roof must be detected as sealed (0 traversable exits)";
+        AStar.Grid openRoofBox=new AStar.Grid() {
+            public boolean isSafe(int x,int y,int z) { return (x==0 && y==0 && z==0) || (x==0 && y==1 && z==1); }
+            public boolean isClear(int x,int y,int z) { return true; }
+        };
+        assert AStar.hasStepExit(openRoofBox,new AStar.Cell(0,0,0),0,0,false)
+            : "With open roof (clear overhead), stepping up onto block at (0,1,1) IS a valid exit";
+        assert !AStar.hasStepExit(openRoofBox,new AStar.Cell(0,0,0),0,1,true)
+            : "Reserving sole doorway (0,1) during PlaceSkill must leave 0 other exits";
+
         Files.delete(file); Files.delete(dir);
     }
 }

@@ -142,4 +142,25 @@ final class AStar {
         }
         return new Enclosure(visited.size()<maxCells,visited);
     }
+
+    /**
+     * Exact single-step edge check mirroring findPath/floodEnclosure DY & headroom rules.
+     * Returns true iff at least one cardinal neighbor (ignoring optional blockedX/blockedZ) is physically reachable.
+     */
+    static boolean hasStepExit(Grid grid,Cell from,int blockedX,int blockedZ,boolean ignoreBlocked) {
+        for(int i=0;i<4;i++) {
+            int nx=from.x+DX[i], nz=from.z+DZ[i];
+            if(ignoreBlocked && nx==blockedX && nz==blockedZ) continue;
+            for(int dy:DY) {
+                int ny=from.y+dy;
+                if(!grid.isSafe(nx,ny,nz)) continue;
+                if(dy!=0 && !grid.canLand(nx,ny,nz)) continue;
+                if(dy==1 && !grid.isClear(from.x,from.y+2,from.z)) continue;
+                if(dy==-1 && !grid.isClear(nx,from.y+1,nz)) continue;
+                if(dy==-2 && (!grid.isClear(nx,from.y+1,nz) || !grid.isClear(nx,from.y,nz))) continue;
+                return true;
+            }
+        }
+        return false;
+    }
 }

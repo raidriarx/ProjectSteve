@@ -95,6 +95,25 @@ final class Walk {
         return !hazard(b) && (b.getCollisionShape(w,p).isEmpty() || openablePassage(b));
     }
 
+    /** True iff a player at `from` can physically step one block in cardinal direction `dir` (exact AStar edge validity). */
+    static boolean canStepCardinal(ClientWorld w,BlockPos from,Direction dir) {
+        var nb=from.offset(dir);
+        if(safe(w,nb)) return true;
+        if(clear(w,from.up(2)) && !tallObstacle(w,nb) && safe(w,nb.up())) return true;
+        if(clear(w,nb.up()) && safe(w,nb.down())) return true;
+        return false;
+    }
+
+    /** True iff `from` has at least one physically traversable cardinal step (excluding optional `blocked` column). */
+    static boolean hasWalkableExit(ClientWorld w,BlockPos from,BlockPos blocked) {
+        for(var d:Direction.Type.HORIZONTAL) {
+            var nb=from.offset(d);
+            if(blocked!=null && nb.getX()==blocked.getX() && nb.getZ()==blocked.getZ()) continue;
+            if(canStepCardinal(w,from,d)) return true;
+        }
+        return false;
+    }
+
     static boolean waterSurface(ClientWorld w,BlockPos p) {
         if(!w.isChunkLoaded(p) || !w.getWorldBorder().contains(p)) return false;
         var cur=w.getBlockState(p);
