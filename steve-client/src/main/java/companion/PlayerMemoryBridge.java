@@ -542,9 +542,13 @@ final class PlayerMemoryBridge {
         var bestPick=java.util.stream.StreamSupport.stream(c.player.getInventory().main.spliterator(),false)
             .filter(st->st.getItem() instanceof PickaxeItem && RecipeEngine.harvestTier(st)==tier)
             .max(Comparator.comparingDouble(RecipeEngine::durabilityRatio));
+        int bestTier2Dur=java.util.stream.StreamSupport.stream(c.player.getInventory().main.spliterator(),false)
+            .filter(st->st.getItem() instanceof PickaxeItem && RecipeEngine.harvestTier(st)>=2)
+            .mapToInt(st->st.isDamageable()?Math.max(0,st.getMaxDamage()-st.getDamage()):Integer.MAX_VALUE)
+            .max().orElse(0);
         bestPick.ifPresent(st->advisor.wornPick(id(st.getItem()),st.getMaxDamage()-st.getDamage(),st.getMaxDamage(),tier));
         advisor.mining(index,bag,bestPick.map(st->st.isDamageable()?st.getMaxDamage()-st.getDamage():Integer.MAX_VALUE).orElse(0),
-            allowed.contains("mine:surface") || allowed.contains("mine:branch"));
+            bestTier2Dur,allowed.contains("mine:surface") || allowed.contains("mine:branch"));
         var dominated=new HashSet<String>();
         equipment.forEach((key,item)->{
             if(RecipeEngine.isDominatedEquipment(c.player,item.getDefaultStack())) dominated.add(key);

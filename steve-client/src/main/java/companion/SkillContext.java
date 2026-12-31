@@ -897,19 +897,27 @@ final class SkillContext {
         return false;
     }
 
-    /** Automatically selects the fastest/suitable tool in inventory for ANY block state (vanilla or modded!). */
+    /** Automatically selects the fastest/suitable tool in inventory for ANY block state (vanilla or modded!), preserving critically worn tier-3+ picks when a lower-tier pick also suffices. */
     boolean selectBestToolFor(BlockState state) {
         var inv=c.player.getInventory();
         int curSlot=inv.selectedSlot;
         var curStack=inv.getStack(curSlot);
-        float curScore=curStack.isEmpty()?1.0f:curStack.getMiningSpeedMultiplier(state)+(curStack.isSuitableFor(state)?10.0f:0.0f);
+        boolean hasLowerSuitable=false;
+        for(int i=0;i<36;i++) {
+            var s=inv.getStack(i);
+            if(!s.isEmpty() && s.getItem() instanceof net.minecraft.item.PickaxeItem &&
+               RecipeEngine.harvestTier(s)<3 && s.isSuitableFor(state)) {
+                hasLowerSuitable=true;
+                break;
+            }
+        }
+        float curScore=toolScoreFor(curStack,state,hasLowerSuitable);
         int bestSlot=curScore>1.0f?curSlot:-1;
         float bestSpeed=curScore;
         for(int i=0;i<36;i++) {
             var stack=inv.getStack(i);
             if(stack.isEmpty()) continue;
-            float speed=stack.getMiningSpeedMultiplier(state);
-            if(stack.isSuitableFor(state)) speed+=10.0f;
+            float speed=toolScoreFor(stack,state,hasLowerSuitable);
             if(speed>bestSpeed+0.01f) { bestSpeed=speed; bestSlot=i; }
         }
         if(bestSlot<0) return false;
@@ -921,6 +929,19 @@ final class SkillContext {
             return true;
         }
         return false;
+    }
+
+    private static float toolScoreFor(ItemStack stack,BlockState state,boolean hasLowerSuitable) {
+        if(stack.isEmpty()) return 1.0f;
+        float speed=stack.getMiningSpeedMultiplier(state);
+        if(stack.isSuitableFor(state)) speed+=10.0f;
+        // Preserve the last <=12 uses of an iron/diamond+ pickaxe for high-tier ores when a stone pickaxe also mines this block!
+        if(hasLowerSuitable && stack.getItem() instanceof net.minecraft.item.PickaxeItem &&
+           RecipeEngine.harvestTier(stack)>=3 && stack.isDamageable() &&
+           (stack.getMaxDamage()-stack.getDamage())<=12) {
+            speed-=5.0f;
+        }
+        return speed;
     }
 
     boolean isFlat3x3(BlockPos center) {

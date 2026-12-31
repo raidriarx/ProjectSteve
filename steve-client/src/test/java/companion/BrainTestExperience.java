@@ -1661,6 +1661,17 @@ final class BrainTestExperience {
             assert depReadyAvail.getFirst().equals("craft:iron_pickaxe") && !depReadyAvail.contains("craft:wooden_axe")
                 : "Once smelted, must lock onto craft:iron_pickaxe: "+depReadyAvail;
 
+            // 36. Worn tier-3 iron pickaxe (25/250) + healthy stone backup (70/131) with 0 iron must NOT deadlock mining or strip mine:cave!
+            var wornSit=new ProjectAdvisor.Situation(new ExperienceBook.Point("minecraft:overworld",-598,62,2425),22,20,20,6,3,1,true,false,10,0,false,false);
+            var wornAvail=new ArrayList<>(List.of("move:explore","mine:cave","mine:descend","mine:vein"));
+            var wornAdv=new ProjectAdvisor(new ExperienceBook(),wornSit,wornAvail);
+            wornAdv.mining(depIdx,Map.of("torch",16),25,70,false);
+            var wornRep=wornAdv.plan("rxdr",false);
+            assert wornAvail.contains("mine:cave") && (wornAvail.getFirst().equals("mine:vein") || wornAvail.getFirst().equals("mine:cave"))
+                : "Worn iron pick + healthy stone backup must keep mine:cave and mine for iron/armor: "+wornAvail+" rep="+wornRep;
+            assert !String.valueOf(wornRep.get("mining")).startsWith("Before a deep trip")
+                : "Must not deadlock with 'Before a deep trip: replace worn pick' when stone backup >=48 dur and 0 iron held: "+wornRep;
+
             System.out.println("Closed-loop objective, respawn guard, and strategy-switch tests passed");
         } finally {
             Files.deleteIfExists(file);

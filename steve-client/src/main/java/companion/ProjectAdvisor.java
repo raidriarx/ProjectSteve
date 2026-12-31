@@ -641,7 +641,12 @@ final class ProjectAdvisor {
     }
 
     void mining(RecipePriorities index,Map<String,Integer> bag,int durability,boolean underground) {
-        if(s.tier<2 || s.hp<15 || s.food<14 || s.meals<2 || durability<48 ||
+        mining(index,bag,durability,durability,underground);
+    }
+
+    void mining(RecipePriorities index,Map<String,Integer> bag,int durability,int tier2Durability,boolean underground) {
+        int cavePickDur=Math.max(durability,tier2Durability);
+        if(s.tier<2 || s.hp<15 || s.food<14 || s.meals<2 || cavePickDur<48 ||
            bag.getOrDefault("torch",0)<8 || (s.night && !underground))
             allowed.remove("mine:cave");
         if(s.addressed || s.tier<2 || !s.here.dimension().equals("minecraft:overworld")) return;
@@ -663,24 +668,31 @@ final class ProjectAdvisor {
                     offer("mine:surface",101,"return with iron for armor");
                 return;
             }
-            if(s.hp<15 || s.food<14 || s.meals<2 || durability<48 || bag.getOrDefault("torch",0)<4) {
+            // Never deadlock when tier-3 pick is worn (<48) with 0 iron if a healthy tier-2 backup pickaxe (>=48) is carried!
+            boolean canReplaceIronNow=durability<48 && allowed.contains("craft:iron_pickaxe");
+            boolean hasHealthyBackup=tier2Durability>=48;
+            if(s.hp<15 || s.food<14 || s.meals<2 || bag.getOrDefault("torch",0)<4 ||
+               (durability<48 && (canReplaceIronNow || !hasHealthyBackup))) {
                 String gap=s.hp<15?"recover health":s.food<14 || s.meals<2?"eat and pack two safe meals":
-                    durability<48?"replace worn pick":"prepare torches";
+                    bag.getOrDefault("torch",0)<4?"prepare torches":"replace worn pick";
                 report.put("mining","Before a deep trip (tier "+s.tier+"): "+gap);
                 if(underground) offer("mine:surface",99,"resupply before going deeper");
                 if(durability<48 && allowed.contains("craft:iron_pickaxe")) offer("craft:iron_pickaxe",94,"replace worn iron pick");
+                else if(durability<48 && !hasHealthyBackup && allowed.contains("craft:stone_pickaxe")) offer("craft:stone_pickaxe",93,"craft backup stone pick to mine iron");
                 if(bag.getOrDefault("torch",0)<4) offer("craft:torch",92,"light the deep mine");
                 return;
             }
             if(s.night && !underground) return;
-            String targetDesc=needArmor && nextPick!=null?"iron armor & "+nextPick.output():(needArmor?"iron armor":nextPick.output());
-            report.put("mining","Tier "+s.tier+" pick ready (Y="+s.here.y()+", armor="+s.armor+"). Mine for "+targetDesc+
+            boolean focusIron=needArmor || durability<48;
+            String targetDesc=focusIron && nextPick!=null?"iron armor & "+nextPick.output():(focusIron?"iron armor & pick":nextPick.output());
+            report.put("mining",(durability<48?"Worn tier "+s.tier+" pick with healthy stone backup":"Tier "+s.tier+" pick ready")
+                +" (Y="+s.here.y()+", armor="+s.armor+"). Mine for "+targetDesc+
                 ": take exposed veins first, then open galleries before tunneling.");
             offer("gather:diamond_ore",110,"diamonds for upgrade");
-            offer("gather:iron_ore",needArmor?108:102,"iron for armor & gear");
+            offer("gather:iron_ore",focusIron?108:102,"iron for armor & gear");
             offer("mine:vein",106,"work exposed ore vein before tunneling");
             preferGallery(bag,101);
-            int targetLayer=needArmor && s.armor<6?16:-50;
+            int targetLayer=(focusIron && (s.armor<6 || durability<48))?16:-50;
             if(s.here.y()>targetLayer) offer("mine:descend",100,"descend toward Y="+targetLayer+" for "+targetDesc);
             else if(s.here.y()>=-58) offer("mine:branch",100,"branch mine at Y="+s.here.y()+" for "+targetDesc);
             else offer("mine:surface",94,"return toward ore layers");
