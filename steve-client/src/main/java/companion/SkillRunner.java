@@ -249,7 +249,7 @@ final class SkillRunner {
                 if(ctx.furnaceReadyTick>0 && ctx.ticks>=ctx.furnaceReadyTick) choices.add("smelt:collect");
                 else if(!furnaceBusy && RecipeEngine.hasUsableFuel(ctx.c)) {
                     var smeltables=RecipeEngine.smeltableInBag(ctx.c);
-                    for(int i=0;i<Math.min(2,smeltables.size());i++) choices.add("smelt:"+smeltables.get(i));
+                    for(int i=0;i<Math.min(4,smeltables.size());i++) choices.add("smelt:"+smeltables.get(i));
                 }
             }
 
@@ -314,7 +314,7 @@ final class SkillRunner {
                 for(String act:playerMemory.priorityObjectiveActions())
                     if(list.contains(act) && !mustKeep.contains(act)) mustKeep.add(act);
             }
-            for(String essential:List.of(compostStep,"interact:bed","gather:stone","mine:stone","move:bed","shelter","move:furnace","farm:harvest","farm:plant","farm:till","farm:grow","craft:bread","move:farm","breed:cow","herd:cow","mine:surface","mine:vein","mine:cave","smelt:collect","move:explore")) {
+            for(String essential:List.of(compostStep,"interact:bed","smelt:raw_iron","smelt:collect","craft:iron_pickaxe","craft:iron_chestplate","craft:iron_leggings","craft:iron_helmet","craft:iron_boots","gather:stone","mine:stone","move:bed","shelter","move:furnace","farm:harvest","farm:plant","farm:till","farm:grow","craft:bread","move:farm","breed:cow","herd:cow","mine:surface","mine:vein","mine:cave","move:explore")) {
                 if(list.contains(essential) && !mustKeep.contains(essential)) mustKeep.add(essential);
             }
             for(String a:list) if(a.startsWith("move:base_") || a.equals("move:range")) mustKeep.add(a);

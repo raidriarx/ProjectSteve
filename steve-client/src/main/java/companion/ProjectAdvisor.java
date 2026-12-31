@@ -101,6 +101,8 @@ final class ProjectAdvisor {
                 if(a.endsWith("_bed") || a.startsWith("smelt:") && !a.endsWith("_log") && !a.equals("smelt:sand") && !a.equals("smelt:cobblestone"))
                     keep.add(a);
             }
+            if(!readyGearUpgrade.isEmpty()) keep.add(readyGearUpgrade);
+            if(!readyGearPrereq.isEmpty() && !readyGearPrereq.startsWith("move:explore")) keep.add(readyGearPrereq);
             if(allowed.stream().anyMatch(a->keep.contains(a) && !Set.of("rest","ponder","continue").contains(a))) {
                 allowed.removeIf(a->!keep.contains(a));
             } else {
@@ -137,6 +139,7 @@ final class ProjectAdvisor {
             if(foodInterrupt && expedition(a)) return false;
             if(obj==null) return true;
             if(!readyGearUpgrade.isEmpty() && a.equals(readyGearUpgrade) && s.hp>10 && s.food>8) return true;
+            if(!readyGearPrereq.isEmpty() && a.equals(readyGearPrereq) && s.hp>10 && s.food>8) return true;
             if("food_recovery".equals(obj.id)) {
                 return ProjectProgress.isRelevantAction(obj,a,List.of()) ||
                     Set.of("mine:surface","move:land","move:camp","interact:bed","move:bed","shelter","store:withdraw").contains(a);
@@ -146,6 +149,10 @@ final class ProjectAdvisor {
         String exactNext="";
         if(!nightSafetyAction.isEmpty() && allowed.contains(nightSafetyAction) && !(willPause && nightSafetyAction.startsWith("build:"))) {
             exactNext=nightSafetyAction;
+        } else if(!foodInterrupt && !readyGearUpgrade.isEmpty() && allowed.contains(readyGearUpgrade) && s.hp>10 && s.food>8) {
+            exactNext=readyGearUpgrade;
+        } else if(!foodInterrupt && !readyGearPrereq.isEmpty() && allowed.contains(readyGearPrereq) && s.hp>10 && s.food>8) {
+            exactNext=readyGearPrereq;
         } else if(obj!=null && !obj.nextAction.isEmpty() && allowed.contains(obj.nextAction) && eligibleForCommitment.test(obj.nextAction)) {
             exactNext=obj.nextAction;
         } else {
@@ -735,6 +742,69 @@ final class ProjectAdvisor {
             "check finished batch":"toward "+goal.output());
         report.put("smeltingPlan",inputs);
     }
+    /**
+     * Generalized short persistent dependency commitment (Codex 07:58):
+     * Whenever all deficits for a target gear upgrade (iron_pickaxe, armor, diamond_pickaxe, modded gear) are
+     * ALREADY carried in bag as raw/smeltable inputs (or ready to craft), commit across station travel
+     * (smelt:collect -> smelt:<raw> -> move:furnace -> place:furnace -> craft:<gear>) and protect the step
+     * against irrelevant quick guesses (duplicate tools, fences, planks, discretionary builds)!
+     */
+    void upgradeDependency(RecipePriorities index,Map<String,Integer> bag,RecipePriorities.Need goal,boolean underground) {
+        if(goal==null || s.addressed || s.hp<=10 || s.food<=8 || foodDetour) return;
+        boolean tierOrArmor=goal.tier()>s.tier || goal.armor()>0;
+        if(!tierOrArmor) return;
+        String step=null;
+        if(goal.missing()==0) {
+            String craft="craft:"+goal.output();
+            if(allowed.contains(craft)) { readyGearUpgrade=craft; step=craft; }
+            else if(goal.table()) {
+                if(allowed.contains("move:camp")) step="move:camp";
+                else if(allowed.contains("place:crafting_table")) step="place:crafting_table";
+                else if(allowed.contains("craft:crafting_table")) step="craft:crafting_table";
+                else if(underground && allowed.contains("mine:surface")) step="mine:surface";
+            }
+        } else {
+            // Check whether EVERY missing ingot/output in goal.deficits() is already covered by carried raw smelt inputs!
+            boolean allCovered=true;
+            String smeltAction=null;
+            for(var e:goal.deficits().entrySet()) {
+                int needQty=e.getValue()==null?0:e.getValue();
+                if(needQty<=0) continue;
+                var rawInputs=index.smeltInputs.getOrDefault(e.getKey(),List.of());
+                if(rawInputs.isEmpty()) { allCovered=false; break; }
+                int carriedRaw=0;
+                for(String rawId:rawInputs) {
+                    int cnt=bag.getOrDefault(rawId,0);
+                    carriedRaw+=cnt;
+                    if(cnt>0 && smeltAction==null && allowed.contains("smelt:"+rawId)) smeltAction="smelt:"+rawId;
+                }
+                if(carriedRaw<needQty) { allCovered=false; break; }
+            }
+            if(!allCovered) return;
+            if(allowed.contains("smelt:collect")) step="smelt:collect";
+            else if(smeltAction!=null) step=smeltAction;
+            else if(allowed.contains("move:furnace")) step="move:furnace";
+            else if(allowed.contains("place:furnace")) step="place:furnace";
+            else if(underground && allowed.contains("mine:surface")) step="mine:surface";
+            else if(allowed.contains("craft:furnace")) step="craft:furnace";
+        }
+        if(step==null || !allowed.contains(step)) return;
+        readyGearPrereq=step;
+        int pri=goal.tier()>s.tier?116:109;
+        offer(step,pri,"process carried inputs for "+goal.output());
+        report.put("processingGear",goal.output()+" -> "+step);
+        // Protect this short dependency commitment against irrelevant quick guesses while keeping survival/safety/beds/food intact!
+        var protect=new HashSet<String>(List.of(step,"continue","ponder","rest","escape","move:land","interact:bed",
+            "move:bed","shelter","mine:surface","smelt:collect","move:furnace","store:withdraw","farm:harvest","craft:bread"));
+        if(!readyGearUpgrade.isEmpty()) protect.add(readyGearUpgrade);
+        for(String a:allowed) {
+            if(a.endsWith("_bed") || a.startsWith("smelt:raw_") || a.equals("craft:"+goal.output())) protect.add(a);
+        }
+        if(allowed.stream().anyMatch(a->!protect.contains(a))) {
+            allowed.removeIf(a->!protect.contains(a));
+        }
+    }
+
     void upgrade(RecipePriorities.Need goal,String next) {
         var plan=new LinkedHashMap<String,Object>();
         plan.put("candidate",goal.output());

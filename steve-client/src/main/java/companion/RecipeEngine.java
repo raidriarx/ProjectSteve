@@ -71,8 +71,12 @@ final class RecipeEngine {
         if(item instanceof PickaxeItem || item instanceof AxeItem || item instanceof ShovelItem || item instanceof HoeItem) {
             int candTier=toolMaterialRank(candidate);
             for(var s:p.getInventory().main) {
-                if(s.isEmpty() || s.getItem().getClass()!=item.getClass() || durabilityRatio(s)<=0.25f) continue;
-                if(toolMaterialRank(s)>=candTier) return true;
+                if(s.isEmpty() || s.getItem().getClass()!=item.getClass()) continue;
+                int heldTier=toolMaterialRank(s);
+                // Never downgrade to a strictly weaker tool (e.g. wooden_axe while holding a worn stone_axe!);
+                // same-tier replacement is allowed once durability drops <=25%.
+                if(heldTier>candTier && durabilityRatio(s)>0.05f) return true;
+                if(heldTier>=candTier && durabilityRatio(s)>0.25f) return true;
             }
             return false;
         }
@@ -432,15 +436,16 @@ final class RecipeEngine {
         return 0;
     }
 
-    /** Returns registry paths of high-value smeltable items in Steve's inventory via live RecipeType.SMELTING. */
+    /** Returns registry paths of high-value smeltable items in Steve's inventory sorted by progression/survival priority! */
     static List<String> smeltableInBag(MinecraftClient c) {
         if(c.world==null || c.player==null) return List.of();
         var reg=c.world.getRegistryManager();
         int coal=c.player.getInventory().count(Items.COAL)+c.player.getInventory().count(Items.CHARCOAL);
         int logs=0;
         for(var s:c.player.getInventory().main) if(s.isIn(ItemTags.LOGS)) logs+=s.getCount();
+        boolean lowFood=Combat.totalSafeNutrition(c)<12 || c.player.getHungerManager().getFoodLevel()<=14;
 
-        var found=new LinkedHashSet<String>();
+        var scored=new LinkedHashMap<String,Integer>();
         for(var stack:c.player.getInventory().main) {
             if(stack.isEmpty()) continue;
             // Only offer log->charcoal smelting when Steve actually lacks coal and has >= 6 logs!
@@ -452,17 +457,27 @@ final class RecipeEngine {
                 for(var ing:entry.value().getIngredients()) if(ing.test(stack)) { matches=true; break; }
                 if(!matches) continue;
                 String outPath=Registries.ITEM.getId(out.getItem()).getPath();
-                // Prioritize survival-critical smelting outputs: food, charcoal, gems, or any ingot that actually crafts gear/tools/armor/shields!
+                String inPath=Registries.ITEM.getId(stack.getItem()).getPath();
                 boolean craftsGear=outPath.contains("ingot") && craftsAnyGearOrUtility(c,out);
-                boolean useful=out.contains(DataComponentTypes.FOOD) || craftsGear ||
-                    outPath.equals("charcoal") || outPath.equals("diamond") || outPath.equals("emerald");
-                if(useful) {
-                    found.add(Registries.ITEM.getId(stack.getItem()).getPath());
+                boolean isFood=out.contains(DataComponentTypes.FOOD);
+                int pri=0;
+                if(outPath.equals("iron_ingot") || outPath.equals("diamond") || outPath.equals("netherite_scrap")) pri=100;
+                else if(isFood && lowFood) pri=95;
+                else if(craftsGear && !outPath.equals("copper_ingot")) pri=88;
+                else if(isFood) pri=75;
+                else if(craftsGear) pri=70;
+                else if(outPath.equals("emerald")) pri=65;
+                else if(outPath.equals("charcoal")) pri=55;
+                if(pri>0) {
+                    scored.merge(inPath,pri,Math::max);
                     break;
                 }
             }
         }
-        return List.copyOf(found);
+        return scored.entrySet().stream()
+            .sorted((a,b)->Integer.compare(b.getValue(),a.getValue()))
+            .map(Map.Entry::getKey)
+            .toList();
     }
 
     private static final Map<String,Boolean> USEFUL_ORE_CACHE=new HashMap<>();

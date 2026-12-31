@@ -1620,6 +1620,47 @@ final class BrainTestExperience {
             assert reloadedMobBook.mobTraits!=null && reloadedMobBook.mobTraits.size()==mobBook.mobTraits.size();
             Files.deleteIfExists(mobFile);
 
+            // 35. Codex 07:58 Generalized short persistent dependency commitment for carried gear inputs:
+            // Carrying 1 iron_ingot + 3 raw_iron + 2 stick at stone tier -> commits to smelt:raw_iron (or move:furnace across station travel)
+            // and protects against irrelevant quick guesses (craft:wooden_axe, craft:acacia_fence_gate, build:work) until iron_pickaxe is crafted!
+            var depIdx=new RecipePriorities();
+            depIdx.smeltInputs.put("iron_ingot",List.of("raw_iron"));
+            depIdx.add(new RecipePriorities.Recipe("iron_pickaxe",List.of(List.of("iron_ingot"),List.of("iron_ingot"),
+                List.of("iron_ingot"),List.of("stick"),List.of("stick")),3,0,true));
+            var depBag=Map.of("iron_ingot",1,"raw_iron",3,"stick",2,"cobblestone",64);
+            var depNeed=depIdx.nearestTierUpgrade(2,depBag,Set.of(),List.of("smelt:raw_iron"));
+            assert depNeed!=null && "iron_pickaxe".equals(depNeed.output());
+            // (a) Furnace local: commits to smelt:raw_iron and prunes irrelevant craft:wooden_axe / craft:acacia_fence_gate / build:work!
+            var depBook=new ExperienceBook();
+            var depAvail=new ArrayList<>(List.of("craft:wooden_axe","craft:acacia_fence_gate","build:work","smelt:raw_iron","interact:bed","ponder"));
+            var depSit=new ProjectAdvisor.Situation(new ExperienceBook.Point("minecraft:overworld",-573,65,2452),18,20,20,6,2,1,true,false,10,0,false,false);
+            var depAdv=new ProjectAdvisor(depBook,depSit,depAvail);
+            depAdv.upgrade(depNeed,depIdx.next(depNeed.output(),depBag,depAvail));
+            depAdv.upgradeDependency(depIdx,depBag,depNeed,false);
+            depAdv.syncCommitment("day","River Ranch Pasture");
+            var depRep=depAdv.plan("rxdr",false);
+            assert depAvail.getFirst().equals("smelt:raw_iron") : "Must prioritize smelt:raw_iron when 1 ingot + 3 raw held: "+depAvail;
+            assert !depAvail.contains("craft:wooden_axe") && !depAvail.contains("craft:acacia_fence_gate") && !depAvail.contains("build:work")
+                : "Irrelevant quick guesses must be pruned while processing carried iron_pickaxe inputs: "+depAvail;
+            assert depAvail.contains("interact:bed") && "smelt:raw_iron".equals(depBook.progress.commitment.nextAction)
+                : "Commitment must lock onto smelt:raw_iron while preserving safety/bed: "+depRep;
+            // (b) Across station travel (no local furnace, move:furnace available): commits to move:furnace!
+            var depTravelAvail=new ArrayList<>(List.of("craft:wooden_axe","build:work","move:furnace","gather:logs"));
+            var depTravelAdv=new ProjectAdvisor(new ExperienceBook(),depSit,depTravelAvail);
+            depTravelAdv.upgradeDependency(depIdx,depBag,depNeed,false);
+            depTravelAdv.plan("rxdr",false);
+            assert depTravelAvail.getFirst().equals("move:furnace") && !depTravelAvail.contains("build:work")
+                : "Across station travel, dependency commitment must route move:furnace first: "+depTravelAvail;
+            // (c) Once smelted (3 iron_ingot + 2 stick): commits to craft:iron_pickaxe!
+            var depReadyBag=Map.of("iron_ingot",3,"stick",2);
+            var depReadyNeed=depIdx.nearestTierUpgrade(2,depReadyBag,Set.of(),List.of("craft:iron_pickaxe"));
+            var depReadyAvail=new ArrayList<>(List.of("craft:wooden_axe","build:work","craft:iron_pickaxe"));
+            var depReadyAdv=new ProjectAdvisor(new ExperienceBook(),depSit,depReadyAvail);
+            depReadyAdv.upgradeDependency(depIdx,depReadyBag,depReadyNeed,false);
+            depReadyAdv.plan("rxdr",false);
+            assert depReadyAvail.getFirst().equals("craft:iron_pickaxe") && !depReadyAvail.contains("craft:wooden_axe")
+                : "Once smelted, must lock onto craft:iron_pickaxe: "+depReadyAvail;
+
             System.out.println("Closed-loop objective, respawn guard, and strategy-switch tests passed");
         } finally {
             Files.deleteIfExists(file);

@@ -585,7 +585,10 @@ final class PlayerMemoryBridge {
         String readyMeal=index.readyCraftableMeal(bag);
         lastReadyMealAction=readyMeal!=null?"craft:"+readyMeal:"";
         lastReadyGearAction=(goal!=null && goal.missing()==0)?"craft:"+goal.output():"";
-        if(goal!=null) advisor.upgrade(goal,index.next(goal.output(),bag,allowed));
+        if(goal!=null) {
+            advisor.upgrade(goal,index.next(goal.output(),bag,allowed));
+            advisor.upgradeDependency(index,bag,goal,skills!=null && skills.ctx.isTrulyUnderground());
+        }
 
         // Sync reusable closed-loop objective with unified prerequisite dependency chains:
         // 1. Food recovery stays active whenever actual safe nutrition < 12 (even for 2+ low-nutrition items totaling <12!).
