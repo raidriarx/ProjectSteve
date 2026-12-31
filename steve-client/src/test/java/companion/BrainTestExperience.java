@@ -1401,6 +1401,13 @@ final class BrainTestExperience {
             for(String destination:List.of("farm","bed","camp","furnace","land","death_loot")) {
                 assert !ActionHistory.openEndedTravel(destination);
             }
+            assert ProjectProgress.ranchStage(true,4,0)==2;
+            assert ProjectProgress.ranchStage(false,2,1)==0;
+            assert ProjectProgress.ranchStage(true,2,1)==3;
+            assert !ProjectProgress.pursueRanch(true,true,false,true,true,List.of("mine:vein","move:explore"));
+            assert !ProjectProgress.pursueRanch(false,false,false,false,true,List.of("move:explore","ponder"));
+            assert ProjectProgress.pursueRanch(true,true,false,false,true,List.of("build:work"));
+            assert ProjectProgress.pursueRanch(false,false,true,false,true,List.of("breed:cow"));
             assert !ActionHistory.needsStone(28,Map.of("acacia_fence",3),false);
             assert ActionHistory.needsStone(28,Map.of("cobblestone",4),false);
             assert ActionHistory.needsStone(14,Map.of(),true);

@@ -71,12 +71,64 @@ final class Mindset {
         int anchorX, anchorY, anchorZ;
         boolean hasAnchor;
         boolean isHome;
+        int obstacleStreak;
+        String lastObstacle="";
         List<BuildOp> ops=new ArrayList<>();
         Map<String,String> palette=new LinkedHashMap<>();
         List<List<String>> layers=new ArrayList<>();
 
         static final int MAX_XZ=13;
         static final int MAX_Y=10;
+
+        boolean recordObstacle(String reason) {
+            String r=(reason==null || reason.isBlank())?"blocked":reason.strip();
+            if(r.equals(lastObstacle)) obstacleStreak++;
+            else { lastObstacle=r; obstacleStreak=1; }
+            return obstacleStreak>=3;
+        }
+
+        void clearObstacle() {
+            obstacleStreak=0;
+            lastObstacle="";
+        }
+
+        private static final List<String> WOOD_SUFFIXES=List.of(
+            "_fence_gate","_planks","_fence","_door","_stairs","_slab","_log");
+
+        /** Extracts the wood family prefix (e.g. "acacia" from "acacia_log" or "acacia_planks"), or "" if not a wood family block. */
+        static String woodFamilyPrefix(String rawPath) {
+            if(rawPath==null || rawPath.isBlank()) return "";
+            String path=rawPath.contains(":")?rawPath.substring(rawPath.indexOf(':')+1):rawPath;
+            for(String suf:WOOD_SUFFIXES) {
+                if(path.endsWith(suf) && path.length()>suf.length()) {
+                    return path.substring(0,path.length()-suf.length());
+                }
+            }
+            return "";
+        }
+
+        /** Reconciles a blueprint wood block ID to the player's carried wood family (e.g. birch_fence + acacia -> acacia_fence). */
+        static String reconcileWoodBlockId(String rawPath,String carriedWoodPrefix) {
+            if(rawPath==null || rawPath.isBlank() || carriedWoodPrefix==null || carriedWoodPrefix.isBlank()) return rawPath;
+            int colon=rawPath.indexOf(':');
+            String ns=colon>=0?rawPath.substring(0,colon+1):"";
+            String path=colon>=0?rawPath.substring(colon+1):rawPath;
+            for(String suf:WOOD_SUFFIXES) {
+                if(path.endsWith(suf) && path.length()>suf.length()) {
+                    return ns+carriedWoodPrefix+suf;
+                }
+            }
+            return rawPath;
+        }
+
+        private static boolean isStationBlockId(String rawId) {
+            if(rawId==null) return false;
+            String path=rawId.contains(":")?rawId.substring(rawId.indexOf(':')+1):rawId;
+            return switch(path) {
+                case "crafting_table","furnace","blast_furnace","smoker","chest","trapped_chest","barrel","composter" -> true;
+                default -> false;
+            };
+        }
 
         /** True for natural/unobtainable survival blocks (grass_block, farmland, water, ores, bedrock) that must never be required in blueprints. */
         static boolean isUnobtainableBlock(String rawId) {
@@ -113,13 +165,16 @@ final class Mindset {
             // Reject degenerate 1-block-thin lines; homes need a real walkable interior footprint!
             if(w<3 || d<3) return false;
             if(isHome && (w<4 || d<4 || layers.size()<3)) return false;
-            int solidCells=0, interiorAir=0, fenceCells=0, gateCells=0;
+            int solidCells=0, layer0Solid=0, interiorAir=0, fenceCells=0, gateCells=0;
             var usedKeys=new HashSet<String>();
-            boolean perimeterGateOnFenceLayer=false;
+            boolean perimeterGateAtY0=false, gateHeadroomClear=true, hasInteriorStation=false;
+            boolean[][][] solidGrid=new boolean[layers.size()][d][w];
             for(int y=0;y<layers.size();y++) {
                 var layer=layers.get(y);
                 if(layer==null || layer.isEmpty() || layer.size()>MAX_XZ) return false;
                 int ld=layer.size();
+                int layerSolid=0;
+                boolean hasVerticalSupport=y==0;
                 for(int z=0;z<ld;z++) {
                     String row=layer.get(z);
                     if(row==null || row.length()>MAX_XZ) return false;
@@ -135,15 +190,33 @@ final class Mindset {
                         if(isUnobtainableBlock(blockId)) return false;
                         usedKeys.add(key);
                         solidCells++;
+                        layerSolid++;
+                        if(y==0) layer0Solid++;
+                        if(z<d && x<w) {
+                            solidGrid[y][z][x]=true;
+                            if(y>0 && solidGrid[y-1][z][x]) hasVerticalSupport=true;
+                        }
                         if(isFenceOrWallBlock(blockId)) fenceCells++;
+                        if(isStationBlockId(blockId)) hasInteriorStation=true;
                         if(isGateOrDoorBlock(blockId)) {
                             gateCells++;
                             boolean perim=(z==0 || z==ld-1 || x==0 || x==lw-1);
-                            if(perim && y<=1) perimeterGateOnFenceLayer=true;
+                            if(perim && y==0) {
+                                perimeterGateAtY0=true;
+                                // Verify clear headroom directly above a ground-level fence gate (cows are 1.4 blocks tall!).
+                                if(layers.size()>1 && z<layers.get(1).size() && x<layers.get(1).get(z).length()) {
+                                    char above=layers.get(1).get(z).charAt(x);
+                                    if(!isPassableOrDoor(above)) gateHeadroomClear=false;
+                                }
+                            }
                         }
                     }
                 }
+                // Reject disconnected floating upper layers that have no block resting on layer y-1!
+                if(layerSolid>0 && !hasVerticalSupport) return false;
             }
+            // Ground-contact invariant: every blueprint MUST have real blocks on layer 0 (never float at [0,1,0]!).
+            if(layer0Solid==0) return false;
             // Reject blueprints with unused declared non-air palette entries (e.g. a gate overwritten by a walls op or never placed!).
             for(var e:palette.entrySet()) {
                 String k=e.getKey(), v=e.getValue();
@@ -152,12 +225,16 @@ final class Mindset {
                 if(!usedKeys.contains(k)) return false;
             }
             if(isHome && (interiorAir<4 || !hasAccessibleEntrance())) return false;
-            // For non-home fence/wall enclosures (pastures/pens): max 2 layers tall, must include an actual perimeter gate/door,
-            // and never place a full solid floor slab underneath a pasture!
-            boolean isFenceEnclosure=!isHome && fenceCells>0 && (fenceCells+gateCells)*2>=solidCells;
-            if(isFenceEnclosure) {
+            // General pasture/pen/ranch validation against real livestock enclosure success criteria (no fixed templates!):
+            // Applies to ANY non-home pasture/pen/ranch build OR fenced enclosure — must have ground-contact fences,
+            // a ground-level perimeter gate with clear headroom above it, walkable interior air, no solid floor slab, and no station clutter!
+            boolean isRanchEnclosure=!isHome && (PastureRules.isRanchProjectText(name) ||
+                (fenceCells>0 && (fenceCells+gateCells)*2>=solidCells));
+            if(isRanchEnclosure) {
                 if(layers.size()>2) return false;
-                if(!perimeterGateOnFenceLayer) return false;
+                if(fenceCells<8 || (fenceCells+gateCells)*2<solidCells) return false;
+                if(!perimeterGateAtY0 || !gateHeadroomClear) return false;
+                if(interiorAir<4 || hasInteriorStation) return false;
                 if(layers.size()==2) {
                     // Reject a solid full-area floor layer underneath a fence pen (e.g. covering a whole pasture with dirt/planks).
                     var l0=layers.get(0);
@@ -491,7 +568,14 @@ final class Mindset {
             activeBuild.sanitize();
             boolean undergroundOutdoor=activeBuild.hasAnchor && activeBuild.anchorY<58 &&
                 (activeBuild.isHome || PastureRules.isRanchProjectText(activeBuild.name));
-            if(!activeBuild.valid() || undergroundOutdoor) activeBuild=null;
+            if(!activeBuild.valid() || undergroundOutdoor || activeBuild.obstacleStreak>=3) {
+                activeBuild=null;
+                if(motivation!=null && motivation.activeAspiration!=null &&
+                   "build_complete".equals(motivation.activeAspiration.metricId) &&
+                   motivation.activeAspiration.highestObserved<=0) {
+                    motivation.activeAspiration=null;
+                }
+            }
         }
     }
 

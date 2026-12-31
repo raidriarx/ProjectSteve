@@ -82,6 +82,23 @@ final class ProjectProgress {
     final Map<String,String> verifiedBuilds=new LinkedHashMap<>();
     ActiveObjective activeObjective;
     LiveCommitment commitment;
+    static int ranchStage(boolean pen,int adults,int calves) {
+        if(!pen) return 0;
+        if(adults<2) return 1;
+        return calves>0?3:2;
+    }
+
+    // An established field makes ranching possible. It does not make every exploration leg a cow search.
+    static boolean pursueRanch(boolean chosen,boolean blueprint,boolean pen,boolean belowGround,
+                                boolean gearAlternative,List<String> actions) {
+        if(pen && (actions.contains("breed:cow") || actions.contains("herd:cow"))) return true;
+        if(belowGround) return false;
+        if(blueprint && actions.contains("build:work")) return true;
+        if(!chosen) return false;
+        if(!gearAlternative) return true;
+        return pen ? actions.contains("move:explore") : !blueprint && actions.contains("ponder");
+    }
+
     int attempts;
     String lastSite="";
 

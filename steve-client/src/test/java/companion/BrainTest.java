@@ -389,6 +389,62 @@ public class BrainTest {
         cleanPen.sanitize();
         assert cleanPen.valid() : "Clean 1-layer fenced pen with perimeter gate should be valid";
 
+        // Codex 09:28 exact persisted broken blueprint regression:
+        // Existing saved "River Ranch Pasture" with empty layer 0 (floating from [0,1,0]), 2-high birch_planks, birch_fence_gate, furnace
+        // + 0/41 build_complete aspiration MUST be rejected and cleared on Mindset.load()!
+        Path brokenPlanFile=Files.createTempFile("broken-ranch-",".json");
+        Files.writeString(brokenPlanFile,"""
+            {
+              "projectTitle": "River Ranch Expansion",
+              "motivation": {
+                "activeAspiration": {
+                  "metricId": "build_complete",
+                  "want": "Build a pasture pen with at least one fence gate",
+                  "target": 41,
+                  "highestObserved": 0,
+                  "achieved": false
+                }
+              },
+              "activeBuild": {
+                "name": "River Ranch Pasture",
+                "anchorX": -614, "anchorY": 65, "anchorZ": 2449,
+                "hasAnchor": true, "isHome": false,
+                "palette": {".": "air", "A": "birch_planks", "B": "birch_fence_gate", "C": "birch_log", "D": "furnace"},
+                "layers": [
+                  ["      ","      ","      ","      ","      ","      "],
+                  ["CAABAA","A....A","A....A","A....A","A..D.A","AAAAAA"],
+                  ["CAAAAA","A....A","A....A","A....A","A....A","AAAAAA"]
+                ]
+              }
+            }
+            """);
+        Mindset loadedBroken=Mindset.load(brokenPlanFile);
+        assert loadedBroken.activeBuild==null : "Saved floating 2-high plank River Ranch Pasture must be cleared on Mindset.load()";
+        assert loadedBroken.motivation.activeAspiration==null : "Stale 0-progress build_complete aspiration for invalidated plan must be cleared";
+        Files.deleteIfExists(brokenPlanFile);
+
+        // Fence pen with solid block directly above the perimeter gate on layer 1 blocks 1.4-tall cows -> MUST be rejected!
+        var lowGatePen=new Mindset.BuildBlueprint();
+        lowGatePen.name="Low Gate Pasture";
+        lowGatePen.isHome=false;
+        lowGatePen.palette.put(".","air");
+        lowGatePen.palette.put("F","acacia_fence");
+        lowGatePen.palette.put("G","acacia_fence_gate");
+        lowGatePen.palette.put("P","acacia_planks");
+        lowGatePen.layers.add(List.of("FFGFF","F...F","F...F","F...F","FFFFF"));
+        lowGatePen.layers.add(List.of("  P  ","     ","     ","     ","     "));
+        lowGatePen.sanitize();
+        assert !lowGatePen.valid() : "Pasture with solid block directly over fence gate must be rejected";
+
+        // Material family reconciliation & repeated same-obstacle invalidation!
+        assert "acacia_fence".equals(Mindset.BuildBlueprint.reconcileWoodBlockId("birch_fence","acacia"));
+        assert "acacia_planks".equals(Mindset.BuildBlueprint.reconcileWoodBlockId("birch_planks","acacia"));
+        assert "acacia_fence_gate".equals(Mindset.BuildBlueprint.reconcileWoodBlockId("birch_fence_gate","acacia"));
+        assert !cleanPen.recordObstacle("no_actionable_cells") && !cleanPen.recordObstacle("no_actionable_cells")
+            && cleanPen.recordObstacle("no_actionable_cells") : "3 consecutive identical obstacles must invalidate stalled blueprint";
+        cleanPen.clearObstacle();
+        assert cleanPen.obstacleStreak==0 && !cleanPen.recordObstacle("no_actionable_cells");
+
         // Outdoor ranch/pasture blueprints must NEVER anchor underground (Y<58) or survive load underground!
         var caveMind=new Mindset();
         caveMind.applyPonder(new Mind.PonderResult("Underground pen","Ranch",List.of("Build"),0,List.of(),Map.of(),cleanPen,true,"build:work"),100,10,39,10);

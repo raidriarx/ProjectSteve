@@ -693,7 +693,10 @@ final class PlayerMemoryBridge {
         // Verified stable field (>=8 contiguous hydrated crops observed loaded, or terrain-limited) unlocks explicit livestock phase!
         boolean stableFieldNow=PastureRules.farmTargetMet(farmLoaded,connectedPlanted,PastureRules.FARM_CHECKPOINT_CROPS)
             || (fieldReport!=null && fieldReport.terrainLimited() && connectedPlanted>=4);
-        boolean ranchActive=PastureRules.isRanchProjectText(projText) || stableFieldNow || verifiedPen!=null;
+        boolean hasPenBlueprint=activeMindset!=null && activeMindset.activeBuild!=null &&
+            PastureRules.isRanchProjectText(activeMindset.activeBuild.name);
+        boolean ranchActive=ProjectProgress.pursueRanch(PastureRules.isRanchProjectText(projText),hasPenBlueprint,
+            verifiedPen!=null,skills!=null && skills.ctx.isTrulyUnderground(),goal!=null,allowed);
         String cowCoverage=(verifiedPen!=null && penCows[0]<2 && !allowed.contains("herd:cow"))
             ?book.coverage(herePt,c.world.getTime()):"";
         advisor.ranching(verifiedPen!=null,verifiedPen!=null?verifiedPen.center().toShortString():"",
@@ -709,7 +712,7 @@ final class PlayerMemoryBridge {
             ?PastureRules.FARM_SOFT_TARGET_CROPS:PastureRules.FARM_CHECKPOINT_CROPS;
         boolean farmTargetComplete=PastureRules.farmTargetMet(farmLoaded,connectedPlanted,PastureRules.FARM_SOFT_TARGET_CROPS)
             || (fieldReport!=null && fieldReport.terrainLimited() && connectedPlanted>=PastureRules.FARM_CHECKPOINT_CROPS);
-        int ranchStage=(verifiedPen!=null?1:0)+(penCows[0]>=2?1:0)+(penCows[1]>=1?1:0)+(penCows[0]>=4?1:0);
+        int ranchStage=ProjectProgress.ranchStage(verifiedPen!=null,penCows[0],penCows[1]);
         if(safeNutrition<12) {
             var prereqs=new ArrayList<String>();
             if(allowed.contains("smelt:collect")) prereqs.add("smelt:collect");
@@ -838,8 +841,6 @@ final class PlayerMemoryBridge {
                 connectedPlanted,PastureRules.FARM_SOFT_TARGET_CROPS,0,foodLvl,book.totalDeaths,day(c),List.of(),"",List.of(),"farm:till",true);
         } else if(ranchActive && ranchStage<3) {
             var prereqs=new ArrayList<String>();
-            boolean hasPenBlueprint=activeMindset!=null && activeMindset.activeBuild!=null &&
-                PastureRules.isRanchProjectText(activeMindset.activeBuild.name);
             if(verifiedPen==null) {
                 if(hasPenBlueprint && allowed.contains("build:work")) prereqs.add("build:work");
                 else if(!hasPenBlueprint && allowed.contains("ponder")) prereqs.add("ponder");

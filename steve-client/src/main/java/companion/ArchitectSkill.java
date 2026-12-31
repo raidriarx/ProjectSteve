@@ -118,6 +118,30 @@ final class ArchitectSkill implements Skill {
         return Status.RUNNING;
     }
 
+    private Status failBuildWithObstacle(SkillContext ctx,Mindset.BuildBlueprint bp,String reason) {
+        if(actionsDone>0) {
+            bp.clearObstacle();
+            if(ctx.mindset!=null) ctx.mindset.save();
+            return Status.SUCCEEDED;
+        }
+        if(bp.recordObstacle(reason)) {
+            System.out.println("ARCHITECT invalidated '"+bp.name+"' after "+bp.obstacleStreak+" consecutive '"+reason+"' failures (releasing build lock)");
+            Journal.say("Architect","Scrapped stalled plan '"+bp.name+"' after repeated "+reason.replace('_',' ')+" obstacles.");
+            if(ctx.mindset!=null) {
+                ctx.mindset.activeBuild=null;
+                if(ctx.mindset.motivation!=null && ctx.mindset.motivation.activeAspiration!=null &&
+                   "build_complete".equals(ctx.mindset.motivation.activeAspiration.metricId) &&
+                   ctx.mindset.motivation.activeAspiration.highestObserved<=0) {
+                    ctx.mindset.motivation.activeAspiration=null;
+                }
+                ctx.mindset.save();
+            }
+        } else if(ctx.mindset!=null) {
+            ctx.mindset.save();
+        }
+        return Status.FAILED;
+    }
+
     private Status tickWork(SkillContext ctx) {
         if(ctx.mindset==null || ctx.mindset.activeBuild==null) return Status.SUCCEEDED;
         var bp=ctx.mindset.activeBuild;
@@ -129,16 +153,17 @@ final class ArchitectSkill implements Skill {
         if(p.getBlockPos().getSquaredDistance(center)>22*22) {
             if(!ctx.nav.active()) {
                 if(++replans>4 || !ctx.nav.plan(w,p.getBlockPos(),q->q.getSquaredDistance(center)<=100,center,3500,80))
-                    return Status.FAILED;
+                    return failBuildWithObstacle(ctx,bp,"unreachable_site");
             }
             ctx.label("Heading to "+bp.name+"  |  "+ctx.nav.remaining()+" steps");
-            if(ctx.nav.follow(ctx.c,true)==Walk.Navigator.StepResult.STUCK && ++replans>4) return Status.FAILED;
+            if(ctx.nav.follow(ctx.c,true)==Walk.Navigator.StepResult.STUCK && ++replans>4)
+                return failBuildWithObstacle(ctx,bp,"unreachable_site");
             return Status.RUNNING;
         }
 
         if(currentCell==null && siteState(w,bp,bp.anchorX,bp.anchorY,bp.anchorZ,false)!=SiteState.READY)
-            return Status.FAILED;
-        if(actionsDone>=maxActions) return Status.SUCCEEDED;
+            return failBuildWithObstacle(ctx,bp,"unsuitable_site");
+        if(actionsDone>=maxActions) { bp.clearObstacle(); ctx.mindset.save(); return Status.SUCCEEDED; }
 
         if(currentCell==null) {
             var next=pickNextStep(ctx,bp,passSkipped);
@@ -156,14 +181,14 @@ final class ArchitectSkill implements Skill {
                     if(!ProjectProgress.canConfirm(report.done(),report.total(),bp.isHome,habitable)) {
                         Journal.say("Architect","Unfinished "+bp.name+" ("+report.done()+"/"+report.total()+
                             (report.remaining()>0?"). Some blocks still need placement.":"). Recheck shelter walls and roof."));
-                        return Status.FAILED;
+                        return failBuildWithObstacle(ctx,bp,"incomplete_integrity");
                     }
                     if(ctx.playerMemory!=null) ctx.playerMemory.onBuild(ctx.c,bp.name,interior,
                         report.done(),report.total(),bp.isHome,habitable);
                     completeBuild(ctx,bp);
                     return Status.SUCCEEDED;
                 }
-                return actionsDone>0?Status.SUCCEEDED:Status.FAILED;
+                return failBuildWithObstacle(ctx,bp,"no_actionable_cells");
             }
             currentCell=next.pos;
             currentIsClear=next.clear;
@@ -178,6 +203,7 @@ final class ArchitectSkill implements Skill {
         if(currentIsClear) {
             if(st.isAir() || st.isReplaceable()) {
                 actionsDone++;
+                bp.clearObstacle();
                 currentCell=null;
                 return Status.RUNNING;
             }
@@ -185,6 +211,7 @@ final class ArchitectSkill implements Skill {
             if(matchesDesiredBlock(st,currentItem)) {
                 registerPlacedLandmark(ctx,currentCell,st);
                 actionsDone++;
+                bp.clearObstacle();
                 currentCell=null;
                 return Status.RUNNING;
             }
@@ -218,7 +245,7 @@ final class ArchitectSkill implements Skill {
                     ctx.nav.clear();
                     passSkipped.add(currentCell);
                     currentCell=null;
-                    if(++replans>5 && actionsDone==0) return Status.FAILED;
+                    if(++replans>5 && actionsDone==0) return failBuildWithObstacle(ctx,bp,"unreachable_cells");
                     return Status.RUNNING;
                 }
             }
@@ -228,7 +255,7 @@ final class ArchitectSkill implements Skill {
                 ctx.nav.clear();
                 passSkipped.add(currentCell);
                 currentCell=null;
-                if(++replans>5 && actionsDone==0) return Status.FAILED;
+                if(++replans>5 && actionsDone==0) return failBuildWithObstacle(ctx,bp,"unreachable_cells");
             }
             return Status.RUNNING;
         }
@@ -286,7 +313,7 @@ final class ArchitectSkill implements Skill {
         Item heldItem=findInventoryBlockItem(ctx,currentItem);
         if(heldItem==null || !ctx.select(heldItem)) {
             currentCell=null;
-            return actionsDone>0?Status.SUCCEEDED:Status.FAILED;
+            return failBuildWithObstacle(ctx,bp,"missing_materials");
         }
 
         var report=analyzeBuild(ctx,bp);
@@ -501,11 +528,24 @@ final class ArchitectSkill implements Skill {
                 }
             }
         }
-        // Subtract what Steve already carries from missingMaterials so he sees exact remaining materials to gather/craft!
+        // Subtract what Steve already carries from missingMaterials and reconcile wood families with real carried wood!
         int logsInBag=0;
-        for(var s:ctx.c.player.getInventory().main) if(s.isIn(ItemTags.LOGS)) logsInBag+=s.getCount();
+        var woodWeights=new LinkedHashMap<String,Integer>();
+        for(var s:ctx.c.player.getInventory().main) {
+            if(s.isEmpty()) continue;
+            if(s.isIn(ItemTags.LOGS)) {
+                logsInBag+=s.getCount();
+                String wf=Mindset.BuildBlueprint.woodFamilyPrefix(Registries.ITEM.getId(s.getItem()).getPath());
+                if(!wf.isEmpty()) woodWeights.merge(wf,s.getCount()*4,Integer::sum);
+            } else if(s.isIn(ItemTags.PLANKS)) {
+                String wf=Mindset.BuildBlueprint.woodFamilyPrefix(Registries.ITEM.getId(s.getItem()).getPath());
+                if(!wf.isEmpty()) woodWeights.merge(wf,s.getCount(),Integer::sum);
+            }
+        }
+        String dominantWood=woodWeights.entrySet().stream()
+            .max(Map.Entry.comparingByValue()).map(Map.Entry::getKey).orElse("");
         var missing=new LinkedHashMap<String,Integer>();
-        boolean needsPlanks=false;
+        boolean needsWoodCraft=false;
         var stock=new LinkedHashMap<Item,Integer>();
         for(var stack:ctx.c.player.getInventory().main)
             if(!stack.isEmpty() && stack.getItem() instanceof BlockItem)
@@ -514,10 +554,19 @@ final class ArchitectSkill implements Skill {
         for(var e:deficits.entrySet()) {
             var item=e.getKey();
             var id=Registries.ITEM.getId(item);
-            missing.put(id.getNamespace().equals("minecraft")?id.getPath():id.toString(),e.getValue());
-            if(new ItemStack(item).isIn(ItemTags.PLANKS)) needsPlanks=true;
+            String key=id.getNamespace().equals("minecraft")?id.getPath():id.toString();
+            String reqWood=Mindset.BuildBlueprint.woodFamilyPrefix(id.getPath());
+            if(!reqWood.isEmpty() && !dominantWood.isEmpty() && woodWeights.getOrDefault(reqWood,0)==0) {
+                String reconciled=Mindset.BuildBlueprint.reconcileWoodBlockId(key,dominantWood);
+                var recId=net.minecraft.util.Identifier.tryParse(reconciled.contains(":")?reconciled:"minecraft:"+reconciled);
+                if(recId!=null && Registries.ITEM.containsId(recId)) key=reconciled;
+            }
+            missing.merge(key,e.getValue(),Integer::sum);
+            var stItem=new ItemStack(item);
+            if(stItem.isIn(ItemTags.PLANKS) || stItem.isIn(ItemTags.FENCES) || stItem.isIn(ItemTags.FENCE_GATES))
+                needsWoodCraft=true;
         }
-        String craftNote=(needsPlanks && logsInBag>0)?(logsInBag+" logs in bag = "+(logsInBag*4)+" planks (craft planks in-place!)"):"";
+        String craftNote=(needsWoodCraft && logsInBag>0)?(logsInBag+" "+dominantWood+" logs in bag = "+(logsInBag*4)+" planks (craft matching planks/fences in-place!)"):"";
         return new BuildReport(done,total,Math.max(0,total-done),canAct,missing,craftNote);
     }
 
