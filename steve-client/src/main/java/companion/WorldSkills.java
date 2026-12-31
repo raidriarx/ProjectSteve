@@ -693,7 +693,7 @@ final class WorldSkills {
                     heading=heading.rotateYClockwise();
                     if(++replans>12) {
                         String reason=fluid?"fluid_hazard":(protectedBlock?"protected_station":"unbreakable");
-                        if(protectedBlock && stepsDone==0) {
+                        if(protectedBlock && stepsDone<=2 && (startY-pos.getY())<4) {
                             // Reject this protected start spot and relocate to a clean dry approach outside base footprint before failing!
                             ctx.reject(pos);
                             if("descend".equals(mode) && !ctx.isTrulyUnderground() && !relocatedFromProtected) {

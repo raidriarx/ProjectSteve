@@ -569,6 +569,13 @@ final class PlayerMemoryBridge {
         }
         var goal=index.nearestUpgrade(tier,bag,dominated,allowed);
         var tierGoal=index.nearestTierUpgrade(tier,bag,dominated,allowed);
+        var armorGoal=(tier>=3 && advisor.situation().armor()<8)?index.nearestMineableArmorUpgrade(bag,dominated,allowed):null;
+        // When already at iron pick tier (tier>=3) but dangerously under-armored (armor<8), prioritize attainable
+        // mineable iron/Paladin armor ahead of rare diamond_pickaxe or unreachable non-mining robes!
+        if(armorGoal!=null && (goal==null || goal.missing()>0)) {
+            boolean goalReadyNow=goal!=null && goal.missing()==0;
+            if(!goalReadyNow) goal=armorGoal;
+        }
         // Prevent an unreachable non-mining side-grade (e.g. leather_boots with no cow nearby or failed cow hunt)
         // from permanently displacing core harvest-tier progression (iron_pickaxe -> torches + dry mine:descend)!
         if(goal!=null && !index.requiresMining(goal.deficits()) && goal.missing()>0 && tierGoal!=null &&
@@ -581,10 +588,10 @@ final class PlayerMemoryBridge {
                 a.equals("mine:vein") || a.startsWith("gather:") && a.endsWith("_ore") || a.equals("craft:torch") ||
                 a.equals("gather:coal_ore") || a.startsWith("smelt:"));
             if((matchingProducers.isEmpty() || producerFailed) && miningReady) {
-                goal=tierGoal;
+                goal=armorGoal!=null?armorGoal:tierGoal;
             }
-        } else if(goal==null && tierGoal!=null && index.requiresMining(tierGoal.deficits())) {
-            goal=tierGoal;
+        } else if(goal==null && (armorGoal!=null || (tierGoal!=null && index.requiresMining(tierGoal.deficits())))) {
+            goal=armorGoal!=null?armorGoal:tierGoal;
         }
         String readyMeal=index.readyCraftableMeal(bag);
         lastReadyMealAction=readyMeal!=null?"craft:"+readyMeal:"";
@@ -881,13 +888,16 @@ final class PlayerMemoryBridge {
                 book.progress.activeObjective.failedApproaches.contains("mine_ore");
             if(nextDep!=null && !skipStaleOre && !prereqs.contains(nextDep)) prereqs.add(nextDep);
             if(needsMining) {
-                // Replace a nearly-broken pickaxe BEFORE starting a deep shaft so it never breaks at Y=55!
+                // Replace a nearly-broken pickaxe BEFORE starting a deep shaft only if NO healthy tier-2+ pickaxe is carried!
                 int pickDur=bestPick.map(st->st.isDamageable()?st.getMaxDamage()-st.getDamage():Integer.MAX_VALUE).orElse(0);
-                if(prereqs.isEmpty() && pickDur<40 && missing>0) {
+                int effectivePickDur=Math.max(pickDur,bestTier2Dur);
+                boolean canCraftPickAtTable=bag.getOrDefault("stick",0)>=2 &&
+                    (bag.getOrDefault("cobblestone",0)>=3 || bag.getOrDefault("cobbled_deepslate",0)>=3 || bag.getOrDefault("iron_ingot",0)>=3);
+                if(prereqs.isEmpty() && effectivePickDur<40 && missing>0) {
                     String wornId=bestPick.map(st->id(st.getItem())).orElse("stone_pickaxe");
                     if(allowed.contains("craft:"+wornId)) prereqs.add("craft:"+wornId);
                     else if(allowed.contains("craft:stone_pickaxe")) prereqs.add("craft:stone_pickaxe");
-                    else if(allowed.contains("place:crafting_table")) prereqs.add("place:crafting_table");
+                    else if(canCraftPickAtTable && allowed.contains("place:crafting_table")) prereqs.add("place:crafting_table");
                 }
                 // Only add underground torch prep & deep mining when the missing ingredient actually comes from mining/ores!
                 int torches=bag.getOrDefault("torch",0);

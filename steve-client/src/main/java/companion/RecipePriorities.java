@@ -159,6 +159,30 @@ final class RecipePriorities {
         }
         return best;
     }
+
+    /**
+     * Picks the most attainable mineable armor upgrade (iron/copper/modded metal armor before diamond/netherite when under-armored).
+     * Never hard-codes item names: uses live RecipeManager armor recipes, smelting inputs, and current bag stock!
+     */
+    Need nearestMineableArmorUpgrade(Map<String,Integer> bag,Set<String> dominated,List<String> available) {
+        Need best=null;
+        int score=Integer.MIN_VALUE;
+        for(var recipe:gear) {
+            if(recipe.armor<=0 || dominated.contains(recipe.output)) continue;
+            var n=estimate(recipe,bag);
+            boolean now=available.contains("craft:"+n.output);
+            boolean smeltableMetal=n.deficits.keySet().stream().anyMatch(id->!smeltInputs.getOrDefault(id,List.of()).isEmpty());
+            boolean needsDiamondOrNetherite=n.deficits.keySet().stream().anyMatch(id->id.contains("diamond") || id.contains("netherite"));
+            if(!now && !requiresMining(n.deficits)) continue;
+            // Prioritize common ore/ingot armor (iron/paladin/copper) ahead of rare diamond/netherite when missing inputs!
+            int tierPenalty=(!now && needsDiamondOrNetherite)?-120:0;
+            boolean smeltNow=n.deficits.keySet().stream().anyMatch(id->canSmelt(id,available)!=null);
+            int value=(now?1000:0)+(smeltNow?50:0)+(smeltableMetal?30:0)+tierPenalty
+                +10*n.held/Math.max(1,recipe.slots.size())-n.missing*12+Math.min(8,n.armor)*2;
+            if(value>score) { score=value; best=n; }
+        }
+        return best;
+    }
     record BedRoute(String result,int woolHeld,int woolRequired,int missingOther) {}
     BedRoute bed(Map<String,Integer> bag) {
         BedRoute best=null;

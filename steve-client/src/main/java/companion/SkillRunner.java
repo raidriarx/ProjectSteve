@@ -218,7 +218,10 @@ final class SkillRunner {
                 if(!inOpenWater && (trulyUnderground || !nightOrSunset) && pickTier>=2 &&
                    ctx.count(Items.TORCH)>=8 && !isCoolingDown("mine:cave") && CaveSkill.available(ctx))
                     choices.add("mine:cave");
-                if(!inOpenWater && p!=null && p.getBlockY()>-54 && (pickTier>=2 || ctx.count(Items.COBBLESTONE)<3)) choices.add("mine:descend");
+                if(!inOpenWater && p!=null && p.getBlockY()>-54 && (pickTier>=2 || ctx.count(Items.COBBLESTONE)<3) &&
+                   (trulyUnderground || WorldSkills.MineSkill.isDryInlandStart(ctx,p.getBlockPos(),7) ||
+                    WorldSkills.MineSkill.findDryMineSpot(ctx,p.getBlockPos(),7)!=null))
+                    choices.add("mine:descend");
                 if(trulyUnderground && pickTier>=2) choices.add("mine:branch");
             }
             if(trulyUnderground && !(p!=null && w!=null && p.isTouchingWater() && w.isSkyVisible(p.getBlockPos())) && !isCoolingDown("mine:surface"))

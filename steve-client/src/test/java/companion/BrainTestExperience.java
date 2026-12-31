@@ -1679,6 +1679,27 @@ final class BrainTestExperience {
             assert !String.valueOf(wornRep.get("mining")).startsWith("Before a deep trip")
                 : "Must not deadlock with 'Before a deep trip: replace worn pick' when stone backup >=48 dur and 0 iron held: "+wornRep;
 
+            // 37. Codex 09:48 Armor-before-diamonds & secure low-armor night travel:
+            // At tier 3 + armor 1, nearestMineableArmorUpgrade picks iron/paladin armor ahead of diamond armor/pickaxe,
+            // and low-armor night travel (>90m from bed) prefers immediate shelter over risky long dark sprints!
+            var armorIdx=new RecipePriorities();
+            armorIdx.smeltInputs.put("iron_ingot",List.of("raw_iron"));
+            armorIdx.add(new RecipePriorities.Recipe("iron_boots",List.of(
+                List.of("iron_ingot"),List.of("iron_ingot"),List.of("iron_ingot"),List.of("iron_ingot")),0,2,true));
+            armorIdx.add(new RecipePriorities.Recipe("diamond_chestplate",List.of(
+                List.of("diamond"),List.of("diamond"),List.of("diamond"),List.of("diamond"),
+                List.of("diamond"),List.of("diamond"),List.of("diamond"),List.of("diamond")),0,8,true));
+            var armNeed=armorIdx.nearestMineableArmorUpgrade(Map.of("iron_ingot",1),Set.of(),List.of("mine:descend"));
+            assert armNeed!=null && "iron_boots".equals(armNeed.output())
+                : "Under-armored player must target mineable iron armor ahead of diamond armor: "+armNeed;
+            var nightLowArmorAvail=new ArrayList<>(List.of("move:bed","shelter","move:explore"));
+            var nightLowArmorSit=new ProjectAdvisor.Situation(new ExperienceBook.Point("minecraft:overworld",-539,64,2435),25,20,18,4,3,1,true,true,10,0,false,false);
+            var nightLowArmorAdv=new ProjectAdvisor(new ExperienceBook(),nightLowArmorSit,nightLowArmorAvail);
+            nightLowArmorAdv.duskSafety(true,"-614, 58, 2436",140);
+            nightLowArmorAdv.plan("rxdr",false);
+            assert nightLowArmorAvail.getFirst().equals("shelter")
+                : "Low-armor (<4) player 140m from bed at night must prefer immediate shelter over risky dark sprint: "+nightLowArmorAvail;
+
             System.out.println("Closed-loop objective, respawn guard, and strategy-switch tests passed");
         } finally {
             Files.deleteIfExists(file);
