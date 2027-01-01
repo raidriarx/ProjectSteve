@@ -66,7 +66,36 @@ final class SkillContext {
         if(gained>0) Journal.say("Smelted","Collected "+gained+"x "+name+" from furnace.");
         return gained>0;
     }
-    int furnaceReadyTick;
+    int nextGalleryNotice;
+    private final FurnaceBatches batches=new FurnaceBatches();
+    private String batchKey(BlockPos pos) {return stationKey("batch")+"."+pos.toShortString();}
+    int furnaceReadyTick() {return furnace==null?0:batches.ready(b.memory,batchKey(furnace));}
+    void deferBatch(BlockPos pos) {
+        if(pos!=null) batches.defer(b.memory,batchKey(pos),ticks+600);
+    }
+    private void observedBatch(int deadline) {
+        if(furnace!=null) batches.observed(b.memory,batchKey(furnace),deadline);
+    }
+    void recallBatch() {
+        if(c.world==null || c.player==null) return;
+        BlockPos best=null;
+        var candidates=new LinkedHashSet<>(placedStations(stationKey("furnace")));
+        for(String raw:FurnaceBatches.pendingPositions(b.memory,stationKey("batch"))) {
+            var pos=parsePos(raw);
+            if(pos!=null) candidates.add(pos);
+        }
+        for(var pos:candidates) {
+            int due=batches.ready(b.memory,batchKey(pos));
+            if(due<=0 || due>ticks || !isLocallyAccessible(pos,64) || !c.world.isChunkLoaded(pos)) continue;
+            if(!c.world.getBlockState(pos).isOf(Blocks.FURNACE)) {
+                batches.observed(b.memory,batchKey(pos),0);
+                continue;
+            }
+            if(best==null || c.player.getBlockPos().getSquaredDistance(pos)<c.player.getBlockPos().getSquaredDistance(best))
+                best=pos;
+        }
+        if(best!=null) furnace=best;
+    }
 
     String pendingChestMode="";
     boolean chestDone;
@@ -157,10 +186,18 @@ final class SkillContext {
         if(pos==null) return;
         if(unreachableUntil.size()>64) unreachableUntil.clear();
         unreachableUntil.put(pos,ticks+durationTicks);
+        if(c.world!=null && pos.equals(furnace))
+            FurnaceBatches.failedRoute(b.memory,routeKey(pos),c.world.getTime());
+    }
+
+    private String routeKey(BlockPos pos) {return stationKey("furnaceRoute")+"."+pos.toShortString();}
+    private boolean failedFurnace(String kind,BlockPos pos) {
+        return "furnace".equals(kind) && FurnaceBatches.seekAlternative(b.memory,routeKey(pos),c.world.getTime());
     }
 
     boolean isStationUnreachable(BlockPos pos) {
         if(pos==null) return false;
+        if(c.world!=null && c.world.getTime()<FurnaceBatches.retryAt(b.memory,routeKey(pos))) return true;
         Integer until=unreachableUntil.get(pos);
         if(until==null) return false;
         if(ticks>=until) { unreachableUntil.remove(pos); return false; }
@@ -252,13 +289,20 @@ final class SkillContext {
         // Ignore legacy stations perched on tree canopies (leaves) so Alden stays on real ground!
         if(c.world.isChunkLoaded(station) && c.world.getBlockState(station.down()).isIn(BlockTags.LEAVES)) return false;
         // A station 6+ blocks vertically above/below while underground is not locally reachable without climbing!
-        if(!c.world.isSkyVisible(p) && Math.abs(station.getY()-p.getY())>5) return false;
+        if(!c.world.isSkyVisible(p) && Math.abs(station.getY()-p.getY())>5) {
+            // A batch one floor down may be accessible by stairs. Require a real route at interaction time.
+            if(Math.abs(station.getY()-p.getY())>12 || batches.ready(b.memory,batchKey(station))<=0) return false;
+        }
         return true;
     }
 
     boolean hasLocalWorkbench() { return hasWorkbenchWithin(64); }
     boolean hasWorkbenchWithin(int radius) {
         loadLandmarks();
+        // A table in hand reach wins over an older station remembered across the wall.
+        if(table!=null && isLocallyAccessible(table,radius) && c.world.isChunkLoaded(table) &&
+           c.world.getBlockState(table).isOf(Blocks.CRAFTING_TABLE) &&
+           visibleBlockHitFrom(c.player.getEyePos(),table,3.8)!=null) return true;
         if(playerMemory!=null) {
             var known=playerMemory.workbench(this,radius);
             if(known!=null) {table=known;return true;}
@@ -300,8 +344,8 @@ final class SkillContext {
         persistStations(key,positions);
         b.memory.setProperty(kind,pos.toShortString());
         if("furnace".equals(kind)) {
-            if(!pos.equals(furnace)) furnaceReadyTick=0;
             furnace=pos;
+            b.memory.remove(routeKey(pos));
         } else chest=pos;
     }
     private BlockPos priorStation(String kind,int radius) {
@@ -341,7 +385,7 @@ final class SkillContext {
             case "bed" -> bed;
             default -> null;
         };
-        if(primary!=null && pos.getSquaredDistance(primary)<=r2) {
+        if(primary!=null && !failedFurnace(kind,primary) && pos.getSquaredDistance(primary)<=r2) {
             boolean matches=!c.world.isChunkLoaded(primary) || switch(kind) {
                 case "table" -> c.world.getBlockState(primary).isOf(Blocks.CRAFTING_TABLE);
                 case "furnace" -> c.world.getBlockState(primary).isOf(Blocks.FURNACE);
@@ -353,14 +397,15 @@ final class SkillContext {
         }
         if(playerMemory!=null) {
             var mem=playerMemory.rememberedStation(c,kind);
-            if(mem!=null && pos.getSquaredDistance(mem)<=r2) return true;
+            if(mem!=null && !failedFurnace(kind,mem) && pos.getSquaredDistance(mem)<=r2) return true;
         }
         if("furnace".equals(kind) || "chest".equals(kind)) {
-            var dim=c.world.getRegistryKey().getValue().toString();
-            var list=stationCache.get(dim+"|"+kind);
+            var list=placedStations(stationKey(kind));
             if(list!=null) {
                 for(var cand:list) {
-                    if(cand!=null && pos.getSquaredDistance(cand)<=r2) return true;
+                    if(cand==null || failedFurnace(kind,cand) || pos.getSquaredDistance(cand)>r2 || !c.world.isChunkLoaded(cand)) continue;
+                    var state=c.world.getBlockState(cand);
+                    if("furnace".equals(kind)?state.isOf(Blocks.FURNACE):isStorageBlock(state)) return true;
                 }
             }
         }
@@ -380,8 +425,9 @@ final class SkillContext {
         if(isLocallyAccessible(furnace,radius)) {
             if(!c.world.isChunkLoaded(furnace) || c.world.getBlockState(furnace).isOf(Blocks.FURNACE)) return true;
         }
-        // Never redirect an outstanding batch to a different furnace.
-        if(furnaceReadyTick>0) return false;
+        // A short-range proximity query must not redirect an active batch.
+        if(furnaceReadyTick()>0 && isLocallyAccessible(furnace,64) && c.world.isChunkLoaded(furnace) &&
+           c.world.getBlockState(furnace).isOf(Blocks.FURNACE)) return false;
         var alternative=priorStation("furnace",radius);
         if(alternative==null) return false;
         furnace=alternative;
@@ -661,8 +707,24 @@ final class SkillContext {
     }
 
     /** True when Steve already holds abundant reserves of a common bulk resource (fuel coal/torches, stone, or logs). */
+    private int oreBagTick=Integer.MIN_VALUE, oreFreeSlots;
+    private final Map<String,Integer> oreBag=new HashMap<>();
+
     boolean isResourceSaturated(String label) {
         if("coal_ore".equals(label)) return count(Items.COAL)+count(Items.CHARCOAL)>=48 || count(Items.TORCH)>=24;
+        if(label!=null && label.endsWith("_ore")) {
+            // Shared by the many candidate blocks in a scan.
+            if(oreBagTick!=ticks) {
+                oreBagTick=ticks;
+                oreBag.clear();
+                oreFreeSlots=0;
+                for(var stack:c.player.getInventory().main) {
+                    if(stack.isEmpty()) oreFreeSlots++;
+                    else oreBag.merge(Registries.ITEM.getId(stack.getItem()).getPath(),stack.getCount(),Integer::sum);
+                }
+            }
+            return ProjectProgress.oreReserveMet(label,oreBag,oreFreeSlots);
+        }
         if("stone".equals(label)) return count(Items.COBBLESTONE)+count(Items.COBBLED_DEEPSLATE)>=64;
         if("logs".equals(label)) {
             int logs=countTag(ItemTags.LOGS), planks=countTag(ItemTags.PLANKS);
@@ -842,6 +904,18 @@ final class SkillContext {
                 item==Items.ANDESITE || item==Items.TUFF || item==Items.NETHERRACK || item==Items.SANDSTONE;
             if(bulkTerrain && inv.count(item)>=128) { dropSlot=i; break; }
         }
+        // Never sacrifice an edible crop, rare seed variant or named stack to free an output slot.
+        if(dropSlot<0 && freeInventorySlots()<=1) {
+            for(int i=9;i<=44;i++) {
+                var s=h.getSlot(i).getStack();
+                if(!s.isOf(Items.WHEAT_SEEDS) || s.contains(DataComponentTypes.CUSTOM_NAME) ||
+                    s.contains(DataComponentTypes.FOOD)) continue;
+                if(RecipePriorities.excessSeedStack(freeInventorySlots(),inv.count(s.getItem()),s.getCount(),s.getMaxCount())) {
+                    dropSlot=i;
+                    break;
+                }
+            }
+        }
         // 2. When <=1 free slot, drop junk clutter or obsolete lower-tier tools (e.g. wooden_hoe when carrying stone_hoe)!
         if(dropSlot<0 && freeInventorySlots()<=1) {
             boolean hasBetterPick=bestPickaxeTier()>=2;
@@ -878,6 +952,21 @@ final class SkillContext {
                 if((item==Items.DIRT || item==Items.SAND || item==Items.COBBLESTONE) && inv.count(item)-s.getCount()>=32) {
                     dropSlot=i; break;
                 }
+            }
+        }
+        // Mixed terrain stacks serve the same emergency bridging role. Under pressure
+        // release the smallest spare dirt stack first, preserving tools and stone for crafting.
+        if(dropSlot<0 && freeInventorySlots()==0) {
+            int reserve=inv.count(Items.COBBLESTONE)+inv.count(Items.COBBLED_DEEPSLATE)+
+                inv.count(Items.DIRT)+inv.count(Items.COARSE_DIRT);
+            int smallest=Integer.MAX_VALUE;
+            for(int i=9;i<=44;i++) {
+                var stack=h.getSlot(i).getStack();
+                if(!(stack.isOf(Items.DIRT) || stack.isOf(Items.COARSE_DIRT)) ||
+                    stack.contains(DataComponentTypes.CUSTOM_NAME) || stack.getCount()>=smallest ||
+                    reserve-stack.getCount()<32 || ArchitectSkill.projectMaterial(this,stack.getItem(),null)) continue;
+                smallest=stack.getCount();
+                dropSlot=i;
             }
         }
         if(dropSlot>=9) {
@@ -972,13 +1061,17 @@ final class SkillContext {
                 break;
             }
         }
-        float curScore=toolScoreFor(curStack,state,hasLowerSuitable);
+        // Armor cannot replace a broken harvest-tier tool. Save scarce metal when a
+        // cheaper suitable pick is available and there is no urgent need for speed.
+        boolean conserve=hasLowerSuitable && state.isIn(BlockTags.BASE_STONE_OVERWORLD) &&
+            c.player.getHealth()>=15 && inv.count(Items.IRON_INGOT)<6;
+        float curScore=toolScoreFor(curStack,state,hasLowerSuitable,conserve);
         int bestSlot=curScore>1.0f?curSlot:-1;
         float bestSpeed=curScore;
         for(int i=0;i<36;i++) {
             var stack=inv.getStack(i);
             if(stack.isEmpty()) continue;
-            float speed=toolScoreFor(stack,state,hasLowerSuitable);
+            float speed=toolScoreFor(stack,state,hasLowerSuitable,conserve);
             if(speed>bestSpeed+0.01f) { bestSpeed=speed; bestSlot=i; }
         }
         if(bestSlot<0) return false;
@@ -992,14 +1085,15 @@ final class SkillContext {
         return false;
     }
 
-    private static float toolScoreFor(ItemStack stack,BlockState state,boolean hasLowerSuitable) {
+    private static float toolScoreFor(ItemStack stack,BlockState state,boolean hasLowerSuitable,boolean conserve) {
         if(stack.isEmpty()) return 1.0f;
         float speed=stack.getMiningSpeedMultiplier(state);
         if(stack.isSuitableFor(state)) speed+=10.0f;
-        // Preserve the last <=12 uses of an iron/diamond+ pickaxe for high-tier ores when a stone pickaxe also mines this block!
+        // Preserve enough durability for a deep trip, including the ore vein itself.
+        // Use the cheaper tool only on blocks it can successfully harvest.
         if(hasLowerSuitable && stack.getItem() instanceof net.minecraft.item.PickaxeItem &&
            RecipeEngine.harvestTier(stack)>=3 && stack.isDamageable() &&
-           (stack.getMaxDamage()-stack.getDamage())<=12) {
+           (conserve || (stack.getMaxDamage()-stack.getDamage())<=80)) {
             speed-=5.0f;
         }
         return speed;
@@ -1055,20 +1149,21 @@ final class SkillContext {
     void handleFurnaceScreen() {
         if(!(c.player.currentScreenHandler instanceof FurnaceScreenHandler h)) return;
         furnaceTicks++;
+        if(furnaceTicks==1 && furnace!=null) b.memory.remove(routeKey(furnace));
         if(furnaceTicks==1) { matchedBatch=false; expectedOutput=null; }
         if(furnaceTicks==8 && !h.getSlot(2).getStack().isEmpty()) {
             boolean gained=takeOutput(h);
             if("collect".equals(pendingSmeltTarget) || !h.getSlot(2).getStack().isEmpty()) {
                 smeltDone="collect".equals(pendingSmeltTarget) && gained;
                 smeltFailed=!smeltDone;
-                furnaceReadyTick=h.getSlot(0).getStack().isEmpty() && h.getSlot(2).getStack().isEmpty()?0:ticks+180;
+                observedBatch(h.getSlot(0).getStack().isEmpty() && h.getSlot(2).getStack().isEmpty()?0:ticks+180);
                 c.player.closeHandledScreen();
                 return;
             }
         }
         if("collect".equals(pendingSmeltTarget)) {
             if(furnaceTicks>=20) {
-                furnaceReadyTick=h.isBurning() && !h.getSlot(0).getStack().isEmpty()?ticks+180:0;
+                observedBatch(h.isBurning() && !h.getSlot(0).getStack().isEmpty()?ticks+180:0);
                 smeltFailed=true;
                 c.player.closeHandledScreen();
             }
@@ -1097,7 +1192,7 @@ final class SkillContext {
             }
             if(!matchedBatch || expectedOutput==null) {
                 System.out.println("SMELT screen fail target="+pendingSmeltTarget+" reason=no_match slot0="+(input.isEmpty()?"empty":input.getItem()));
-                furnaceReadyTick=h.isBurning() && !input.isEmpty()?ticks+180:0;
+                observedBatch(h.isBurning() && !input.isEmpty()?ticks+180:0);
                 smeltFailed=true;
                 c.player.closeHandledScreen();
                 return;
@@ -1124,7 +1219,7 @@ final class SkillContext {
         // A long batch is only queued. A separate collection must prove output in inventory.
         var input=h.getSlot(0).getStack();
         if(furnaceTicks==36 && h.isBurning() && input.getCount()>2 && matchedBatch && matchesPendingSmelt(input)) {
-            furnaceReadyTick=ticks+Math.min(400,input.getCount()*180);
+            observedBatch(ticks+Math.min(400,input.getCount()*180));
             smeltDone=true;
             System.out.println("SMELT screen queued target="+pendingSmeltTarget+" count="+input.getCount());
             Journal.say("Smelting","Queued "+input.getCount()+"x "+input.getName().getString()+".");
@@ -1135,13 +1230,13 @@ final class SkillContext {
             boolean correct=matchedBatch && h.getSlot(2).getStack().isOf(expectedOutput);
             smeltDone=correct && takeOutput(h);
             smeltFailed=!smeltDone;
-            furnaceReadyTick=input.isEmpty() && h.getSlot(2).getStack().isEmpty()?0:ticks+200;
+            observedBatch(input.isEmpty() && h.getSlot(2).getStack().isEmpty()?0:ticks+200);
             c.player.closeHandledScreen();
             return;
         }
         if(furnaceTicks>=260) {
             System.out.println("SMELT screen fail target="+pendingSmeltTarget+" reason=timeout burning="+h.isBurning()+" slot0="+(input.isEmpty()?"empty":input.getCount()+"x"+input.getItem()));
-            furnaceReadyTick=h.isBurning() && !input.isEmpty()?ticks+180:0;
+            observedBatch(h.isBurning() && !input.isEmpty()?ticks+180:0);
             smeltFailed=true;
             c.player.closeHandledScreen();
         }
@@ -1183,15 +1278,57 @@ final class SkillContext {
         return best;
     }
 
-    boolean hasWithdrawableInChest() {
-        if(chest==null || !chestCache.containsKey(chest) || freeInventorySlots()<=2) return false;
+    // A full chest or an all-essential loadout cannot be fixed by opening the same GUI again.
+    private record TransferKey(String dimension,BlockPos at,String mode) {}
+    private record NoTransfer(int until,int bag,Map<String,Integer> stock) {}
+    private final Map<TransferKey,NoTransfer> blockedTransfers=new HashMap<>();
+    private TransferKey transferKey(String mode) {
+        return new TransferKey(c.world.getRegistryKey().getValue().toString(),chest.toImmutable(),mode);
+    }
+    private int bagSignature() {
+        int hash=1;
+        for(var stack:c.player.getInventory().main)
+            hash=31*hash+31*stack.getItem().hashCode()+stack.getCount();
+        return hash;
+    }
+    boolean canTransfer(String mode) {
+        if(chest==null || c.player==null || c.world==null) return false;
+        var block=blockedTransfers.get(transferKey(mode));
+        return block==null || ticks>=block.until || block.bag!=bagSignature() ||
+            !java.util.Objects.equals(block.stock,chestCache.get(chest));
+    }
+    private void noTransfer() {
+        if(chest!=null) {
+            blockedTransfers.values().removeIf(b->ticks>=b.until);
+            blockedTransfers.put(transferKey(pendingChestMode),new NoTransfer(ticks+2400,bagSignature(),chestCache.get(chest)));
+        }
+        pendingChestMode="";
+    }
+
+    private java.util.Set<String> midBuildDeficits() {
+        if(mindset==null || mindset.activeBuild==null) return java.util.Set.of();
+        return ArchitectSkill.analyzeBuild(this,mindset.activeBuild).missingMaterials().keySet();
+    }
+
+    private boolean canRestock(Item item) {
+        if(item==null || item==Items.AIR) return false;
+        int carried=count(item);
+        return carried==0 || (item.getMaxCount()>1 && carried<item.getMaxCount() && freeInventorySlots()>=5);
+    }
+
+    boolean hasWithdrawableInChest(Map<String,Integer> missing) {
+        if(chest==null || freeInventorySlots()<=2) return false;
+        // A legacy empty snapshot may predate the deposit. Inspect an owned chest once
+        // when a project needs materials. An observed empty inventory then suppresses retries.
+        if(!chestCache.containsKey(chest)) return !missing.isEmpty();
         var snap=chestCache.get(chest);
         if(snap==null || snap.isEmpty()) return false;
         boolean needFood=Combat.countSafeFood(c.player)<6;
         boolean needTorches=count(Items.TORCH)<12;
         boolean needLogs=countTag(ItemTags.LOGS)<8;
         for(String path:snap.keySet()) {
-            if(isUpgradeMaterialPath(path) || path.endsWith("_wool")) return true;
+            if((isUpgradeMaterialPath(path) || path.endsWith("_wool")) && canRestock(RecipeEngine.resolveItem(c,path))) return true;
+            if(mindset!=null && mindset.activeBuild!=null && ArchitectSkill.projectMaterial(this,RecipeEngine.resolveItem(c,path),missing.keySet())) return true;
             if(needTorches && (path.equals("torch") || path.equals("coal") || path.equals("charcoal"))) return true;
             if(needLogs && path.endsWith("_log")) return true;
             if(needFood && (path.equals("bread") || path.startsWith("cooked_") || path.equals("apple") || path.equals("carrot") || path.equals("baked_potato"))) return true;
@@ -1205,19 +1342,24 @@ final class SkillContext {
         chestTicks++;
         int containerSlots=h.getRows()*9;
 
-        // Refresh cached inventory of this chest on open.
-        if(chestTicks==4 && chest!=null) {
+        // Read the visible container again after paced transfers, including the final
+        // settled frame. Never infer stock from requested clicks.
+        if(chest!=null && (chestTicks==4 || (chestTicks>=6 && chestTicks%3==0))) {
             var snap=new LinkedHashMap<String,Integer>();
             for(int i=0;i<containerSlots;i++) {
                 var s=h.getSlot(i).getStack();
                 if(!s.isEmpty()) snap.merge(Registries.ITEM.getId(s.getItem()).getPath(),s.getCount(),Integer::sum);
             }
-            chestCache.put(chest,snap);
+            if(!snap.equals(chestCache.get(chest))) {
+                chestCache.put(chest,Map.copyOf(snap));
+                if(playerMemory!=null) playerMemory.observedChest(this);
+            }
         }
 
         if(chestTicks<6 || chestTicks%3!=0) return;
 
         if("deposit".equals(pendingChestMode)) {
+            if(chestTicks>=65) { c.player.closeHandledScreen(); return; }
             int moved=0;
             for(int i=containerSlots;i<h.slots.size();i++) {
                 var stack=h.getSlot(i).getStack();
@@ -1229,25 +1371,28 @@ final class SkillContext {
                     break;
                 }
             }
-            if(moved==0 || chestTicks>=65) {
+            if(moved==0) {
                 // Only mark succeeded if at least one stack was actually deposited; otherwise signal StoreSkill to exit cleanly!
-                if(!chestDone) pendingChestMode="";
+                if(!chestDone) noTransfer();
                 c.player.closeHandledScreen();
             }
             return;
         }
 
         if("withdraw".equals(pendingChestMode)) {
+            if(chestTicks>=45) { c.player.closeHandledScreen(); return; }
             int moved=0;
+            var missing=midBuildDeficits();
             boolean needFood=Combat.countSafeFood(c.player)<6;
             boolean needTorches=count(Items.TORCH)<12;
             for(int i=0;i<containerSlots;i++) {
                 var stack=h.getSlot(i).getStack();
                 if(stack.isEmpty() || freeInventorySlots()<=2) continue;
                 String path=Registries.ITEM.getId(stack.getItem()).getPath();
-                boolean want=(needFood && stack.contains(DataComponentTypes.FOOD)) ||
+                boolean want=ArchitectSkill.projectMaterial(this,stack.getItem(),missing) || (needFood && stack.contains(DataComponentTypes.FOOD)) ||
                     (needTorches && (stack.isOf(Items.TORCH) || stack.isOf(Items.COAL) || stack.isOf(Items.CHARCOAL))) ||
-                    isUpgradeMaterialPath(path) || stack.isIn(ItemTags.LOGS) || stack.isIn(ItemTags.WOOL);
+                    (canRestock(stack.getItem()) && (isUpgradeMaterialPath(path) ||
+                        (stack.isIn(ItemTags.LOGS) && countTag(ItemTags.LOGS)<8) || stack.isIn(ItemTags.WOOL)));
                 if(want) {
                     click(i,0,SlotActionType.QUICK_MOVE);
                     chestDone=true;
@@ -1255,8 +1400,8 @@ final class SkillContext {
                     break;
                 }
             }
-            if(moved==0 || chestTicks>=45) {
-                if(!chestDone) pendingChestMode="";
+            if(moved==0) {
+                if(!chestDone) noTransfer();
                 c.player.closeHandledScreen();
             }
             return;
@@ -1291,12 +1436,22 @@ final class SkillContext {
            item instanceof ShovelItem || item instanceof HoeItem || item instanceof ShieldItem ||
            item instanceof BowItem || item instanceof CrossbowItem || item instanceof ArmorItem) return true;
         if(item==Items.TORCH || item==Items.WATER_BUCKET || item==Items.BUCKET || item==Items.ARROW) return true;
-        if(stack.contains(DataComponentTypes.FOOD) || isCropSeed(stack)) return true;
+        if(isCropSeed(stack)) {
+            // Carry at least a full stack's worth if available. Store the surplus after a large harvest.
+            int kept=0;
+            for(int i=containerSlots;i<slotIdx;i++) {
+                var other=h.getSlot(i).getStack();
+                if(other.isOf(item)) kept+=other.getCount();
+            }
+            return kept<stack.getMaxCount();
+        }
+        if(stack.contains(DataComponentTypes.FOOD)) return true;
+
         // Keep active crafting & gear-progression materials (ores, raw metals, ingots, nuggets, gems, leather)
         // so store:deposit never stashes upgrade materials or ping-pongs with store:withdraw!
         String path=Registries.ITEM.getId(item).getPath();
         if(item==Items.COAL || item==Items.CHARCOAL || item==Items.STICK || item==Items.WHEAT ||
-           isUpgradeMaterialPath(path) ||
+           isUpgradeMaterialPath(path) || ArchitectSkill.projectMaterial(this,item,null) ||
            stack.isIn(ItemTags.LOGS) || stack.isIn(ItemTags.PLANKS) || stack.isIn(ItemTags.WOOL)) {
             // Keep first stack of each progression material; deposit surplus stacks beyond 1 stack!
             for(int i=containerSlots;i<slotIdx;i++)

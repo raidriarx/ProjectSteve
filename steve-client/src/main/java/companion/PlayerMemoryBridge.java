@@ -197,6 +197,7 @@ final class PlayerMemoryBridge {
     void onOutcome(MinecraftClient c,String key,boolean success,String reason) {
         if(!ready(c)) return;
         book.history.finish(key,snapshot(c),success,day(c),reason);
+        if(success) book.bases.arrived(point(c,c.player.getBlockPos()),key,day(c));
         // Learn actual observed mob drops from live gameplay (works for vanilla & modded species!).
         if(success && key.startsWith("hunt:") && !book.history.lastGained.isEmpty()) {
             String species=key.substring(5);
@@ -260,6 +261,9 @@ final class PlayerMemoryBridge {
             book.unstable.add(point);
         else book.unstable.remove(point);
     }
+    void observedChest(SkillContext ctx) {
+        if(ready(ctx.c)) see(ctx,"chest",ctx.chest);
+    }
     private void see(SkillContext ctx,String type,BlockPos pos) {
         if(pos==null || !ctx.c.world.isChunkLoaded(pos)) return;
         if(!matches(type,ctx.c.world.getBlockState(pos))) return;
@@ -292,8 +296,9 @@ final class PlayerMemoryBridge {
     }
     int travelBudget(MinecraftClient c) {
         if(!ready(c)) return 0;
-        return BaseDiary.range(Combat.totalSafeNutrition(c),12000-(int)(c.world.getTimeOfDay()%24000),
+        int budget=BaseDiary.range(Combat.totalSafeNutrition(c),12000-(int)(c.world.getTimeOfDay()%24000),
             (int)c.player.getHealth(),c.player.getHungerManager().getFoodLevel());
+        return book.bases.adjustedRange(point(c,c.player.getBlockPos()),day(c),budget);
     }
     BlockPos departure(MinecraftClient c,boolean start) {
         if(!ready(c)) return null;
@@ -408,6 +413,7 @@ final class PlayerMemoryBridge {
         if(!dimension.equals(here.dimension())) {
             dimension=here.dimension();
             snapshots.clear();
+            ctx.chestCache.clear();
         }
         // Only invalidate a memory when the block is observable. Unloaded chunks are unknown.
         for(var l:List.copyOf(book.places)) {
@@ -434,9 +440,17 @@ final class PlayerMemoryBridge {
                     if(dimFarms>1) { book.places.remove(l); book.unstable.remove(p); }
                 }
             } else if(!matches(l.type(),c.world.getBlockState(pos))) {
+                if("chest".equals(l.type())) {
+                    ctx.chestCache.remove(pos);
+                    snapshots.remove(pos);
+                }
                 book.places.remove(l);
                 book.unstable.remove(p);
-            } else checkSupport(c,p,pos);
+            } else {
+                if("chest".equals(l.type()) && l.contents()!=null && !l.contents().isEmpty())
+                    ctx.chestCache.putIfAbsent(pos,l.contents());
+                checkSupport(c,p,pos);
+            }
         }
         see(ctx,"table",ctx.table);
         see(ctx,"furnace",ctx.furnace);
@@ -512,7 +526,7 @@ final class PlayerMemoryBridge {
             if(out.isEmpty()) continue;
             if(Combat.isSafeFood(out)) idx.meals.put(id(out.getItem()),out.get(net.minecraft.component.DataComponentTypes.FOOD).nutrition());
             for(var ing:r.getIngredients()) for(var st:ing.getMatchingStacks())
-                idx.smeltInputs.computeIfAbsent(id(out.getItem()),k->new ArrayList<>()).add(id(st.getItem()));
+                idx.addSmeltInput(id(out.getItem()),id(st.getItem()),st.isDamageable());
         }
         index=idx;
         recipeManager=manager;
@@ -547,12 +561,16 @@ final class PlayerMemoryBridge {
             .mapToInt(st->st.isDamageable()?Math.max(0,st.getMaxDamage()-st.getDamage()):Integer.MAX_VALUE)
             .max().orElse(0);
         bestPick.ifPresent(st->advisor.wornPick(id(st.getItem()),st.getMaxDamage()-st.getDamage(),st.getMaxDamage(),tier));
-        advisor.mining(index,bag,bestPick.map(st->st.isDamageable()?st.getMaxDamage()-st.getDamage():Integer.MAX_VALUE).orElse(0),
-            bestTier2Dur,allowed.contains("mine:surface") || allowed.contains("mine:branch"));
         var dominated=new HashSet<String>();
         equipment.forEach((key,item)->{
             if(RecipeEngine.isDominatedEquipment(c.player,item.getDefaultStack())) dominated.add(key);
         });
+        var reserveArmor=index.armorBeforeReplacement(bag,dominated,book.peakTier>=3,tier,bestTier2Dur,advisor.situation().armor());
+        if(reserveArmor!=null && !advisor.situation().addressed()) {
+            advisor.reserveArmor(reserveArmor);
+        } else reserveArmor=null;
+        advisor.mining(index,bag,bestPick.map(st->st.isDamageable()?st.getMaxDamage()-st.getDamage():Integer.MAX_VALUE).orElse(0),
+            bestTier2Dur,allowed.contains("mine:surface") || allowed.contains("mine:branch"));
         for(String action:allowed) {
             if(!action.startsWith("craft:")) continue;
             var item=RecipeEngine.resolveItem(c,action.substring(6));
@@ -599,6 +617,14 @@ final class PlayerMemoryBridge {
         } else if(goal==null && (armorGoal!=null || (tierGoal!=null && index.requiresMining(tierGoal.deficits())))) {
             goal=armorGoal!=null?armorGoal:tierGoal;
         }
+        int pickUses=bestPick.map(st->st.isDamageable()?st.getMaxDamage()-st.getDamage():Integer.MAX_VALUE).orElse(0);
+        int prospectLayer=ProjectAdvisor.prospectLayer(tier,advisor.situation().armor(),pickUses);
+        // With protection in place, unlock the next harvest tier before chasing another
+        // unready armor variant. Keep immediately craftable upgrades and explicit requests.
+        if(prospectLayer<0 && !advisor.situation().addressed() && tierGoal!=null &&
+            (goal==null || goal.missing()>0) && index.requiresMining(tierGoal.deficits()))
+            goal=tierGoal;
+        if(reserveArmor!=null) goal=reserveArmor;
         String readyMeal=index.readyCraftableMeal(bag);
         lastReadyMealAction=readyMeal!=null?"craft:"+readyMeal:"";
         lastReadyGearAction=(goal!=null && goal.missing()==0)?"craft:"+goal.output():"";
@@ -836,6 +862,8 @@ final class PlayerMemoryBridge {
             book.progress.syncObjective("bed_setup","Craft and place a bed",
                 "bed placed at home",4,4,0,foodLvl,book.totalDeaths,day(c),List.of(),"",List.of(),"place:white_bed",true);
         } else if(!farmTargetComplete && safeExpand && seedsHeld>0 &&
+                  // An unloaded field is unknown. Keep its last verified size for planning only.
+                  (fieldReport!=null || rememberedConnected<PastureRules.FARM_SOFT_TARGET_CROPS) &&
                   (allowed.contains("farm:plant") || allowed.contains("farm:till") || (farmWorthReturning && allowed.contains("move:farm")))) {
             var prereqs=new ArrayList<String>();
             if(allowed.contains("farm:harvest")) prereqs.add("farm:harvest");
@@ -905,6 +933,10 @@ final class PlayerMemoryBridge {
                     else if(allowed.contains("craft:stone_pickaxe")) prereqs.add("craft:stone_pickaxe");
                     else if(canCraftPickAtTable && allowed.contains("place:crafting_table")) prereqs.add("place:crafting_table");
                 }
+                // The recipe engine offers a backup only when a single tool would be stretched.
+                if(prereqs.isEmpty() && tier>=3 && allowed.contains("craft:stone_pickaxe") &&
+                   !allowed.contains("mine:cave") && !allowed.contains("mine:vein") && missing>0)
+                    prereqs.add("craft:stone_pickaxe");
                 // Only add underground torch prep & deep mining when the missing ingredient actually comes from mining/ores!
                 int torches=bag.getOrDefault("torch",0);
                 int logsHeld=bag.entrySet().stream().filter(e->index.logs.contains(e.getKey())).mapToInt(Map.Entry::getValue).sum();
@@ -926,7 +958,7 @@ final class PlayerMemoryBridge {
                 if(prereqs.isEmpty()) {
                     if(allowed.contains("mine:vein")) prereqs.add("mine:vein");
                     else if(allowed.contains("mine:cave")) prereqs.add("mine:cave");
-                    else if(allowed.contains("mine:descend") && c.player.getBlockY()>40) prereqs.add("mine:descend");
+                    else if(allowed.contains("mine:descend") && c.player.getBlockY()>prospectLayer) prereqs.add("mine:descend");
                     else if(allowed.contains("mine:branch")) prereqs.add("mine:branch");
                     else if(allowed.contains("mine:descend")) prereqs.add("mine:descend");
                 }
@@ -1045,11 +1077,16 @@ final class PlayerMemoryBridge {
         advisor.reconcileGoal(context);
         boolean isPonder=context.containsKey("terrainMap");
         String activeProj=mindset!=null && mindset.activeBuild!=null?mindset.activeBuild.name:(mindset!=null?mindset.projectTitle:book.project);
+        if(skills!=null) advisor.inventoryPressure(skills.ctx.freeInventorySlots(),travelBudget(c));
         advisor.syncCommitment(phaseName,activeProj);
         if(isPonder) distillEpisode(here,phaseName,activeProj,allowed);
         var report=advisor.plan("rxdr",isPonder);
-        var memories=book.bases.recall(book,here,day(c),allowed);
+        var memories=book.bases.recall(book,here,day(c),allowed,isPonder);
         if(!memories.isEmpty()) report.put("personalBases",memories);
+        var lastTrip=book.bases.lastTrip;
+        if(isPonder && lastTrip!=null && here.dimension().equals(lastTrip.from().dimension()))
+            report.put("previousTrip","From "+lastTrip.from().coords()+", "+lastTrip.outcome()+" at "+lastTrip.end().coords()+
+                " on day "+lastTrip.day()+". Observed range "+lastTrip.farthest()+"m. Project then: "+lastTrip.project());
         if(book.bases.departure!=null && here.dimension().equals(book.bases.departure.dimension()))
             report.put("trip","Started from "+book.bases.departure.coords()+". Project at departure: "+book.bases.purpose);
         if(allowed.contains("move:range") || allowed.stream().anyMatch(a->a.startsWith("move:base_"))) {

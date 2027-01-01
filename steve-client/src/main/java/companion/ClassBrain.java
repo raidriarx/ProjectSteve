@@ -221,12 +221,14 @@ final class ClassBrain {
                 Class<?> modCls=Class.forName("net.puffish.skillsmod.client.SkillsClientMod");
                 Object mod=modCls.getMethod("getInstance").invoke(null);
                 if(mod==null) return false;
-                Object sender=modCls.getMethod("getPacketSender").invoke(mod);
+                // The Fabric implementation is package-private. Invoke the public API it implements.
+                var accessor=modCls.getMethod("getPacketSender");
+                Object sender=accessor.invoke(mod);
                 Class<?> pktCls=Class.forName("net.puffish.skillsmod.client.network.packets.out.SkillClickOutPacket");
                 var id=net.minecraft.util.Identifier.of(categoryId);
                 Object pkt=pktCls.getConstructor(net.minecraft.util.Identifier.class,String.class).newInstance(id,skillId);
                 Class<?> outPktCls=Class.forName("net.puffish.skillsmod.network.OutPacket");
-                sender.getClass().getMethod("send",outPktCls).invoke(sender,pkt);
+                accessor.getReturnType().getMethod("send",outPktCls).invoke(sender,pkt);
                 lastUnlockMs=now;
                 return true;
             } catch(Throwable ex) {

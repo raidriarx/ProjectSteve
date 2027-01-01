@@ -22,7 +22,12 @@ final class BrainTestExperience {
             List.of("smelt:mod:raw_cobalt"));
         assert ready.inputsHeld()==3 && ready.held()==1 && ready.option().equals("smelt:mod:raw_cobalt");
         assert graph.smeltingGoal("visit friend",Map.of(),List.of())==null;
-        graph.smeltInputs.put("iron_ingot",List.of("iron_ore","deepslate_iron_ore","raw_iron"));
+        for(String input:List.of("iron_ore","deepslate_iron_ore","raw_iron","raw_iron"))
+            graph.addSmeltInput("iron_ingot",input,false);
+        graph.addSmeltInput("iron_nugget","iron_knife",true);
+        assert graph.smeltInputs.get("iron_ingot").size()==3;
+        assert graph.next("iron_nugget",Map.of("iron_knife",1,"raw_copper",24),List.of("move:furnace"))==null;
+        assert "move:furnace".equals(graph.next("iron_ingot",Map.of("raw_iron",1),List.of("move:furnace")));
         var iron=graph.smeltingGoal("Smelt iron ingots using stone pickaxe",Map.of("stone_pickaxe",1,"coal",8),List.of());
         assert iron.inputsHeld()==0 && iron.option()==null;
         var bag=Map.of("mod:alloy",2,"stick",1,"mod:stick",1);
@@ -79,7 +84,7 @@ final class BrainTestExperience {
         graph.smeltInputs.put("mod:alloy",List.of("mod:raw","mod:alloy_ore"));
         assert graph.next("mod:pick",tools,List.of("gather:alloy_ore")).equals("gather:alloy_ore");
         assert graph.nearestUpgrade(2,tools,Set.of(),List.of("gather:stone"))==null;
-        for(int y:List.of(74,24,4)) for(int meals:List.of(0,3)) {
+        for(int y:List.of(74,35,24,4)) for(int meals:List.of(0,3)) {
             var pos=new ExperienceBook.Point("minecraft:overworld",30,y,-34);
             var state=new ProjectAdvisor.Situation(pos,21,18,17,meals,2,0,true,false,0,0,false,false);
             var moves=new ArrayList<>(List.of("build:work","mine:descend","mine:branch","mine:surface"));
@@ -87,7 +92,7 @@ final class BrainTestExperience {
             search.mining(graph,Map.of("torch",8,"stick",2),100,y<74);
             var advice=search.plan("rxdr",false);
             if(meals==0) assert advice.get("mining").toString().contains("meals");
-            else assert moves.getFirst().equals(y>40?"mine:descend":y>=10?"mine:branch":"mine:surface");
+            else assert moves.getFirst().equals(y>24?"mine:descend":y>=10?"mine:branch":"mine:surface");
             var loaded=new ProjectAdvisor(new ExperienceBook(),state,moves);
             loaded.mining(graph,Map.of("raw_iron",2,"iron_ingot",1),100,true);
             assert loaded.plan("rxdr",false).get("mining").toString().contains("Enough");
@@ -213,6 +218,60 @@ final class BrainTestExperience {
         testPerchExit();
         testSurvival();
         testRecipes();
+        {
+            var props=new java.util.Properties();
+            assert RecipePriorities.excessSeedStack(0,381,64,64);
+            assert RecipePriorities.excessSeedStack(0,71,7,64);
+            assert !RecipePriorities.excessSeedStack(0,71,64,64);
+            assert !RecipePriorities.excessSeedStack(0,64,1,64);
+            assert RecipePriorities.excessSeedStack(1,192,64,64);
+            assert !RecipePriorities.excessSeedStack(1,191,64,64);
+            assert !RecipePriorities.excessSeedStack(2,381,64,64);
+            var tunnel=new AStar.Grid() {
+                public boolean isSafe(int x,int y,int z) { return z==0 && x>=0 && x<=13 && y==x-50; }
+                public boolean isClear(int x,int y,int z) { return z==0 && y>=x-50; }
+            };
+            var shelf=new AStar.Grid() {
+                public boolean isSafe(int x,int y,int z) { return y==81 && z==0 && x>=0 && x<2; }
+                public boolean isClear(int x,int y,int z) { return y>=81; }
+            };
+            assert AStar.floodEnclosure(shelf,new AStar.Cell(0,81,0),9).bounded();
+            assert !AStar.floodEnclosure(tunnel,new AStar.Cell(0,-50,0),9).bounded();
+            assert AStar.floodEnclosure(tunnel,new AStar.Cell(0,-50,0),65).bounded();
+            var bottom=new AStar.Cell(0,-50,0);
+            var leg=AStar.uphill(tunnel,bottom,Set.of());
+            assert leg.getLast().y()==-44;
+            assert AStar.uphill(tunnel,leg.getLast(),Set.of()).getLast().y()==-38;
+            assert AStar.uphill(tunnel,bottom,Set.of(new AStar.Cell(3,-47,0))).isEmpty();
+            FurnaceBatches.failedRoute(props,"cliff",100);
+            FurnaceBatches.failedRoute(props,"cliff",102);
+            assert !FurnaceBatches.seekAlternative(props,"cliff",105);
+            assert FurnaceBatches.retryAt(props,"cliff")==1900;
+            FurnaceBatches.failedRoute(props,"cliff",2000);
+            assert FurnaceBatches.seekAlternative(props,"cliff",2100);
+            assert !FurnaceBatches.seekAlternative(props,"other",2100);
+            assert !FurnaceBatches.seekAlternative(props,"cliff",8000);
+            FurnaceBatches.failedRoute(props,"cliff",34000);
+            assert !FurnaceBatches.seekAlternative(props,"cliff",34001);
+            var batches=new FurnaceBatches();
+            batches.observed(props,"overworld.A",100);
+            batches.defer(props,"overworld.A",700);
+            assert batches.ready(props,"overworld.A")==700;
+            assert batches.ready(props,"overworld.B")==0;
+            assert batches.ready(props,"nether.A")==0;
+            batches.observed(props,"overworld.B",250);
+            batches.observed(props,"placed.mod:world.batch.-12, 63, 28",100);
+            batches.observed(props,"placed.mod:other.batch.24, 63, 28",100);
+            props.setProperty("placed.mod:world.batch.unknown","pending");
+            props.setProperty("placed.mod:world.furnace","0, 70, 0");
+            assert FurnaceBatches.pendingPositions(props,"placed.mod:world.batch").equals(List.of("-12, 63, 28"));
+            var reconnected=new FurnaceBatches();
+            reconnected.observed(props,"placed.mod:world.batch.-12, 63, 28",0);
+            assert FurnaceBatches.pendingPositions(props,"placed.mod:world.batch").isEmpty();
+            assert reconnected.ready(props,"overworld.A")==1;
+            reconnected.observed(props,"overworld.A",0);
+            assert reconnected.ready(props,"overworld.A")==0 && reconnected.ready(props,"overworld.B")==1;
+        }
         var travel=new ExperienceBook();
         var origin=new ExperienceBook.Point("overworld",42,83,-30);
         var standing=new ActionHistory.Snapshot(origin,Map.of("wheat_seeds",3),20,20);
@@ -292,6 +351,13 @@ final class BrainTestExperience {
         assert progress.attempts==1;
         assert progress.construction("Lodge","24,74,-15",27,27)==24;
         assert progress.achievements.isEmpty();
+        var metals=Map.of("raw_copper",32,"copper_ingot",32,"lapis_lazuli",64,"diamond",1);
+        assert ProjectProgress.oreReserveMet("copper_ore",metals,1);
+        assert !ProjectProgress.oreReserveMet("copper_ore",metals,7);
+        assert ProjectProgress.oreReserveMet("lapis_ore",metals,0);
+        assert !ProjectProgress.oreReserveMet("diamond_ore",metals,0);
+        assert !ProjectProgress.oreReserveMet("iron_ore",metals,0);
+        assert ProjectProgress.oreReserveMet("tin_ore",Map.of("tin_ingot",128),7);
         progress.confirm("Lodge","24,74,-15",26,27,true,true);
         progress.confirm("Lodge","24,74,-15",27,27,true,false);
         progress.confirm("Lodge","24,74,-15",0,0,true,true);
@@ -323,6 +389,38 @@ final class BrainTestExperience {
                 assert saved.departure.equals(home) && saved.purpose.equals("iron armor");
                 saved.observe(memory,home,6);
                 assert saved.departure==null && saved.sites.getFirst().daysHere==2;
+                assert saved.lastTrip.farthest()==95 && saved.lastTrip.project().equals("iron armor");
+                saved.leave(home,"explore");
+                saved.arrived(home,"move:base_2",6);
+                assert saved.departure!=null;
+                saved.arrived(far,"move:base_2",7);
+                assert saved.departure==null && saved.lastTrip.end().equals(far);
+                assert saved.lastTrip.farthest()==95;
+                saved.leave(home,"scout east");
+                saved.finish(new ExperienceBook.Point("overworld",405,64,-8),"interrupted by death",8);
+                assert saved.adjustedRange(home,9,900)==300 && saved.adjustedRange(home,9,0)==0;
+                assert saved.adjustedRange(far,9,900)==900 && saved.adjustedRange(home,11,900)==900;
+                saved.leave(home,"shorter outing");
+                saved.observe(memory,new ExperienceBook.Point("overworld",265,64,-8),9);
+                saved.observe(memory,home,9);
+                assert saved.adjustedRange(home,9,900)==900;
+                saved.leave(home,"quick errand");
+                saved.arrived(far,"move:base_2",10);
+                var archive=ExperienceBook.load(file);
+                archive.bases.sites.clear();
+                archive.bases.sites.addAll(saved.sites);
+                archive.save(file);
+                var diary=ExperienceBook.load(file).bases;
+                String memories=diary.recall(memory,home,11,List.of(),true).getFirst();
+                assert memories.contains("scout east") && memories.contains("interrupted by death");
+                assert memories.contains("shorter outing") && !memories.contains("quick errand");
+                assert !diary.recall(memory,home,11,List.of(),false).getFirst().contains("scout east");
+                assert !diary.recall(memory,far,11,List.of(),true).getFirst().contains("scout east");
+                memory.death(far,7);
+                assert memory.bases.departure==null && memory.bases.sites.size()==2;
+                assert memory.bases.lastTrip.outcome().contains("death");
+                assert ProjectProgress.approachOf("move:range").equals("explore");
+                assert ProjectProgress.approachOf("move:base_2").equals("base_return");
                 assert BaseDiary.range(36,9000,20,20)==720 && BaseDiary.range(36,1000,20,20)==0;
                 assert BaseDiary.range(5,9000,20,20)==0 && BaseDiary.range(36,9000,10,20)==0;
             }
@@ -1214,6 +1312,14 @@ final class BrainTestExperience {
                 assert routes.contains("mine:cave")==(stock>=8);
                 assert routes.getFirst().equals(stock<8?"craft:torch":stock==8?"mine:cave":"mine:vein") : routes;
             }
+            {
+                var stock=new ArrayList<>(List.of("mine:branch","mine:surface","move:explore"));
+                var smeltReturn=new ProjectAdvisor(t3Book,new ProjectAdvisor.Situation(new ExperienceBook.Point("minecraft:overworld",0,16,0),
+                    77,20,18,3,3,1,true,false,10,0,false,false),stock);
+                smeltReturn.mining(t3Idx,Map.of("raw_iron",3,"iron_ingot",1,"torch",12),200,true);
+                smeltReturn.plan("rxdr",false);
+                assert stock.getFirst().equals("mine:surface") : stock;
+            }
             // Deep diamond layer Y=-52 with exposed diamond_ore -> gather:diamond_ore ranks #1, mine:branch active!
             var t3DeepAvail=new ArrayList<>(List.of("mine:descend","mine:branch","gather:diamond_ore","mine:surface"));
             var t3DeepAdv=new ProjectAdvisor(t3Book,new ProjectAdvisor.Situation(new ExperienceBook.Point("minecraft:overworld",0,-52,0),
@@ -1408,6 +1514,16 @@ final class BrainTestExperience {
             assert !ProjectProgress.pursueRanch(false,false,false,false,true,List.of("move:explore","ponder"));
             assert ProjectProgress.pursueRanch(true,true,false,false,true,List.of("build:work"));
             assert ProjectProgress.pursueRanch(false,false,true,false,true,List.of("breed:cow"));
+            assert ProjectAdvisor.needsDiggingPick(65,3,15,250,1,1);
+            assert !ProjectAdvisor.needsDiggingPick(-40,3,15,250,1,1);
+            assert !ProjectAdvisor.needsDiggingPick(65,3,15,250,2,1);
+            assert !ProjectAdvisor.needsDiggingPick(65,3,15,250,1,0);
+            assert !ProjectAdvisor.needsDiggingPick(65,4,15,1500,1,2);
+            assert ProjectAdvisor.needsSparePick(65,2,131,1,2,4);
+            assert !ProjectAdvisor.needsSparePick(20,2,131,1,2,4);
+            assert !ProjectAdvisor.needsSparePick(65,2,131,2,2,4);
+            assert !ProjectAdvisor.needsSparePick(65,2,131,1,3,4);
+            assert !ProjectAdvisor.needsSparePick(65,3,131,1,2,4);
             assert !ActionHistory.needsStone(28,Map.of("acacia_fence",3),false);
             assert ActionHistory.needsStone(28,Map.of("cobblestone",4),false);
             assert ActionHistory.needsStone(14,Map.of(),true);
@@ -1581,6 +1697,10 @@ final class BrainTestExperience {
 
             // 33. Codex 20:02 Modpack / Shared-World Ownership Safeguards:
             // (a) Foreign/village farms must NOT count as owned when ownedFarms is empty or far away; own farm accepted!
+            var plots=PastureRules.LOCAL_PLOTS;
+            assert plots.getFirst().distanceSquared()==0 && plots.getLast().distanceSquared()==324;
+            assert plots.size()<300 && plots.contains(new PastureRules.Offset(2,-4));
+            for(int i=1;i<plots.size();i++) assert plots.get(i).distanceSquared()>=plots.get(i-1).distanceSquared();
             assert PastureRules.usableFootprint(121,-1,1,0,20);
             assert !PastureRules.usableFootprint(121,-6,20,10,110);
             assert !PastureRules.usableFootprint(121,0,0,1,0);
@@ -1641,6 +1761,46 @@ final class BrainTestExperience {
             var depBook=new ExperienceBook();
             var depAvail=new ArrayList<>(List.of("craft:wooden_axe","craft:acacia_fence_gate","build:work","smelt:raw_iron","interact:bed","ponder"));
             var depSit=new ProjectAdvisor.Situation(new ExperienceBook.Point("minecraft:overworld",-573,65,2452),18,20,20,6,2,1,true,false,10,0,false,false);
+            assert ProjectAdvisor.prospectLayer(3,15,80)==-50;
+            assert ProjectAdvisor.prospectLayer(3,15,35)==16;
+            assert ProjectAdvisor.prospectLayer(2,15,100)==16;
+            assert ProjectAdvisor.prospectLayer(3,4,200)==16;
+            var cargo=new ArrayList<>(List.of("mine:branch","mine:surface","interact:bed","store:deposit","move:range"));
+            var cargoAdv=new ProjectAdvisor(new ExperienceBook(),depSit,cargo);
+            cargoAdv.inventoryPressure(1,360);
+            cargoAdv.plan("rxdr",false);
+            assert cargo.getFirst().equals("store:deposit") && cargo.containsAll(List.of("interact:bed","mine:surface"));
+            assert !cargo.contains("mine:branch") && !cargo.contains("move:range");
+            var stranded=new ArrayList<>(List.of("mine:branch","mine:surface"));
+            new ProjectAdvisor(new ExperienceBook(),depSit,stranded).inventoryPressure(0,360);
+            assert stranded.contains("mine:branch");
+            var cargoBook=new ExperienceBook();
+            var nearSite=new ExperienceBook.Point("minecraft:overworld",-513,65,2452);
+            var oldSite=new ExperienceBook.Point("minecraft:overworld",-403,65,2452);
+            cargoBook.see("home",nearSite,1,null);
+            cargoBook.see("home",oldSite,2,null);
+            var underground=new ExperienceBook.Point("minecraft:overworld",-513,40,2452);
+            assert !BaseDiary.nearbyStorage(nearSite,underground);
+            cargoBook.see("chest",underground,3,Map.of("diamond",1));
+            cargoBook.see("chest",oldSite,3,Map.of());
+            cargoBook.see("chest",oldSite,3,Map.of("bread",2));
+            cargoBook.see("chest",oldSite,4,null);
+            cargoBook.bases.observe(cargoBook,depSit.here(),4);
+            var travel=new ArrayList<>(cargoBook.bases.returns(depSit.here(),5,cargoBook));
+            travel.addAll(List.of("move:range","hunt:sheep","craft:chest","interact:bed"));
+            var shortTrip=new ProjectAdvisor(cargoBook,depSit,new ArrayList<>(travel));
+            shortTrip.inventoryPressure(0,40);
+            assert !shortTrip.plan("rxdr",false).containsKey("cargoStep");
+            var pack=new ProjectAdvisor(cargoBook,depSit,travel);
+            pack.inventoryPressure(0,360);
+            String go=(String)pack.plan("rxdr",false).get("cargoStep");
+            assert go!=null && cargoBook.bases.resolve(go.substring(5),depSit.here()).at.equals(oldSite);
+            assert !travel.contains("hunt:sheep") && travel.contains("interact:bed");
+            cargoBook.see("home",depSit.here(),6,null);
+            cargoBook.bases.observe(cargoBook,depSit.here(),6);
+            var localPack=new ProjectAdvisor(cargoBook,depSit,travel);
+            localPack.inventoryPressure(1,360);
+            assert "craft:chest".equals(localPack.plan("rxdr",false).get("cargoStep"));
             var depAdv=new ProjectAdvisor(depBook,depSit,depAvail);
             depAdv.upgrade(depNeed,depIdx.next(depNeed.output(),depBag,depAvail));
             depAdv.upgradeDependency(depIdx,depBag,depNeed,false);
@@ -1692,6 +1852,12 @@ final class BrainTestExperience {
             var armNeed=armorIdx.nearestMineableArmorUpgrade(Map.of("iron_ingot",1),Set.of(),List.of("mine:descend"));
             assert armNeed!=null && "iron_boots".equals(armNeed.output())
                 : "Under-armored player must target mineable iron armor ahead of diamond armor: "+armNeed;
+            var threeIron=Map.of("iron_ingot",3);
+            assert armorIdx.armorBeforeReplacement(threeIron,Set.of(),false,2,100,1)==null;
+            assert armorIdx.armorBeforeReplacement(threeIron,Set.of(),true,2,25,1)==null;
+            assert armorIdx.armorBeforeReplacement(threeIron,Set.of("iron_boots"),true,2,100,1)==null;
+            var saveForBoots=armorIdx.armorBeforeReplacement(threeIron,Set.of(),true,2,100,1);
+            assert saveForBoots!=null && saveForBoots.output().equals("iron_boots") && saveForBoots.missing()==1;
             var nightLowArmorAvail=new ArrayList<>(List.of("move:bed","shelter","move:explore"));
             var nightLowArmorSit=new ProjectAdvisor.Situation(new ExperienceBook.Point("minecraft:overworld",-539,64,2435),25,20,18,4,3,1,true,true,10,0,false,false);
             var nightLowArmorAdv=new ProjectAdvisor(new ExperienceBook(),nightLowArmorSit,nightLowArmorAvail);

@@ -5,6 +5,26 @@ package companion;
  * Enforces start supplies, return torch reserve, durability, excursion bounds, and gallery geometry.
  */
 final class CaveRules {
+    static boolean requestsReturn(String action,String target) {
+        return switch(action) {
+            case "move" -> !"land".equals(target);
+            case "mine" -> !"cave".equals(target);
+            case "smelt","store","build","farm","craft","place","interact","shelter" -> true;
+            default -> false;
+        };
+    }
+
+    static boolean oreDrop(String path) {
+        return path.startsWith("raw_") || path.endsWith("_ore") || path.equals("coal") ||
+               path.equals("diamond") || path.equals("emerald") || path.equals("lapis_lazuli") ||
+               path.equals("redstone") || path.equals("quartz") || path.equals("gold_nugget");
+    }
+
+    static boolean awaitDrop(int ticks,boolean visible) {
+        // Allow a short delay for the server to spawn the item. Never chase a drop indefinitely.
+        return ticks>0 && (ticks<=10 || (visible && ticks<=50));
+    }
+
     static final int MIN_START_TORCHES=8;
     static final int RESERVE_RETURN_TORCHES=3;
     static final int MIN_PICK_TIER=2;

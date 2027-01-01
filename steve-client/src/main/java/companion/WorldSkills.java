@@ -29,12 +29,14 @@ final class WorldSkills {
         private final String mode;
         private final boolean shallowStone;
         private Direction heading=Direction.NORTH;
+        private int lastGalleryScan;
         private int stepsDone, maxSteps, aimTicks, settleTicks, replans, bestY, staleTicks, startY, startTick;
         private boolean surfaceDigFallback, walledOpenPit, inlineVein, relocatedFromProtected;
         private BlockPos activeBreak, lastStepPos, dryStartTarget;
         private final Deque<BlockPos> veinQueue=new ArrayDeque<>();
         private final Set<BlockPos> veinSeen=new HashSet<>();
         private int pickupTicks;
+        private BlockPos lastOre;
         private String failReason="";
 
         MineSkill(String mode) {
@@ -167,7 +169,7 @@ final class WorldSkills {
 
         public boolean isSatisfied(SkillContext ctx) {
             if("surface".equals(mode)) return Skills.EscapeSkill.onOpenSurface(ctx.c.world,ctx.c.player.getBlockPos());
-            if("vein".equals(mode)) return veinQueue.isEmpty() && activeBreak==null && pickupTicks>12;
+            if("vein".equals(mode)) return veinQueue.isEmpty() && activeBreak==null && pickupTicks==0;
             // Shallow stone quarry completes as soon as enough cobblestone is gathered for pickaxe + furnace!
             if("descend".equals(mode) && (shallowStone || ctx.bestPickaxeTier()<2) && ctx.count(Items.COBBLESTONE)>=12) return true;
             return stepsDone>=maxSteps;
@@ -255,7 +257,7 @@ final class WorldSkills {
                     && ctx.hasSuitableToolFor(st)
                     && SkillContext.isBlockExposed(w,q)
                     && !hasAdjacentFluidHazard(ctx,q)
-                    && (pos.getSquaredDistance(q)<=16 || CaveSkill.hasClearLineOfSight(w,eye,q.toCenterPos(),q));
+                    && (CaveSkill.hasClearLineOfSight(w,eye,q.toCenterPos(),q));
             },radius);
         }
 
@@ -438,27 +440,10 @@ final class WorldSkills {
                 return Status.RUNNING;
             }
 
-            // Collect nearby ore drops when vein finishes.
+            // Collect at each mined block, before leaving it behind for the next vein cell.
             if(pickupTicks>0) {
-                pickupTicks++;
-                var drops=w.getEntitiesByClass(ItemEntity.class,p.getBoundingBox().expand(4.5),e->e.isAlive());
-                if(!drops.isEmpty() && pickupTicks<40) {
-                    if(drops.get(0).distanceTo(p)>0.6) Walk.moveToward(ctx.c,drops.get(0).getPos(),false);
-                    return Status.RUNNING;
-                }
-                if(inlineVein) {
-                    // Finished mining an inline ore vein uncovered in our staircase/branch — resume descending!
-                    inlineVein=false;
-                    pickupTicks=0;
-                    activeBreak=null;
-                    veinQueue.clear();
-                    veinSeen.clear();
-                    replans=0;
-                    staleTicks=0;
-                    ctx.nav.clear();
-                    return Status.RUNNING;
-                }
-                return Status.SUCCEEDED;
+                if(CaveSkill.collectOre(ctx,lastOre,pickupTicks++)) return Status.RUNNING;
+                pickupTicks=0;
             }
 
             if("surface".equals(mode)) {
@@ -483,15 +468,15 @@ final class WorldSkills {
                         var path=Walk.findPath(w,pos,q->Skills.EscapeSkill.onOpenSurface(w,q),ctx.mineEntrance,ctx.nav.activeBlocked(),4000,64);
                         if(!path.isEmpty() && Skills.EscapeSkill.onOpenSurface(w,path.get(path.size()-1))) {
                             ctx.nav.route.addAll(path);
-                        } else {
-                            // Dead end or skylight pit: immediately commit to carving an upward staircase to open surface!
+                        } else if(!ctx.nav.climbTunnel(w,pos)) {
                             surfaceDigFallback=true;
                         }
                     }
                     if(ctx.nav.active()) {
                         ctx.label("Returning to surface  |  "+ctx.nav.remaining()+" steps");
                         var res=ctx.nav.follow(ctx.c,false);
-                        if(res==Walk.Navigator.StepResult.STUCK || (res==Walk.Navigator.StepResult.ARRIVED && !Skills.EscapeSkill.onOpenSurface(w,pos))) {
+                        // At the end of each ascent leg, plan again from the actual new position.
+                        if(res==Walk.Navigator.StepResult.STUCK) {
                             ctx.nav.clear();
                             surfaceDigFallback=true;
                         } else {
@@ -584,7 +569,7 @@ final class WorldSkills {
                     if(ctx.isResourceSaturated(kind)) return false;
                     if(!RecipeEngine.isUsefulOreResource(ctx.c,kind)) return false;
                     if("descend".equals(mode) && coalHave>=8 && "coal_ore".equals(kind)) return false;
-                    return pos.getSquaredDistance(q)<=16 || CaveSkill.hasClearLineOfSight(w,eye,q.toCenterPos(),q);
+                    return CaveSkill.hasClearLineOfSight(w,eye,q.toCenterPos(),q);
                 },7);
                 if(exposedOre!=null && pos.getSquaredDistance(exposedOre)<=49) {
                     String kind=SkillContext.classifyResource(w.getBlockState(exposedOre));
@@ -597,6 +582,10 @@ final class WorldSkills {
                     seedVein(ctx,exposedOre);
                     return Status.RUNNING;
                 }
+            }
+            if(!shallowStone && activeBreak==null && stepsDone>=lastGalleryScan+3 && p.isOnGround()) {
+                lastGalleryScan=stepsDone;
+                if(CaveSkill.noticedAlongRoute(ctx)) return finishMine(ctx,Status.SUCCEEDED,"visible_opening");
             }
             int targetStopY=ctx.bestPickaxeTier()<=2?16:-54;
             if("descend".equals(mode) && pos.getY()<=targetStopY) {
@@ -625,6 +614,8 @@ final class WorldSkills {
                 if(st.isAir() || st.isReplaceable()) {
                     // Don't burn staircase descent step budget on inline ore vein blocks so Alden still reaches Y=16..40!
                     if(!inlineVein) stepsDone++;
+                    lastOre=activeBreak;
+                    pickupTicks=1;
                     activeBreak=null;
                     aimTicks=0;
                     replans=0;
@@ -649,8 +640,7 @@ final class WorldSkills {
                     return Status.RUNNING;
                 }
             }
-            pickupTicks=1;
-            return Status.RUNNING;
+            return Status.SUCCEEDED;
         }
 
         /** Underground mining protects stations + their direct floor & active build boxes, while surface mining preserves full base protection! */
@@ -2158,7 +2148,7 @@ final class WorldSkills {
         public String id() { return "store"; }
         public String project() { return "Chest ("+mode+")"; }
         public boolean worldModifying() { return true; }
-        public boolean canRun(SkillContext ctx) { return ctx.hasLocalChest(); }
+        public boolean canRun(SkillContext ctx) { return ctx.hasLocalChest() && ctx.canTransfer(mode); }
         public boolean isSatisfied(SkillContext ctx) { return ctx.chestDone; }
 
         public void onStart(SkillContext ctx) {

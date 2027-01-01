@@ -639,6 +639,7 @@ final class Skills {
     // 4. Universal Smelter: smelt(<any RecipeType.SMELTING item in bag>)
     // -------------------------------------------------------------------------
     static final class SmeltSkill implements Skill {
+        private BlockPos collectFrom;
         private final String query;
         private int retries, replans, totalTicks, stillTicks, furnaceSwaps;
         private Vec3d lastMoveAnchor;
@@ -648,7 +649,7 @@ final class Skills {
         public boolean worldModifying() { return true; }
         public boolean canRun(SkillContext ctx) {
             if(!ctx.allowWorldModify || !ctx.hasLocalFurnace()) return false;
-            if("collect".equals(query)) return ctx.furnaceReadyTick>0;
+            if("collect".equals(query)) return ctx.furnaceReadyTick()>0 && ctx.furnaceReadyTick()<=ctx.ticks;
             return !RecipeEngine.smeltableInBag(ctx.c).isEmpty() && RecipeEngine.hasUsableFuel(ctx.c);
         }
         public boolean isSatisfied(SkillContext ctx) { return ctx.smeltDone; }
@@ -657,14 +658,16 @@ final class Skills {
             lastMoveAnchor=ctx.c.player!=null?ctx.c.player.getPos():null;
             ctx.smeltDone=false; ctx.smeltFailed=false;
             ctx.pendingSmeltTarget=query;
+            collectFrom="collect".equals(query)?ctx.furnace:null;
             ctx.nav.clear();
             ctx.intent(project(),"Heading to the furnace to smelt "+(query.isEmpty()?"supplies":query)+".");
         }
         public Status tick(SkillContext ctx) {
             if(ctx.smeltFailed) return Status.FAILED;
             if(isSatisfied(ctx)) { ctx.b.reward(30); return Status.SUCCEEDED; }
-            if(!ctx.hasLocalFurnace() || ctx.furnace==null || ++totalTicks>640) {
-                if("collect".equals(query)) ctx.furnaceReadyTick=ctx.ticks+600;
+            if(!ctx.hasLocalFurnace() || ctx.furnace==null || ++totalTicks>640 ||
+               (collectFrom!=null && !collectFrom.equals(ctx.furnace))) {
+                ctx.deferBatch(collectFrom);
                 return Status.FAILED;
             }
             var p=ctx.c.player;
@@ -688,7 +691,7 @@ final class Skills {
                     if(!"collect".equals(query) && ++furnaceSwaps<3 && ctx.hasLocalFurnace() && ctx.furnace!=null && !ctx.furnace.equals(badF)) {
                         return Status.RUNNING;
                     }
-                    if("collect".equals(query)) ctx.furnaceReadyTick=ctx.ticks+600;
+                    ctx.deferBatch(collectFrom);
                     return Status.FAILED;
                 }
                 return Status.RUNNING;
@@ -710,7 +713,7 @@ final class Skills {
                         return Status.RUNNING;
                     }
                     System.out.println("SMELT fail target="+query+" reason=unreachable_furnace furnace="+(badF!=null?badF.toShortString():"none"));
-                    if("collect".equals(query)) ctx.furnaceReadyTick=ctx.ticks+600;
+                    ctx.deferBatch(collectFrom);
                     return Status.FAILED;
                 }
                 lastMoveAnchor=p.getPos();
@@ -735,7 +738,7 @@ final class Skills {
                     return Status.RUNNING;
                 }
                 System.out.println("SMELT fail target="+query+" reason=furnace_occluded furnace="+(badF!=null?badF.toShortString():"none"));
-                if("collect".equals(query)) ctx.furnaceReadyTick=ctx.ticks+600;
+                ctx.deferBatch(collectFrom);
                 return Status.FAILED;
             }
             return Status.RUNNING;
@@ -752,9 +755,11 @@ final class Skills {
         private LivingEntity prey;
         private BlockPos lastPlanPos;
         private Vec3d killPos;
-        private int chaseTicks, pickupTicks, staleTicks, unseenTicks, navFails, invBefore;
+        private int chaseTicks, pickupTicks, staleTicks, unseenTicks, navFails;
         private float startPreyHp;
-        private boolean dealtDamage, sawDrops;
+        private boolean dealtDamage, needMeal;
+        private final Map<Item,Integer> before=new HashMap<>();
+        private final Set<Item> seenLoot=new HashSet<>();
         private double bestDist=Double.POSITIVE_INFINITY;
         private String failReason="";
         HuntSkill(String target,ClassBrain.Archetype arch) {
@@ -823,20 +828,28 @@ final class Skills {
             return best;
         }
 
-        private static int totalInvCount(SkillContext ctx) {
-            int sum=0;
-            for(var s:ctx.c.player.getInventory().main) sum+=s.getCount();
-            return sum;
+        private boolean collected(SkillContext ctx) {
+            for(var stack:ctx.c.player.getInventory().main) {
+                if(stack.isEmpty()) continue;
+                var item=stack.getItem();
+                if(!Combat.isSafeFood(stack) && (needMeal || !seenLoot.contains(item))) continue;
+                if(ctx.count(item)>before.getOrDefault(item,0)) return true;
+            }
+            return false;
         }
 
         public boolean canRun(SkillContext ctx) { return findPrey(ctx)!=null; }
-        public boolean isSatisfied(SkillContext ctx) { return prey!=null && !prey.isAlive() && pickupTicks>=32 && totalInvCount(ctx)>invBefore; }
+        public boolean isSatisfied(SkillContext ctx) { return prey!=null && !prey.isAlive() && pickupTicks>=32 && collected(ctx); }
         public void onStart(SkillContext ctx) {
             prey=findPrey(ctx);
             chaseTicks=0; pickupTicks=0; staleTicks=0; unseenTicks=0; navFails=0;
-            lastPlanPos=null; killPos=null; dealtDamage=false; sawDrops=false; failReason="";
+            lastPlanPos=null; killPos=null; dealtDamage=false; seenLoot.clear(); failReason="";
             startPreyHp=prey!=null?prey.getHealth():0f;
-            invBefore=totalInvCount(ctx);
+            before.clear();
+            for(var stack:ctx.c.player.getInventory().main)
+                if(!stack.isEmpty()) before.merge(stack.getItem(),stack.getCount(),Integer::sum);
+            needMeal="food".equals(query) || (prey instanceof AnimalEntity &&
+                ctx.c.player.getHungerManager().getFoodLevel()<15 && Combat.countSafeFood(ctx.c.player)==0);
             bestDist=prey!=null?ctx.c.player.distanceTo(prey):Double.POSITIVE_INFINITY;
             ctx.nav.clear();
             String species=prey!=null?prey.getType().getName().getString().toLowerCase(Locale.ROOT):query;
@@ -848,14 +861,19 @@ final class Skills {
             if(prey==null) { failReason="no_prey"; return Status.FAILED; }
             if(!prey.isAlive()) {
                 // Minecraft mob drops spawn at end of the 20-tick death animation! Wait at killPos, then collect all drops cleanly.
-                if(killPos==null) {
+                if(pickupTicks==0) {
                     killPos=prey.getPos();
                     System.out.println("HUNT kill "+prey.getType().getName().getString().toLowerCase(Locale.ROOT)+" after "+chaseTicks+"t at "+prey.getBlockPos().toShortString());
                 }
                 pickupTicks++;
-                var drops=ctx.c.world.getEntitiesByClass(ItemEntity.class,p.getBoundingBox().expand(8.5),e->e.isAlive());
+                var drops=ctx.c.world.getEntitiesByClass(ItemEntity.class,p.getBoundingBox().expand(8.5),
+                    e->e.isAlive() && e.getPos().squaredDistanceTo(killPos)<=16 &&
+                       (!needMeal || Combat.isSafeFood(e.getStack())));
                 if(!drops.isEmpty()) {
-                    sawDrops=true;
+                    drops.sort(Comparator.comparingInt((ItemEntity e)->Combat.isSafeFood(e.getStack())?0:1)
+                        .thenComparingDouble(e->e.squaredDistanceTo(p)));
+                    for(var drop:drops) seenLoot.add(drop.getStack().getItem());
+                    if(ctx.freeInventorySlots()==0) ctx.dropExcessBulkIfFull(1);
                     ctx.label("Collecting hunt drops ("+drops.size()+")");
                     if(drops.get(0).distanceTo(p)>0.55) Walk.moveToward(ctx.c,drops.get(0).getPos(),true);
                     if(pickupTicks<110) return Status.RUNNING;
@@ -864,8 +882,8 @@ final class Skills {
                     if(p.getPos().distanceTo(killPos)>1.4) Walk.moveToward(ctx.c,killPos,false);
                     return Status.RUNNING;
                 }
-                if(totalInvCount(ctx)>invBefore || sawDrops) {
-                    System.out.println("HUNT collected drops invDelta="+(totalInvCount(ctx)-invBefore));
+                if(collected(ctx)) {
+                    System.out.println("HUNT collected drops verified, food required="+needMeal);
                     return Status.SUCCEEDED;
                 }
                 failReason="no_pickup";
@@ -1073,7 +1091,7 @@ final class Skills {
         private BlockPos goalPos, lastLegPos, startPos;
         private String startBiome="";
         private EscapeSkill canopyHelper;
-        private boolean foodScouting;
+        private boolean foodScouting, seekingBank;
         MoveSkill(String target) {
             this.target=(target==null || target.isBlank())?"explore":target.toLowerCase(Locale.ROOT).strip();
         }
@@ -1091,6 +1109,7 @@ final class Skills {
         }
         public boolean isSatisfied(SkillContext ctx) {
             var p=ctx.c.player;
+            if("outside".equals(target)) return outside(ctx,p.getBlockPos());
             if(target.startsWith("base_")) return goalPos!=null && p.getBlockPos().getSquaredDistance(goalPos)<=12*12;
             if("land".equals(target)) return !p.isTouchingWater() && EscapeSkill.onOpenSurface(ctx.c.world,p.getBlockPos());
             if("bed".equals(target)) return goalPos!=null && p.getBlockPos().getSquaredDistance(goalPos)<=24*24 && ctx.hasLocalBed();
@@ -1126,12 +1145,18 @@ final class Skills {
         }
 
         public void onStart(SkillContext ctx) {
-            moveTicks=0; legs=0; replans=0; goalPos=null; heading=null; canopyHelper=null; foodScouting=false;
+            moveTicks=0; legs=0; replans=0; goalPos=null; heading=null; canopyHelper=null; foodScouting=false; seekingBank=false;
             ctx.nav.clear();
             var p=ctx.c.player.getBlockPos();
             startPos=p; progressAnchor=ctx.c.player.getPos(); stillTicks=0; blockedReason="";
             lastLegPos=p;
             startBiome=ctx.c.world.getBiome(p).getKey().map(k->k.getValue().getPath()).orElse("");
+            if(ctx.playerMemory!=null && (ActionHistory.openEndedTravel(target) || target.startsWith("base_")))
+                ctx.playerMemory.departure(ctx.c,true);
+            if("outside".equals(target)) {
+                ctx.intent(project(),"Looking for a walkable exit to daylight.");
+                return;
+            }
             boolean needFood=Combat.countSafeFood(ctx.c.player)<2 || ctx.c.player.getHungerManager().getFoodLevel()<=14;
             if("land".equals(target)) {
                 if(ctx.c.world.getBlockState(p.down()).isIn(BlockTags.LEAVES) && ctx.allowWorldModify) {
@@ -1153,7 +1178,7 @@ final class Skills {
             } else if(target.startsWith("base_")) {
                 goalPos=ctx.playerMemory.oldBase(ctx.c,target);
             } else if("range".equals(target)) {
-                var origin=ctx.playerMemory.departure(ctx.c,true);
+                var origin=ctx.playerMemory.departure(ctx.c,false);
                 double angle=p.getSquaredDistance(origin)>24*24
                     ?Math.atan2(p.getZ()-origin.getZ(),p.getX()-origin.getX())
                     :Double.isNaN(ctx.lastExploreAngle)?Math.random()*2*Math.PI:ctx.lastExploreAngle;
@@ -1257,24 +1282,91 @@ final class Skills {
             return false;
         }
 
+        private int bankRetry;
+        private boolean bankRoute;
+        private boolean swimToBank(SkillContext ctx) {
+            var p=ctx.c.player;
+            var w=ctx.c.world;
+            var pos=p.getBlockPos();
+            // Keep the original destination. Find a connected landing, not a cliff top seen from the water.
+            if(p.isSubmergedInWater() && (w.isSkyVisible(pos) || Walk.waterSurface(w,pos.up()))) {
+                ctx.c.options.jumpKey.setPressed(true);
+                ctx.label("Swimming up to find a bank");
+                return true;
+            }
+            if(!bankRoute || !ctx.nav.active()) {
+                if(ctx.ticks<bankRetry) return false;
+                bankRetry=ctx.ticks+30;
+                bankRoute=false;
+                ctx.nav.clear();
+                java.util.function.Predicate<BlockPos> landing=q->Walk.safe(w,q) &&
+                    w.getFluidState(q.down()).isEmpty() &&
+                    !w.getBlockState(q.down()).isIn(BlockTags.LEAVES) &&
+                    !Walk.isSealedInTinyBurrow(w,q);
+                var path=Walk.findPath(w,pos,landing,null,ctx.nav.activeBlocked(),2400,32,true);
+                if(path.isEmpty() || !landing.test(path.getLast())) return false;
+                ctx.nav.route.addAll(path);
+                bankRoute=true;
+            }
+            ctx.label("Swimming to a reachable bank  |  "+ctx.nav.remaining()+" steps");
+            ctx.c.options.jumpKey.setPressed(true);
+            var result=ctx.nav.follow(ctx.c,false);
+            if(result!=Walk.Navigator.StepResult.MOVING) {
+                bankRoute=false;
+                ctx.nav.clear();
+            }
+            return true;
+        }
+
+        private boolean outside(SkillContext ctx,BlockPos pos) {
+            var w=ctx.c.world;
+            return w.isSkyVisible(pos) && w.getFluidState(pos).isEmpty() &&
+                w.getFluidState(pos.down()).isEmpty() && Walk.safe(w,pos);
+        }
+
+        private Status walkOutside(SkillContext ctx) {
+            var here=ctx.c.player.getBlockPos();
+            if(outside(ctx,here)) return Status.SUCCEEDED;
+            if(++moveTicks>240 || replans>=3) {
+                blockedReason="exit_blocked";
+                return Status.FAILED;
+            }
+            if(!ctx.nav.active()) {
+                replans++;
+                // No target coordinates or digging. Accept only a complete walk to dry open ground.
+                var path=Walk.findPath(ctx.c.world,here,q->outside(ctx,q),null,ctx.nav.activeBlocked(),1600,24);
+                if(path.isEmpty() || !outside(ctx,path.getLast())) {
+                    blockedReason="no_walkable_exit";
+                    return Status.FAILED;
+                }
+                ctx.nav.route.addAll(path);
+            }
+            ctx.label("Walking outside  |  "+ctx.nav.remaining()+" steps");
+            if(ctx.nav.follow(ctx.c,false)==Walk.Navigator.StepResult.STUCK) ctx.nav.clear();
+            return Status.RUNNING;
+        }
+
         public Status tick(SkillContext ctx) {
+            if("outside".equals(target)) return walkOutside(ctx);
             if(canopyHelper!=null) return canopyHelper.tick(ctx);
             boolean expedition=ActionHistory.openEndedTravel(target);
             if(isSatisfied(ctx) && (!expedition || scouted(ctx))) return Status.SUCCEEDED;
             // A* can keep replanning while the body remains pinned. Measure across route changes.
             var body=ctx.c.player;
             var now=body.getPos();
-            if(body.isTouchingWater() || Math.hypot(now.x-progressAnchor.x,now.z-progressAnchor.z)>=1.5 ||
+            if(Math.hypot(now.x-progressAnchor.x,now.z-progressAnchor.z)>=1.5 ||
                 (body.isOnGround() && Math.abs(now.y-progressAnchor.y)>=2)) {
                 progressAnchor=now;
                 stillTicks=0;
             } else if(++stillTicks==100) {
+                if(body.isTouchingWater()) seekingBank=true;
                 var next=ctx.nav.route.peekFirst();
                 if(next!=null) ctx.nav.markBlocked(next,240);
                 ctx.nav.clear();
                 System.out.println("TRAVEL stalled "+target+" at "+now+" next="+next+" yaw="+body.getYaw()+" collision="+body.horizontalCollision);
             } else if(stillTicks>=200) {
                 ctx.nav.clear();
+                if("furnace".equals(target) && goalPos!=null) ctx.markStationUnreachable(goalPos,1800);
                 blockedReason="blocked_no_displacement";
                 return Status.FAILED;
             }
@@ -1292,6 +1384,9 @@ final class Skills {
                 ctx.nav.clear();
                 return Status.SUCCEEDED;
             }
+            if(expedition && !foodScouting && moveTicks%30==0 && scouted(ctx) &&
+               ctx.c.world.getTimeOfDay()%24000<11500 && CaveSkill.noticedAlongRoute(ctx))
+                return Status.SUCCEEDED;
             // During long expeditions, pause to take in a brand-new biome once we've traveled at least 36 blocks!
             if(expedition && moveTicks%20==0 && startPos!=null && !startBiome.isEmpty() &&
                ctx.c.player.getBlockPos().getSquaredDistance(startPos)>=36*36) {
@@ -1307,7 +1402,12 @@ final class Skills {
             boolean feetInFluid=!ctx.c.world.getFluidState(p.getBlockPos()).isEmpty();
             boolean bobbingOverWater=!p.isOnGround() && (feetInFluid || !ctx.c.world.getFluidState(p.getBlockPos().down()).isEmpty());
             boolean inWater=p.isTouchingWater() || bobbingOverWater;
+            if(!inWater && bankRoute) { ctx.nav.clear(); bankRoute=false; seekingBank=false; }
             if(inWater) {
+                if("land".equals(target) || p.horizontalCollision ||
+                    (isFixedTravel() && goalPos!=null && goalPos.getY()-p.getY()>3 &&
+                     p.getBlockPos().getSquaredDistance(goalPos.withY(p.getBlockY()))<144)) seekingBank=true;
+                if(seekingBank && swimToBank(ctx)) return Status.RUNNING;
                 ctx.nav.clear();
                 boolean fixedDest=isFixedTravel();
                 BlockPos swimTarget=goalPos;
@@ -1401,7 +1501,32 @@ final class Skills {
     /** Escapes flooded caves, enclosed pits, open water, or tall tree canopies to open dry ground. */
     static final class EscapeSkill implements Skill {
         private int replans, digTicks;
-        private boolean diggingOut, openWaterSwim, descendCanopy;
+        private boolean diggingOut, openWaterSwim, descendCanopy, shortExit;
+        private BlockPos lastDryCheck, unchangedTarget;
+        private int unchangedTicks;
+
+        private static boolean daylight(SkillContext ctx,BlockPos q) {
+            var w=ctx.c.world;
+            return w.isSkyVisible(q) && Walk.safe(w,q) && w.getFluidState(q).isEmpty() &&
+                w.getFluidState(q.down()).isEmpty() && !w.getBlockState(q.down()).isIn(BlockTags.LEAVES);
+        }
+
+        private boolean tryDaylight(SkillContext ctx,BlockPos from) {
+            if(from.equals(lastDryCheck)) return false;
+            lastDryCheck=from;
+            if(ctx.c.world.isSkyVisible(from)) return false;
+            var path=Walk.findPath(ctx.c.world,from,q->daylight(ctx,q),null,ctx.nav.activeBlocked(),400,12);
+            if(path.isEmpty() || !daylight(ctx,path.getLast())) return false;
+            // A skylight or cliff shelf can be in the very pocket that triggered escape.
+            // Do not interrupt an upward staircase just to walk back onto that tile.
+            if(Walk.sealedPocket(ctx.c.world,path.getLast(),65)) return false;
+            ctx.nav.clear();
+            ctx.nav.route.addAll(path);
+            shortExit=true;
+            diggingOut=false;
+            ctx.intent(project(),"Walking out from under cover.");
+            return true;
+        }
         private MoveSkill swimHelper;
         private Direction stairDir=Direction.EAST;
         private BlockPos digTarget, stepGoal;
@@ -1498,23 +1623,27 @@ final class Skills {
             var w=ctx.c.world;
             var pos=p.getBlockPos();
             if(p.isTouchingWater()) return false;
-            return onOpenSurface(w,pos);
+            return (shortExit && daylight(ctx,pos)) || onOpenSurface(w,pos);
         }
         public void onStart(SkillContext ctx) {
+            shortExit=false; lastDryCheck=null; unchangedTarget=null; unchangedTicks=0;
             replans=0; digTicks=0; diggingOut=false; openWaterSwim=false; descendCanopy=false; swimHelper=null; digTarget=null; stepGoal=null;
             ctx.nav.clear();
             var w=ctx.c.world;
             var start=ctx.c.player.getBlockPos();
-            if(ctx.c.player.isTouchingWater() && w.isSkyVisible(start)) {
+            if(ctx.c.player.isTouchingWater() && (w.isSkyVisible(start) || Walk.waterSurface(w,start))) {
                 openWaterSwim=true;
                 swimHelper=new MoveSkill("land");
                 swimHelper.onStart(ctx);
                 return;
             }
+            if(tryDaylight(ctx,start)) return;
             var path=Walk.findPath(w,start,p->onOpenSurface(w,p),null,ctx.nav.activeBlocked(),3000,40,true);
             if(!path.isEmpty() && onOpenSurface(w,path.get(path.size()-1))) {
                 ctx.nav.route.addAll(path);
                 ctx.intent(project(),"Heading out to open ground.");
+            } else if(ctx.nav.climbTunnel(w,start)) {
+                ctx.intent(project(),"Following an existing tunnel uphill.");
             } else if(ctx.allowWorldModify && w.getBlockState(start.down()).isIn(BlockTags.LEAVES)) {
                 descendCanopy=true;
                 ctx.intent(project(),"Climbing down safely through the tree canopy.");
@@ -1532,6 +1661,16 @@ final class Skills {
         }
         public Status tick(SkillContext ctx) {
             if(isSatisfied(ctx)) return Status.SUCCEEDED;
+            // Air recovery can end with feet still one cell below a covered water surface.
+            // Switch out of the digging fallback as soon as a swimmable channel appears.
+            if(!openWaterSwim && ctx.c.player.isTouchingWater()) {
+                var feet=ctx.c.player.getBlockPos();
+                if(Walk.waterSurface(ctx.c.world,feet) || Walk.waterSurface(ctx.c.world,feet.up())) {
+                    openWaterSwim=true;
+                    swimHelper=new MoveSkill("land");
+                    swimHelper.onStart(ctx);
+                }
+            }
             if(openWaterSwim && swimHelper!=null) return swimHelper.tick(ctx);
             if(descendCanopy) {
                 var p=ctx.c.player;
@@ -1597,7 +1736,9 @@ final class Skills {
                 ctx.label("Escaping  |  "+ctx.nav.remaining()+" steps");
                 var res=ctx.nav.follow(ctx.c,true);
                 if(res==Walk.Navigator.StepResult.STUCK) return Status.FAILED;
-                return res==Walk.Navigator.StepResult.ARRIVED?(isSatisfied(ctx)?Status.SUCCEEDED:Status.FAILED):Status.RUNNING;
+                if(res!=Walk.Navigator.StepResult.ARRIVED) return Status.RUNNING;
+                if(isSatisfied(ctx)) return Status.SUCCEEDED;
+                return ctx.nav.climbTunnel(ctx.c.world,ctx.c.player.getBlockPos())?Status.RUNNING:Status.FAILED;
             }
             var p=ctx.c.player;
             var w=ctx.c.world;
@@ -1609,9 +1750,26 @@ final class Skills {
                 } else if(++digTicks<50) {
                     ctx.label("Climbing escape stairs");
                     Walk.moveToward(ctx.c,Vec3d.ofBottomCenter(stepGoal),false);
-                    if(p.isOnGround() && stepGoal.getY()>cur.getY()) ctx.c.options.jumpKey.setPressed(true);
+                    if(p.isTouchingWater() || (p.isOnGround() && stepGoal.getY()>cur.getY()))
+                        ctx.c.options.jumpKey.setPressed(true);
                     return Status.RUNNING;
-                } else { stepGoal=null; digTicks=0; }
+                } else {
+                    ctx.nav.markBlocked(stepGoal,240);
+                    stepGoal=null; digTicks=0;
+                    stairDir=stairDir.rotateYClockwise();
+                    if(++replans>6) return Status.FAILED;
+                }
+            }
+            // In a flooded stairwell, take a dry ledge before opening another wall.
+            if(p.isTouchingWater() && Walk.clear(w,cur.up(2))) {
+                for(var dir:Direction.Type.HORIZONTAL) {
+                    var ledge=cur.offset(dir).up();
+                    if(!ctx.nav.activeBlocked().contains(ledge) && Walk.safe(w,ledge) &&
+                       w.getFluidState(ledge).isEmpty() && w.getFluidState(ledge.down()).isEmpty()) {
+                        stepGoal=ledge; stairDir=dir; digTicks=0;
+                        return Status.RUNNING;
+                    }
+                }
             }
             for(int i=0;i<4;i++) {
                 var ahead=cur.offset(stairDir);
@@ -1628,6 +1786,7 @@ final class Skills {
             }
             var ahead=cur.offset(stairDir);
             BlockPos nextBlock=null;
+            if(tryDaylight(ctx,cur)) return Status.RUNNING;
             if(clearable(ctx,cur.up(2))) nextBlock=cur.up(2);
             else if(clearable(ctx,ahead.up(1))) nextBlock=ahead.up(1);
             else if(clearable(ctx,ahead.up(2))) nextBlock=ahead.up(2);
@@ -1636,6 +1795,12 @@ final class Skills {
             else if(clearable(ctx,ahead)) nextBlock=ahead;
             else { stairDir=stairDir.rotateYClockwise(); return ++replans>8?Status.FAILED:Status.RUNNING; }
 
+            // A successful raycast is not progress. Never mine through a roof or station to escape.
+            var block=w.getBlockState(nextBlock);
+            if(block.isIn(BlockTags.SLABS) || block.isIn(BlockTags.STAIRS) || block.isIn(BlockTags.PLANKS) ||
+                block.isIn(BlockTags.LOGS) || block.hasBlockEntity()) return Status.FAILED;
+            if(!nextBlock.equals(unchangedTarget)) { unchangedTarget=nextBlock; unchangedTicks=0; }
+            if(++unchangedTicks>180) return Status.FAILED;
             ctx.label("Digging stairs up (Y="+cur.getY()+")");
             ctx.selectBestToolFor(w.getBlockState(nextBlock));
             if(!nextBlock.equals(digTarget)) { digTarget=nextBlock; digTicks=0; }
@@ -1728,6 +1893,8 @@ final class Skills {
     static final class LevelUpSkill implements Skill {
         private final ClassBrain.Archetype arch;
         private final int caution;
+        private ClassBrain.SkillNodeCandidate pick;
+        private int sentAt,spentBefore;
         private boolean done;
         LevelUpSkill(ClassBrain.Archetype arch,int caution) { this.arch=arch; this.caution=caution; }
         public String id() { return "levelup"; }
@@ -1738,12 +1905,20 @@ final class Skills {
             return tree.totalPointsLeft()>0 && !tree.affordable().isEmpty();
         }
         public boolean isSatisfied(SkillContext ctx) { return done; }
-        public void onStart(SkillContext ctx) { done=false; ctx.nav.clear(); }
+        public void onStart(SkillContext ctx) { done=false; pick=null; ctx.nav.clear(); }
         public Status tick(SkillContext ctx) {
             var tree=ClassBrain.ModBridge.inspectSkillTrees();
-            var pick=ClassBrain.pickBestNode(arch,tree.affordable(),caution);
-            if(pick==null) return Status.FAILED;
-            if(ClassBrain.ModBridge.unlockSkillNode(pick.categoryId(),pick.skillId())) {
+            if(pick==null) {
+                pick=ClassBrain.pickBestNode(arch,tree.affordable(),caution);
+                if(pick==null || !ClassBrain.ModBridge.unlockSkillNode(pick.categoryId(),pick.skillId()))
+                    return Status.FAILED;
+                sentAt=ctx.ticks;
+                spentBefore=tree.totalSpentPoints();
+                return Status.RUNNING;
+            }
+            // Wait for the synchronized skill tree before recording credit for a purchase.
+            if(tree.totalSpentPoints()>spentBefore && tree.affordable().stream().noneMatch(n->
+                n.categoryId().equals(pick.categoryId()) && n.skillId().equals(pick.skillId()))) {
                 done=true;
                 String msg="Unlocked "+pick.title()+" ("+pick.categoryTitle()+") for my "+arch.id+" build.";
                 ctx.b.remember(msg);
@@ -1751,7 +1926,7 @@ final class Skills {
                 ctx.b.reward(35);
                 return Status.SUCCEEDED;
             }
-            return Status.FAILED;
+            return ctx.ticks-sentAt>=80?Status.FAILED:Status.RUNNING;
         }
     }
 

@@ -59,6 +59,13 @@ final class RecipePriorities {
     final Map<String,List<Recipe>> recipes=new HashMap<>();
     final List<Recipe> gear=new ArrayList<>();
     final Map<String,List<String>> smeltInputs=new HashMap<>();
+    void addSmeltInput(String output,String input,boolean durable) {
+        // Never plan an upgrade by recycling a tool or armor. Count each usable input once
+        // even when a pack registers the same recipe under several IDs or tags.
+        if(durable) return;
+        var inputs=smeltInputs.computeIfAbsent(output,k->new ArrayList<>());
+        if(!inputs.contains(input)) inputs.add(input);
+    }
     final Set<String> beds=new LinkedHashSet<>(), wool=new LinkedHashSet<>();
     final Map<String,Integer> meals=new LinkedHashMap<>();
     final Set<String> logs=new HashSet<>(), stone=new HashSet<>();
@@ -182,6 +189,14 @@ final class RecipePriorities {
             if(value>score) { score=value; best=n; }
         }
         return best;
+    }
+    Need armorBeforeReplacement(Map<String,Integer> bag,Set<String> dominated,boolean previousIronPick,
+                                int tier,int durability,int armor) {
+        if(!previousIronPick || tier!=2 || durability<48 || armor>=8) return null;
+        return gear.stream().filter(r->r.armor>0 && !dominated.contains(r.output) && !r.slots.isEmpty() &&
+                r.slots.stream().allMatch(slot->slot.contains("iron_ingot")))
+            .map(r->estimate(r,bag)).min(Comparator.comparingInt(Need::missing)
+                .thenComparing(Comparator.comparingInt(Need::armor).reversed())).orElse(null);
     }
     record BedRoute(String result,int woolHeld,int woolRequired,int missingOther) {}
     BedRoute bed(Map<String,Integer> bag) {
@@ -328,6 +343,11 @@ final class RecipePriorities {
             if(allowed.contains("smelt:"+input)) return "smelt:"+input;
         return null;
     }
+    static boolean excessSeedStack(int free,int total,int stack,int limit) {
+        // Only in a tool/output emergency, keep two stacks unless completely full, then preserve one.
+        return free<=1 && limit>0 && stack>0 && total-stack>=(free==0?1L:2L)*limit;
+    }
+
     /**
      * Universal auto-eat vs cooking policy (vanilla + modded):
      * Prefer cooking raw foods for 2.5x-3x nutrition & 6x saturation whenever fuel/furnace access exists.

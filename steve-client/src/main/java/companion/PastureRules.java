@@ -129,6 +129,17 @@ final class PastureRules {
     // unknown containers, and penned/named/tamed livestock!
     // -------------------------------------------------------------------------
     // A dry building pad can tolerate a small amount of grading, not a cliff.
+    // Fine sampling for outdoor projects. Keep near the chosen site before scouting inland.
+    record Offset(int x,int z) { int distanceSquared(){return x*x+z*z;} }
+    static final List<Offset> LOCAL_PLOTS=localPlots();
+    private static List<Offset> localPlots() {
+        var plots=new ArrayList<Offset>();
+        for(int x=-18;x<=18;x+=2) for(int z=-18;z<=18;z+=2)
+            if(x*x+z*z<=18*18) plots.add(new Offset(x,z));
+        plots.sort(Comparator.comparingInt(Offset::distanceSquared));
+        return List.copyOf(plots);
+    }
+
     static boolean usableFootprint(int cells,int lowest,int highest,int wet,int grading) {
         return cells>0 && wet==0 && lowest>=-1 && highest<=1 && grading*3<=cells;
     }

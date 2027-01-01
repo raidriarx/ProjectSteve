@@ -588,6 +588,7 @@ final class ProjectAdvisor {
         }
     }
     void survival(RecipePriorities index,Map<String,Integer> bag,boolean hasBed) {
+        if(!s.night && !s.addressed) offer("move:outside",87,"walk out of cover to scout or resume outdoor work");
         boolean low=s.meals<2 || s.food<=14;
         var meal=index.meal(bag,allowed);
         if(meal!=null) offer(meal.action(),low?109:65,"prepare "+meal.result()+" (food +"+meal.nutrition()+")");
@@ -633,6 +634,30 @@ final class ProjectAdvisor {
             offer("craft:shield",78,"basic defense");
     }
     // Use live pick/armor recipes as the trigger across ALL harvest tiers (tier 2 -> iron; tier >= 3 -> iron armor & diamonds/modded tiers!).
+    // Three blocks of clearance per stair plus a reserve for a vein and the way back.
+    private RecipePriorities.Need armorReserve;
+    void reserveArmor(RecipePriorities.Need armor) {
+        armorReserve=armor;
+        if(allowed.size()>1) allowed.remove("craft:iron_pickaxe");
+        report.put("resourcePlan","Stone can mine iron. Save iron for "+armor.output()+" before another iron pick.");
+    }
+
+    // Both immediate advice and persistent objectives must agree on where to start branching.
+    static int prospectLayer(int tier,int armor,int uses) {
+        return tier>=3 && armor>=12 && uses>=48 ? -50 : 16;
+    }
+
+    static boolean needsSparePick(int y,int tier,int uses,int tools,int iron,int freeSlots) {
+        int clearance=3*Math.min(64,Math.max(0,y-16));
+        return tools==1 && tier==2 && iron<3 && freeSlots>=2 && uses<clearance+48;
+    }
+
+    // A stair step normally clears three blocks. Reserve the last vein and escape capacity.
+    static boolean needsDiggingPick(int y,int tier,int armor,int uses,int tools,int freeSlots) {
+        int descent=Math.max(0,y-prospectLayer(tier,armor,uses));
+        return tier>=3 && tools==1 && freeSlots>=1 && uses<3L*descent+80;
+    }
+
     private static boolean expedition(String action) {
         return action.equals("mine:cave") || action.equals("mine:descend") || action.equals("mine:branch");
     }
@@ -668,7 +693,7 @@ final class ProjectAdvisor {
             // If carrying raw iron/ores that can smelt into iron armor right now, process/surface cleanly.
             int rawIron=bag.getOrDefault("raw_iron",0)+bag.getOrDefault("iron_ore",0)+bag.getOrDefault("deepslate_iron_ore",0);
             int ironHeld=bag.getOrDefault("iron_ingot",0);
-            if(needArmor && (ironHeld>=4 || rawIron>=5)) {
+            if(needArmor && ironHeld+rawIron>=4) {
                 report.put("mining","Carried iron ready for armor ("+ironHeld+" ingots, "+rawIron+" raw). Smelt & craft armor before deeper trips.");
                 if(underground && allowed.contains("mine:surface") && !allowed.contains("smelt:raw_iron"))
                     offer("mine:surface",101,"return with iron for armor");
@@ -697,11 +722,31 @@ final class ProjectAdvisor {
             offer("gather:diamond_ore",110,"diamonds for upgrade");
             offer("gather:iron_ore",focusIron?108:102,"iron for armor & gear");
             offer("mine:vein",106,"work exposed ore vein before tunneling");
+            if(!allowed.contains("mine:cave") && !allowed.contains("mine:vein"))
+                offer("craft:stone_pickaxe",104,"use a stone pick for the descent and reserve the stronger pick for ore");
             preferGallery(bag,101);
-            int targetLayer=(focusIron && (s.armor<6 || durability<48))?16:-50;
+            int targetLayer=prospectLayer(s.tier,s.armor,durability);
             if(s.here.y()>targetLayer) offer("mine:descend",100,"descend toward Y="+targetLayer+" for "+targetDesc);
             else if(s.here.y()>=-58) offer("mine:branch",100,"branch mine at Y="+s.here.y()+" for "+targetDesc);
             else offer("mine:surface",94,"return toward ore layers");
+            return;
+        }
+        if(armorReserve!=null) {
+            int shortfall=armorReserve.deficits().getOrDefault("iron_ingot",0);
+            int raw=bag.getOrDefault("raw_iron",0)+bag.getOrDefault("iron_ore",0)+bag.getOrDefault("deepslate_iron_ore",0);
+            report.put("mining",armorReserve.output()+" needs "+shortfall+" more ingots. Have "+raw+" ore to process.");
+            if(shortfall<=raw) {
+                if(underground && !allowed.contains("smelt:raw_iron") && !allowed.contains("craft:"+armorReserve.output()))
+                    offer("mine:surface",100,"bring iron back for armor");
+            } else if(s.hp>=15 && s.food>=14 && s.meals>=2 && durability>=48 && (!s.night || underground)) {
+                offer("gather:iron_ore",108,"collect iron for armor");
+                offer("mine:vein",106,"inspect exposed veins");
+                if(bag.getOrDefault("torch",0)<4) offer("craft:torch",102,"light the return route");
+                else {
+                    preferGallery(bag,101);
+                    offer(s.here.y()>24?"mine:descend":s.here.y()>=10?"mine:branch":"mine:surface",98,"search iron layers for armor");
+                }
+            }
             return;
         }
         var route=index.recipes.getOrDefault("iron_pickaxe",List.of()).stream()
@@ -742,7 +787,9 @@ final class ProjectAdvisor {
         offer("gather:iron_ore",108,"iron for pick");
         offer("mine:vein",104,"work exposed ore before tunneling");
         preferGallery(bag,100);
-        if(s.here.y()>40) offer("mine:descend",98,"search lower for iron");
+        if(allowed.contains("craft:stone_pickaxe") && !allowed.contains("mine:cave") && !allowed.contains("mine:vein"))
+            offer("craft:stone_pickaxe",99,"pack a spare before leaving the workbench for a deep trip");
+        if(s.here.y()>24) offer("mine:descend",98,"search lower for iron");
         else if(s.here.y()>=10) offer("mine:branch",98,"search this layer for iron");
         else offer("mine:surface",94,"return toward iron search layers");
     }
@@ -813,7 +860,7 @@ final class ProjectAdvisor {
         report.put("processingGear",goal.output()+" -> "+step);
         // Protect this short dependency commitment against irrelevant quick guesses while keeping survival/safety/beds/food intact!
         var protect=new HashSet<String>(List.of(step,"continue","ponder","rest","escape","move:land","interact:bed",
-            "move:bed","shelter","mine:surface","smelt:collect","move:furnace","store:withdraw","farm:harvest","craft:bread"));
+            "move:bed","shelter","mine:surface","smelt:collect","move:furnace","store:withdraw","store:deposit","farm:harvest","craft:bread"));
         if(!readyGearUpgrade.isEmpty()) protect.add(readyGearUpgrade);
         for(String a:allowed) {
             if(a.endsWith("_bed") || a.startsWith("smelt:raw_") || a.equals("craft:"+goal.output())) protect.add(a);
@@ -866,6 +913,48 @@ final class ProjectAdvisor {
         allowed.removeAll(exhausted);
         for(String route:fresh) offer(route,101,"try a different route after repeated failures here");
         report.put("blockedHere",exhausted);
+    }
+
+    void inventoryPressure(int free,int travelBudget) {
+        if(free>3 || s.addressed || s.hp<=10 || s.food<=8 || foodDetour || s.night) return;
+        report.put("cargo",free+" slots free. Make room for drops and tool outputs before another trip.");
+        if(!allowed.contains("store:deposit")) {
+            if(free>1 || allowed.contains("mine:surface")) return;
+            var nearest=book.bases.nearest(s.here);
+            if(nearest==null) return;
+            String step=null;
+            if(nearest.distance(s.here)<=36*36 && Math.abs(s.here.y()-nearest.y())<=8) {
+                for(String candidate:List.of("place:chest","place:barrel","craft:chest","craft:barrel"))
+                    if(allowed.contains(candidate) && !stationAlternatives.containsKey(candidate)) {
+                        step=candidate;
+                        break;
+                    }
+            } else if(s.food>=15 && s.meals>0) {
+                // Prefer a known store. If stock is unknown, only suggest a nearby familiar site.
+                long best=Long.MAX_VALUE;
+                for(String action:allowed) if(action.startsWith("move:base_")) {
+                    var site=book.bases.resolve(action.substring(5),s.here);
+                    if(site==null) continue;
+                    long distance=site.at.distance(s.here);
+                    boolean store=book.places.stream().anyMatch(l->l.type().equals("chest") && BaseDiary.nearbyStorage(site.at,l.at()));
+                    long budgetSquared=(long)travelBudget*travelBudget;
+                    if(distance>(store?budgetSquared:budgetSquared/4)) continue;
+                    long cost=distance+(store?0:budgetSquared);
+                    if(cost<best) { best=cost; step=action; }
+                }
+            }
+            if(step==null) return;
+            offer(step,118,step.startsWith("move:")?"return to a familiar base to organize cargo":"set up storage at this base before collecting more");
+            report.put("cargoStep",step);
+            if(free==0 && s.meals>0) allowed.removeIf(a->a.equals("move:range") || a.startsWith("hunt:") || a.equals("store:withdraw"));
+            return;
+        }
+        offer("store:deposit",free<=1?121:101,"stash surplus in my chest before collecting more");
+        if(free<=1) {
+            // Pause discretionary extraction only when a storage action is actually available.
+            allowed.removeIf(a->expedition(a) || a.equals("mine:vein") || a.startsWith("gather:") ||
+                a.equals("move:range") || a.equals("store:withdraw"));
+        }
     }
 
     Map<String,Object> plan(String friend,boolean ponder) {

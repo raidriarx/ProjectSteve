@@ -39,7 +39,7 @@ final class ArchitectSkill implements Skill {
         if("scout".equals(mode)) return ctx.c.player!=null && ctx.c.world!=null && ctx.c.world.isSkyVisible(ctx.c.player.getBlockPos());
         if(!ctx.allowWorldModify || ctx.mindset==null || ctx.mindset.activeBuild==null) return false;
         var report=analyzeBuild(ctx,ctx.mindset.activeBuild);
-        return report.canActNow() || report.remaining()==0;
+        return report.total()>0 && (report.canActNow() || report.remaining()==0);
     }
 
     public boolean isSatisfied(SkillContext ctx) {
@@ -69,12 +69,17 @@ final class ArchitectSkill implements Skill {
     }
 
     public Status tick(SkillContext ctx) {
-        if("scout".equals(mode)) return tickScout(ctx);
+        if("scout".equals(mode) || scoutGoal!=null) return tickScout(ctx);
         return tickWork(ctx);
     }
 
     private Status tickScout(SkillContext ctx) {
-        if(scoutGoal==null) return Status.FAILED;
+        if(scoutGoal==null) {
+            var plan=ctx.mindset==null?null:ctx.mindset.activeBuild;
+            if(plan!=null && needsNewSite(ctx,plan) && !hasStarted(ctx.c.world,plan))
+                return failBuildWithObstacle(ctx,plan,"no_local_site_fits");
+            return Status.FAILED;
+        }
         var p=ctx.c.player;
         if(p.getBlockPos().getSquaredDistance(scoutGoal)<=9) {
             if(ctx.mindset!=null) {
@@ -82,6 +87,7 @@ final class ArchitectSkill implements Skill {
                 if(plan!=null && needsNewSite(ctx,plan)) {
                     int x=scoutGoal.getX()-plan.widthX()/2, z=scoutGoal.getZ()-plan.depthZ()/2;
                     if(siteState(ctx.c.world,plan,x,scoutGoal.getY(),z,true)!=SiteState.READY) return Status.FAILED;
+                    plan.clearObstacle();
                     plan.anchorX=x; plan.anchorY=scoutGoal.getY(); plan.anchorZ=z; plan.hasAnchor=true;
                     Journal.say("Homestead","Moved the plan onto a dry, level footprint.");
                 }
@@ -128,6 +134,8 @@ final class ArchitectSkill implements Skill {
             System.out.println("ARCHITECT invalidated '"+bp.name+"' after "+bp.obstacleStreak+" consecutive '"+reason+"' failures (releasing build lock)");
             Journal.say("Architect","Scrapped stalled plan '"+bp.name+"' after repeated "+reason.replace('_',' ')+" obstacles.");
             if(ctx.mindset!=null) {
+                ctx.mindset.designFeedback="Stopped "+bp.name+" ("+bp.widthX()+" by "+bp.depthZ()+") after repeated "+
+                    reason.replace('_',' ')+". Revise the site, materials or footprint before retrying.";
                 ctx.mindset.activeBuild=null;
                 if(ctx.mindset.motivation!=null && ctx.mindset.motivation.activeAspiration!=null &&
                    "build_complete".equals(ctx.mindset.motivation.activeAspiration.metricId) &&
@@ -161,8 +169,23 @@ final class ArchitectSkill implements Skill {
             return Status.RUNNING;
         }
 
-        if(currentCell==null && siteState(w,bp,bp.anchorX,bp.anchorY,bp.anchorZ,false)!=SiteState.READY)
-            return failBuildWithObstacle(ctx,bp,"unsuitable_site");
+        if(currentCell==null) {
+            var state=siteState(w,bp,bp.anchorX,bp.anchorY,bp.anchorZ,false);
+            // An unloaded edge of the site says nothing about its suitability.
+            if(state==SiteState.UNKNOWN) return ++replans>80?Status.FAILED:Status.RUNNING;
+            if(state==SiteState.UNSUITABLE) {
+                if(actionsDone==0 && !hasStarted(w,bp) && !ctx.isTrulyUnderground()) {
+                    scoutGoal=findBestReachableInlandSite(ctx);
+                    if(scoutGoal!=null) {
+                        ctx.nav.clear();
+                        replans=0;
+                        ctx.intent(project(),"Looking for level ground that fits "+bp.name+".");
+                        return tickScout(ctx);
+                    }
+                }
+                return failBuildWithObstacle(ctx,bp,"unsuitable_site");
+            }
+        }
         if(actionsDone>=maxActions) { bp.clearObstacle(); ctx.mindset.save(); return Status.SUCCEEDED; }
 
         if(currentCell==null) {
@@ -262,7 +285,7 @@ final class ArchitectSkill implements Skill {
 
         ctx.nav.clear();
         if(currentIsClear) {
-            if(st.getHardness(w,currentCell)<0 || SkillContext.isStationBlock(st)) {
+            if(st.getHardness(w,currentCell)<0 || !canClearTerrain(st)) {
                 passSkipped.add(currentCell);
                 currentCell=null;
                 return Status.RUNNING;
@@ -288,7 +311,7 @@ final class ArchitectSkill implements Skill {
 
         // If a non-replaceable unwanted block occupies the target cell, break it first!
         if(!st.isAir() && !st.isReplaceable()) {
-            if(st.getHardness(w,currentCell)<0 || SkillContext.isStationBlock(st)) {
+            if(st.getHardness(w,currentCell)<0 || !canClearTerrain(st)) {
                 passSkipped.add(currentCell);
                 currentCell=null;
                 return Status.RUNNING;
@@ -429,13 +452,51 @@ final class ArchitectSkill implements Skill {
         return RecipeEngine.resolveItem(c,k);
     }
 
+    private static boolean hasStarted(ClientWorld w,Mindset.BuildBlueprint bp) {
+        for(int dy=0;dy<bp.layers.size();dy++) {
+            var rows=bp.layers.get(dy);
+            for(int dz=0;dz<rows.size();dz++) for(int dx=0;dx<rows.get(dz).length();dx++) {
+                String raw=bp.palette.get(String.valueOf(rows.get(dz).charAt(dx)));
+                if(raw==null || "air".equalsIgnoreCase(raw)) continue;
+                var pos=new BlockPos(bp.anchorX+dx,bp.anchorY+dy,bp.anchorZ+dz);
+                if(!w.isChunkLoaded(pos) || matchesDesiredBlock(w.getBlockState(pos),
+                    resolveBlueprintItem(MinecraftClient.getInstance(),raw))) return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean canClearTerrain(BlockState st) {
+        if(st.hasBlockEntity() || SkillContext.isStationBlock(st) || st.getBlock() instanceof CropBlock ||
+            st.isOf(Blocks.FARMLAND) || st.isOf(Blocks.DIRT_PATH) || !st.getFluidState().isEmpty()) return false;
+        return st.isAir() || st.isReplaceable() || st.isIn(BlockTags.DIRT) || st.isIn(BlockTags.LEAVES) ||
+               st.isIn(BlockTags.BASE_STONE_OVERWORLD) || st.isOf(Blocks.SAND) || st.isOf(Blocks.GRAVEL);
+    }
+
+    // Check the actual construction plane first. Tree cover and building roofs can
+    // obscure terrain height, but a chest or existing floor is already decisive.
+    private static boolean occupiedPlane(ClientWorld w,Mindset.BuildBlueprint bp,int x,int y,int z) {
+        for(int dx=0;dx<bp.widthX();dx++) for(int dz=0;dz<bp.depthZ();dz++) {
+            var pos=new BlockPos(x+dx,y,z+dz);
+            if(!w.isChunkLoaded(pos)) continue;
+            if(!canClearTerrain(w.getBlockState(pos)) || !canClearTerrain(w.getBlockState(pos.down()))) return true;
+        }
+        return false;
+    }
+
     private enum SiteState { READY, UNKNOWN, UNSUITABLE }
     private static SiteState siteState(ClientWorld w,Mindset.BuildBlueprint bp,int x,int y,int z,boolean fresh) {
+        if(!fresh && occupiedPlane(w,bp,x,y,z) && !hasStarted(w,bp)) return SiteState.UNSUITABLE;
         int low=0, high=0, wet=0, grading=0, cells=0;
         for(int dx=0;dx<bp.widthX();dx++) for(int dz=0;dz<bp.depthZ();dz++) {
             int wx=x+dx,wz=z+dz;
             var base=new BlockPos(wx,y,wz);
             if(!w.isChunkLoaded(base)) return SiteState.UNKNOWN;
+            if(fresh) {
+                if(!canClearTerrain(w.getBlockState(base.down()))) return SiteState.UNSUITABLE;
+                for(int dy=0;dy<Math.max(2,bp.layers.size());dy++)
+                    if(!canClearTerrain(w.getBlockState(base.up(dy)))) return SiteState.UNSUITABLE;
+            }
             int surface=w.getTopY(Heightmap.Type.MOTION_BLOCKING_NO_LEAVES,wx,wz);
             if(surface<=w.getBottomY()) return SiteState.UNKNOWN;
             if(!w.getFluidState(new BlockPos(wx,surface-1,wz)).isEmpty()) return SiteState.UNSUITABLE;
@@ -457,6 +518,8 @@ final class ArchitectSkill implements Skill {
             if(!w.getFluidState(new BlockPos(wx,ground-1,wz)).isEmpty() || !w.getFluidState(base).isEmpty()) wet++;
             low=Math.min(low,delta); high=Math.max(high,delta);
             if(delta!=0) grading++;
+            if(fresh && !PastureRules.usableFootprint(bp.widthX()*bp.depthZ(),low,high,wet,grading))
+                return SiteState.UNSUITABLE;
             cells++;
         }
         return PastureRules.usableFootprint(cells,low,high,wet,grading)?SiteState.READY:SiteState.UNSUITABLE;
@@ -630,6 +693,17 @@ final class ArchitectSkill implements Skill {
         return candidate instanceof BlockItem block && matchesDesiredBlock(block.getBlock().getDefaultState(),desired);
     }
 
+    static boolean projectMaterial(SkillContext ctx,Item candidate,java.util.Collection<String> materials) {
+        var plan=ctx.mindset==null?null:ctx.mindset.activeBuild;
+        if(plan==null || plan.palette==null || !(candidate instanceof BlockItem)) return false;
+        for(String raw:materials==null?plan.palette.values():materials) {
+            if(raw==null || "air".equalsIgnoreCase(raw)) continue;
+            Item desired=resolveBlueprintItem(ctx.c,raw);
+            if(desired!=null && compatibleItem(desired,candidate)) return true;
+        }
+        return false;
+    }
+
     static Item findInventoryBlockItem(SkillContext ctx,Item desired) {
         if(ctx==null || desired==null) return null;
         if(ctx.count(desired)>0) return desired;
@@ -690,8 +764,23 @@ final class ArchitectSkill implements Skill {
         var origin=ctx.c.player.getBlockPos();
         var plan=ctx.mindset!=null?ctx.mindset.activeBuild:null;
         if(plan!=null && needsNewSite(ctx,plan)) {
+            if(hasStarted(w,plan)) return null;
             int tries=0;
-            for(var cand:rankInlandSites(w,origin,3,1,1)) {
+            // A dry riverbank can fit a pen even if the surrounding biome is unsuitable for a home.
+            var candidates=new LinkedHashSet<BlockPos>();
+            if(!plan.isHome) {
+                for(var offset:PastureRules.LOCAL_PLOTS) {
+                    int x=origin.getX()+offset.x(), z=origin.getZ()+offset.z();
+                    if(!w.isChunkLoaded(new BlockPos(x,origin.getY(),z))) continue;
+                    int y=terrainGroundY(w,x,z);
+                    if(y<62 || y>135 || Math.abs(y-origin.getY())>5) continue;
+                    var center=new BlockPos(x,y,z);
+                    if(w.getBlockState(center.down()).isIn(BlockTags.DIRT) && Walk.safe(w,center))
+                        candidates.add(center);
+                }
+            }
+            candidates.addAll(rankInlandSites(w,origin,3,1,1));
+            for(var cand:candidates) {
                 if(siteState(w,plan,cand.getX()-plan.widthX()/2,cand.getY(),cand.getZ()-plan.depthZ()/2,true)!=SiteState.READY) continue;
                 if(origin.getSquaredDistance(cand)<=9) return cand;
                 var route=Walk.findPath(w,origin,q->q.getSquaredDistance(cand)<=9,cand,ctx.nav.activeBlocked(),2600,56);

@@ -119,8 +119,12 @@ final class Walk {
      * with no open-sky surface exit and no bed inside — catches 1x2/2x2 sealed burrows that fool 1-step hasWalkableExit!
      */
     static boolean isSealedInTinyBurrow(ClientWorld w,BlockPos from) {
+        return sealedPocket(w,from,9);
+    }
+
+    static boolean sealedPocket(ClientWorld w,BlockPos from,int limit) {
         if(w==null || from==null) return false;
-        var enc=AStar.floodEnclosure(worldGrid(w,false),new AStar.Cell(from.getX(),from.getY(),from.getZ()),9);
+        var enc=AStar.floodEnclosure(worldGrid(w,false),new AStar.Cell(from.getX(),from.getY(),from.getZ()),limit);
         if(!enc.bounded()) return false;
         for(var cell:enc.interior()) {
             var p=new BlockPos(cell.x(),cell.y(),cell.z());
@@ -427,6 +431,15 @@ final class Walk {
             blockedUntil.put(pos,tickCount+durationTicks);
         }
 
+        boolean climbTunnel(ClientWorld w,BlockPos start) {
+            if(!route.isEmpty() || w.isSkyVisible(start)) return false;
+            var blocked=new HashSet<AStar.Cell>();
+            for(var pos:activeBlocked()) blocked.add(new AStar.Cell(pos.getX(),pos.getY(),pos.getZ()));
+            var cells=AStar.uphill(worldGrid(w,false),new AStar.Cell(start.getX(),start.getY(),start.getZ()),blocked);
+            for(var q:cells) route.add(new BlockPos(q.x(),q.y(),q.z()));
+            return !route.isEmpty();
+        }
+
         boolean planWithGrid(AStar.Grid grid,ClientWorld w,BlockPos start,Predicate<BlockPos> goalTest,BlockPos target,int maxNodes,int maxRadius) {
             clear();
             var path=findPathWithGrid(grid,w,start,goalTest,target,activeBlocked(),maxNodes,maxRadius);
@@ -510,6 +523,14 @@ final class Walk {
                 c.options.jumpKey.setPressed(true);
             }
 
+            if(recoverTicks>0 && !p.isTouchingWater() && p.isOnGround() && besideDrop(c.world,p.getBlockPos())) {
+                // A blind lateral nudge is unsafe on a shelf. Replan instead.
+                recoverTicks=0;
+                c.options.sneakKey.setPressed(true);
+                markBlocked(next,80);
+                clear();
+                return StepResult.STUCK;
+            }
             if(recoverTicks>0) {
                 recoverTicks--;
                 // Never bunny-hop left/right in water; on land gently nudge toward open waypoint center without jumping into fences.
@@ -599,6 +620,24 @@ final class Walk {
         return false;
     }
 
+    static boolean besideDrop(ClientWorld world,BlockPos feet) {
+        for(var dir:Direction.Type.HORIZONTAL) {
+            var next=feet.offset(dir);
+            if(!world.isChunkLoaded(next)) return true;
+            if(!world.getBlockState(next).getCollisionShape(world,next).isEmpty()) continue;
+            boolean floor=false;
+            for(int depth=1;depth<=3;depth++) {
+                var below=next.down(depth);
+                if(!world.getBlockState(below).getCollisionShape(world,below).isEmpty()) {
+                    floor=true;
+                    break;
+                }
+            }
+            if(!floor) return true;
+        }
+        return false;
+    }
+
     static void moveToward(MinecraftClient c,Vec3d target,boolean sprint) {
         var p=c.player;
         var delta=target.subtract(p.getPos());
@@ -609,6 +648,15 @@ final class Walk {
             double rad=Math.toRadians(p.getYaw());
             double align=(-Math.sin(rad)*(delta.x/hLen))+(Math.cos(rad)*(delta.z/hLen));
             if(align>0.50) {
+                if(p.isOnGround() && !p.isTouchingWater() && besideDrop(c.world,p.getBlockPos())) {
+                    sprint=false;
+                    c.options.sprintKey.setPressed(false);
+                    // Allow a deliberate one/two block descent onto a verified landing.
+                    var landing=BlockPos.ofFloored(target);
+                    boolean down=delta.y< -0.4 && delta.y>=-2.1 && hLen<1.8 &&
+                        (safe(c.world,landing) || waterSurface(c.world,landing));
+                    if(!down) c.options.sneakKey.setPressed(true);
+                }
                 c.options.forwardKey.setPressed(true);
                 if(sprint && align>0.82 && delta.y<0.45) c.options.sprintKey.setPressed(true);
                 var dest=BlockPos.ofFloored(target);

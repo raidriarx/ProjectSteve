@@ -366,6 +366,7 @@ public class BrainTest {
         unusedGatePen.layers=List.of(
             List.of("FFFFF","F...F","F...F","F...F","FFFFF")
         );
+        assert unusedGatePen.validationIssue().contains("gate");
         assert !unusedGatePen.valid() : "Fence pen with unused gate palette key must be rejected";
 
         var tallFencePen=new Mindset.BuildBlueprint();
@@ -378,8 +379,17 @@ public class BrainTest {
             List.of("FFFFF","F...F","F...F","F...F","FFFFF"),
             List.of("FFFFF","F...F","F...F","F...F","FFFFF")
         );
+        assert tallFencePen.validationIssue().contains("layers");
         assert !tallFencePen.valid() : "3-high solid fence tower pen must be rejected";
 
+        var extracted=tallFencePen.enclosurePhase();
+        assert extracted!=null && extracted.valid() && extracted.layers.size()==1;
+        assert extracted.layers.getFirst().equals(tallFencePen.layers.getFirst());
+        assert unusedGatePen.enclosurePhase()==null;
+        extracted.layers=List.of(List.of("FF.FF","F...F","F...F","F...F","FFCCF"));
+        assert extracted.enclosurePhase()==null;
+        tallFencePen.hasAnchor=true;
+        assert tallFencePen.enclosurePhase()==null;
         var cleanPen=new Mindset.BuildBlueprint();
         cleanPen.name="Acacia Cow Pen";
         cleanPen.isHome=false;
@@ -387,6 +397,18 @@ public class BrainTest {
         var gPen=new Mindset.BuildOp(); gPen.op="place"; gPen.block="acacia_fence_gate"; gPen.at=List.of(2,0,0);
         cleanPen.ops.addAll(List.of(wPen,gPen));
         cleanPen.sanitize();
+        var lifted=new Mindset.BuildBlueprint();
+        lifted.name="Raised pen";
+        lifted.palette.putAll(cleanPen.palette);
+        lifted.layers=List.of(List.of("      "),cleanPen.layers.getFirst(),List.of("      "));
+        lifted.hasAnchor=true;
+        lifted.sanitize();
+        assert !lifted.valid() && lifted.layers.size()==3;
+        lifted.hasAnchor=false;
+        lifted.sanitize();
+        assert lifted.valid() && lifted.layers.equals(cleanPen.layers);
+        lifted.sanitize();
+        assert lifted.layers.equals(cleanPen.layers);
         assert cleanPen.valid() : "Clean 1-layer fenced pen with perimeter gate should be valid";
 
         // Codex 09:28 exact persisted broken blueprint regression:
@@ -512,6 +534,12 @@ public class BrainTest {
 
         // CaveRules pure-Java invariants: Codex 06:33 supply preflight (8 torches, tier>=2 dur>=48, hp>=15, hunger>=14, 2 meals, 12 nutrition),
         // natural cave geometry vs 1x2 strip-mine tunnel, return torch reserve (<=3), max excursion bounds, and gallery cooldown keys!
+        assert CaveRules.requestsReturn("move","furnace") && CaveRules.requestsReturn("mine","surface");
+        assert !CaveRules.requestsReturn("move","land") && !CaveRules.requestsReturn("mine","cave");
+        assert !CaveRules.requestsReturn("continue","");
+        assert CaveRules.oreDrop("raw_iron") && CaveRules.oreDrop("lapis_lazuli") && !CaveRules.oreDrop("cobblestone");
+        assert CaveRules.awaitDrop(1,false) && CaveRules.awaitDrop(12,true);
+        assert !CaveRules.awaitDrop(12,false) && !CaveRules.awaitDrop(51,true);
         assert CaveRules.canStart(18f,16,8,2,60,2,12,10) : "Well-supplied player should qualify for natural cave exploration";
         assert !CaveRules.canStart(18f,16,7,2,60,2,12,10) : "Under-torched (<8 torches) must NOT enter dark caves";
         assert !CaveRules.canStart(18f,16,8,1,59,2,12,10) : "Wood pick (tier<2) must NOT start cave exploration";

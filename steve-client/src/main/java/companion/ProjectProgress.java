@@ -4,6 +4,17 @@ import java.util.*;
 
 /** Tracks completed work & persistent closed-loop objectives across Ponder, interruptions, and reconnects. */
 final class ProjectProgress {
+    /** Use the same one-stack reserve as storage when cargo space is scarce.
+     * Unknown mod drops do not suppress an ore. Never count a block as nine ingots. */
+    static boolean oreReserveMet(String ore,Map<String,Integer> bag,int freeSlots) {
+        if(ore==null || !ore.endsWith("_ore")) return false;
+        String material=ore.substring(0,ore.length()-4);
+        String drop=material.equals("lapis")?"lapis_lazuli":material;
+        int stock=bag.getOrDefault(drop,0)+bag.getOrDefault("raw_"+material,0)+
+            bag.getOrDefault(material+"_ingot",0)+bag.getOrDefault(ore,0)+bag.getOrDefault("deepslate_"+ore,0);
+        return stock>=64 && (freeSlots<=3 || stock>=128);
+    }
+
     /**
      * Reusable persisted objective state: tracks chosen objective, measurable success condition,
      * current approach, last verified progress, failure reason, and failed approaches for strategy switching.
@@ -199,7 +210,8 @@ final class ProjectProgress {
         if(action.startsWith("smelt:") || action.equals("move:furnace")) return "smelt";
         if(action.startsWith("farm:") || action.equals("move:farm")) return "farm";
         if(action.equals("move:bed")) return "bed_travel";
-        if(action.equals("move:explore") || action.equals("move:north") || action.equals("move:south") ||
+        if(action.startsWith("move:base_")) return "base_return";
+        if(action.equals("move:range") || action.equals("move:explore") || action.equals("move:north") || action.equals("move:south") ||
            action.equals("move:east") || action.equals("move:west")) return "explore";
         if(action.startsWith("gather:") && action.endsWith("_ore")) return "mine_ore";
         if(action.equals("mine:cave") || action.equals("mine:descend") || action.equals("mine:branch") || action.equals("mine:vein")) return "mine_descend";

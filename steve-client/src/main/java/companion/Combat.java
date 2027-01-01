@@ -200,10 +200,12 @@ final class Combat {
             double curVal=armorValue(equipped,arch);
             double newVal=armorValue(stack,arch);
             if(newVal>curVal+0.2) {
+                var intendedArmor=stack.getItem();
                 c.interactionManager.clickSlot(h.syncId,i,0,SlotActionType.PICKUP,p);
                 c.interactionManager.clickSlot(h.syncId,armorSlot,0,SlotActionType.PICKUP,p);
                 if(!h.getCursorStack().isEmpty()) c.interactionManager.clickSlot(h.syncId,i,0,SlotActionType.PICKUP,p);
-                Journal.say("Gear","Equipped "+stack.getName().getString()+".");
+                var worn=h.getSlot(armorSlot).getStack();
+                if(worn.isOf(intendedArmor)) Journal.say("Gear","Equipped "+worn.getName().getString()+".");
                 return true;
             }
         }

@@ -42,6 +42,14 @@ final class AStar {
      * Weighted A* search supporting flat moves, +1 step-ups, -1 step-downs, and safe -2 drops.
      * Returns steps after start up to the goal (or closest progress cell if unreachable within maxNodes).
      */
+    /** Seek a walkable stretch of rising tunnel, even with no known surface destination. */
+    static List<Cell> uphill(Grid grid,Cell from,Set<Cell> blocked) {
+        var route=findPath(grid,from,q->q.y()>=from.y()+6,null,blocked,1600,48);
+        // A targetless search may return a distant horizontal fallback. Do not follow it.
+        if(route.isEmpty() || route.getLast().y()<from.y()+6) return List.of();
+        return route;
+    }
+
     static List<Cell> findPath(Grid grid,Cell start,Predicate<Cell> goalTest,Cell target,
                                Set<Cell> blocked,int maxNodes,int maxRadius) {
         var open=new PriorityQueue<Node>();

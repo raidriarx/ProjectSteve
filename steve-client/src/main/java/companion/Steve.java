@@ -43,6 +43,7 @@ public final class Steve implements ClientModInitializer {
     private boolean killBaseline;
     private PlayerEntity friend;
     private AnimalEntity animal;
+    private int nextFoodUse;
     private int ticks, gesture, nextWave, nextSpeech, hurtTicks, evadeUntil, lastDangerLog=-400, previous=-1;
     private float lastHealth=20f;
     private boolean deathLogged;
@@ -318,8 +319,11 @@ public final class Steve implements ClientModInitializer {
             }
             var prevBuild=mindset!=null?mindset.activeBuild:null;
             if(mindset!=null) {
+                String priorFeedback=mindset.designFeedback;
                 mindset.applyPonder(res,b.seconds,surveyOrigin.getX(),surveyOrigin.getY(),surveyOrigin.getZ(),
                     playerMemory.lastAspirationCandidates(),playerMemory.nextMotivationSeq());
+                if(mindset.designFeedback!=null && !mindset.designFeedback.isBlank() && !mindset.designFeedback.equals(priorFeedback))
+                    Journal.say("Architect",mindset.designFeedback);
                 currentGoal=mindset.currentPhase();
                 goalSetSec=b.seconds;
                 needs.topWant=currentGoal;
@@ -538,6 +542,7 @@ public final class Steve implements ClientModInitializer {
         c.options.attackKey.setPressed(false);
         if(previous>=0 && c.player!=null) c.player.getInventory().selectedSlot=previous;
         previous=-1;
+        nextFoodUse=0;
         if(thought!=null) thought.cancel(false);
         if(longThought!=null) longThought.cancel(false);
         motion.clear(); latestMotion=Map.of(); lastBlockedSurvey=-100; observation=null;
@@ -547,9 +552,50 @@ public final class Steve implements ClientModInitializer {
         notice("Manual control.");
     }
 
+    private boolean surfacingForAir;
+
+    private boolean recoverAir() {
+        var p=c.player;
+        if(!p.isSubmergedInWater()) {
+            if(surfacingForAir) System.out.println("AIR surfaced y="+p.getBlockY()+" air="+p.getAir());
+            surfacingForAir=false;
+            return false;
+        }
+        if(!surfacingForAir && p.getAir()>p.getMaxAir()*4/5) return false;
+        // Follow the actual body column. Under a solid ceiling, leave lateral escape in control.
+        var eye=net.minecraft.util.math.BlockPos.ofFloored(p.getEyePos());
+        var bounds=p.getBoundingBox();
+        for(int dy=0;dy<=32;dy++) {
+            var q=eye.up(dy);
+            if(!c.world.isInBuildLimit(q) || !c.world.isChunkLoaded(q)) break;
+            var swept=new net.minecraft.util.math.Box(bounds.minX,q.getY(),bounds.minZ,
+                bounds.maxX,q.getY()+1.0,bounds.maxZ);
+            if(!c.world.isSpaceEmpty(p,swept)) break;
+            var state=c.world.getBlockState(q);
+            if(state.getFluidState().isIn(net.minecraft.registry.tag.FluidTags.WATER)) continue;
+            if(Walk.hazard(state)) break;
+            if(!surfacingForAir) {
+                System.out.println("AIR ascend y="+p.getBlockY()+" air="+p.getAir()+" surface="+q.getY());
+                if(longThought!=null) { longThought.cancel(false); longThought=null; }
+                if(skills!=null) skills.stopActive();
+                planner.interrupted();
+                surfacingForAir=true;
+            }
+            if(c.currentScreen instanceof CraftingScreen || c.currentScreen instanceof FurnaceScreen ||
+               c.currentScreen instanceof GenericContainerScreen) p.closeHandledScreen();
+            c.options.sneakKey.setPressed(false);
+            c.options.jumpKey.setPressed(true);
+            Journal.activity="Swimming up for air";
+            return true;
+        }
+        surfacingForAir=false;
+        return false;
+    }
+
     void tick() {
         if(c.player==null || c.world==null) { off(); return; }
         if(!c.player.isAlive()) {
+            surfacingForAir=false;
             if(b!=null && !deathLogged) {
                 deathLogged=true;
                 playerMemory.onDeath(c);
@@ -651,6 +697,7 @@ public final class Steve implements ClientModInitializer {
 
         Walk.release(c);
         c.options.attackKey.setPressed(false);
+        if(!c.isPaused() && !c.player.isSpectator() && recoverAir()) return;
         if(skills!=null && c.currentScreen instanceof CraftingScreen) { skills.handleCraftingBench(); return; }
         if(skills!=null && c.currentScreen instanceof FurnaceScreen) { skills.handleFurnaceScreen(); return; }
         if(skills!=null && c.currentScreen instanceof GenericContainerScreen) { skills.handleChestScreen(); return; }
@@ -872,9 +919,16 @@ public final class Steve implements ClientModInitializer {
         if(b.act==EAT && combat!=null && combat.foodSlot()>=0) {
             if(previous<0) previous=p.getInventory().selectedSlot;
             p.getInventory().selectedSlot=combat.foodSlot();
-            // Tilt pitch upward slightly so right-clicking food never opens a crafting table/furnace/chest/bed in front of Steve!
-            if(p.getPitch()>-35f) p.setPitch(-45f);
-            if(p.getMainHandStack().contains(DataComponentTypes.FOOD)) c.options.useKey.setPressed(true);
+            // Target the held item explicitly. A synthetic right-click can reopen the furnace
+            // under the crosshair every tick, preventing the eating animation from completing.
+            if(Combat.isSafeFood(p.getMainHandStack())) {
+                if(!p.isUsingItem() && ticks>=nextFoodUse && c.interactionManager!=null) {
+                    nextFoodUse=ticks+6;
+                    c.interactionManager.interactItem(p,net.minecraft.util.Hand.MAIN_HAND);
+                }
+                if(p.isUsingItem() && p.getActiveHand()==net.minecraft.util.Hand.MAIN_HAND)
+                    c.options.useKey.setPressed(true);
+            }
             return;
         }
         if(b.act==DEFEND && combat!=null) {

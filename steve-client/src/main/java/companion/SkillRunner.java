@@ -18,7 +18,8 @@ final class SkillRunner {
     private final Map<String,Integer> cooldownUntil=new HashMap<>();
     private final Map<String,Integer> failures=new HashMap<>();
     final Deque<String> recentTrace=new ArrayDeque<>();
-    private net.minecraft.util.math.BlockPos immobileAnchor;
+    private net.minecraft.util.math.BlockPos immobileAnchor, areaAnchor;
+    private int areaStart, nextPocketCheck;
     private int immobileTicks;
     private int lastSetbackLog=-400;
     boolean readyForNextDecision;
@@ -41,7 +42,7 @@ final class SkillRunner {
                active instanceof Skills.PlaceSkill || active instanceof Skills.SmeltSkill ||
                active instanceof Skills.HuntSkill || active instanceof Skills.InteractSkill ||
                active instanceof Skills.BuildShelterSkill || active instanceof Skills.EscapeSkill ||
-               active instanceof WorldSkills.MineSkill || active instanceof CompostSkill || active instanceof WorldSkills.FarmSkill ||
+               active instanceof WorldSkills.MineSkill || active instanceof CaveSkill || active instanceof CompostSkill || active instanceof WorldSkills.FarmSkill ||
                active instanceof WorldSkills.BreedSkill || active instanceof WorldSkills.StoreSkill ||
                active instanceof ArchitectSkill;
     }
@@ -53,7 +54,7 @@ final class SkillRunner {
                 active instanceof Skills.SmeltSkill || active instanceof Skills.InteractSkill ||
                 active instanceof CompostSkill || active instanceof WorldSkills.StoreSkill)) ||
                ((ctx.c.options.attackKey.isPressed() || ctx.isActivelyMining()) &&
-                (active instanceof Skills.GatherSkill || active instanceof WorldSkills.MineSkill ||
+                (active instanceof Skills.GatherSkill || active instanceof CaveSkill || active instanceof WorldSkills.MineSkill ||
                  active instanceof WorldSkills.FarmSkill || active instanceof Skills.EscapeSkill ||
                  active instanceof ArchitectSkill));
     }
@@ -88,6 +89,7 @@ final class SkillRunner {
      */
     List<String> availableActions(ClassBrain.Archetype arch,int caution,LoopWatch loopWatch,int seconds,boolean nightOrSunset) {
         var choices=new LinkedHashSet<String>();
+        if(active==null) ctx.recallBatch();
         compostStep="";
         var p=ctx.c.player;
         var w=ctx.c.world;
@@ -165,7 +167,7 @@ final class SkillRunner {
                 boolean buildReachableHere=p!=null && !ctx.isTrulyUnderground() && Math.abs(p.getBlockY()-bp.anchorY)<=14;
                 var rep=ArchitectSkill.analyzeBuild(ctx,bp);
                 buildMissing=rep.missingMaterials();
-                if(buildReachableHere && (rep.canActNow() || rep.remaining()==0)) choices.add("build:work");
+                if(buildReachableHere && rep.total()>0 && (rep.canActNow() || rep.remaining()==0)) choices.add("build:work");
                 else if(nearSurfaceSky && ArchitectSkill.needsNewSite(ctx,bp)) choices.add("build:scout");
             } else if(sky && !ctx.hasLocalShelter() && (ctx.mindset==null || !ctx.mindset.hasScoutedSite)) {
                 choices.add("build:scout");
@@ -192,8 +194,8 @@ final class SkillRunner {
 
             // 4. Universal Chest storage affordances (offer deposit when bags are tight, withdraw only when useful items are cached!)
             if(ctx.hasLocalChest()) {
-                if(ctx.freeInventorySlots()<=6) choices.add("store:deposit");
-                if(ctx.hasWithdrawableInChest()) choices.add("store:withdraw");
+                if(ctx.freeInventorySlots()<=6 && ctx.canTransfer("deposit")) choices.add("store:deposit");
+                if(ctx.hasWithdrawableInChest(buildMissing) && ctx.canTransfer("withdraw")) choices.add("store:withdraw");
             }
 
             // 5. Live gatherable blocks (all vanilla + modded ores, logs, stone — tool-tier checked; skip while swimming in open water!)
@@ -252,8 +254,8 @@ final class SkillRunner {
 
             // 9. Universal Furnace smelting & collection (FuelRegistry gated; skip new loads while furnace is busy!)
             if(ctx.hasLocalFurnace()) {
-                boolean furnaceBusy=ctx.furnaceReadyTick>ctx.ticks;
-                if(ctx.furnaceReadyTick>0 && ctx.ticks>=ctx.furnaceReadyTick) choices.add("smelt:collect");
+                boolean furnaceBusy=ctx.furnaceReadyTick()>ctx.ticks;
+                if(ctx.furnaceReadyTick()>0 && ctx.ticks>=ctx.furnaceReadyTick()) choices.add("smelt:collect");
                 else if(!furnaceBusy && RecipeEngine.hasUsableFuel(ctx.c)) {
                     var smeltables=RecipeEngine.smeltableInBag(ctx.c);
                     for(int i=0;i<Math.min(4,smeltables.size());i++) choices.add("smelt:"+smeltables.get(i));
@@ -291,6 +293,9 @@ final class SkillRunner {
            (RecipeEngine.countSmeltableFood(ctx.c)>0 || !RecipeEngine.smeltableInBag(ctx.c).isEmpty())) {
             choices.add("move:furnace");
         }
+        if(!nightOrSunset && !nearSurfaceSky && p!=null && w!=null && !p.isTouchingWater() &&
+            (!ctx.isTrulyUnderground() || localBedNow) && !isCoolingDown("move:outside"))
+            choices.add("move:outside");
         if(nearSurfaceSky && p!=null && !p.isTouchingWater() && playerMemory!=null) choices.addAll(playerMemory.trips(ctx.c));
         boolean safeToExplore=!nightOrSunset || (p!=null && Combat.totalArmorScore(p)>=8);
         if(nearSurfaceSky && safeToExplore) {
@@ -321,9 +326,12 @@ final class SkillRunner {
                 for(String act:playerMemory.priorityObjectiveActions())
                     if(list.contains(act) && !mustKeep.contains(act)) mustKeep.add(act);
             }
-            for(String essential:List.of(compostStep,"interact:bed","smelt:raw_iron","smelt:collect","craft:iron_pickaxe","craft:iron_chestplate","craft:iron_leggings","craft:iron_helmet","craft:iron_boots","gather:stone","mine:stone","move:bed","shelter","move:furnace","farm:harvest","farm:plant","farm:till","farm:grow","craft:bread","move:farm","breed:cow","herd:cow","mine:surface","mine:vein","mine:cave","move:explore")) {
+            for(String essential:List.of(compostStep,"store:deposit","move:outside","build:scout","interact:bed","smelt:raw_iron","smelt:collect","craft:iron_pickaxe","craft:iron_chestplate","craft:iron_leggings","craft:iron_helmet","craft:iron_boots","gather:stone","mine:stone","move:bed","shelter","move:furnace","farm:harvest","farm:plant","farm:till","farm:grow","craft:bread","move:farm","breed:cow","herd:cow","mine:surface","mine:vein","mine:cave","move:explore")) {
                 if(list.contains(essential) && !mustKeep.contains(essential)) mustKeep.add(essential);
             }
+            if(ctx.freeInventorySlots()<=1)
+                for(String action:List.of("place:chest","place:barrel","craft:chest","craft:barrel"))
+                    if(list.contains(action)) mustKeep.add(action);
             for(String a:list) if(a.startsWith("move:base_") || a.equals("move:range")) mustKeep.add(a);
             var trimmed=new ArrayList<>(list.subList(0,18));
             int slot=17;
@@ -342,6 +350,14 @@ final class SkillRunner {
     boolean direct(String action,String target,ClassBrain.Archetype arch,int caution,
                    LoopWatch loopWatch,int seconds,boolean forceOverride) {
         if("continue".equals(action)) return true;
+        // Keep the reversible route alive across a routine change of plan. Decision-making
+        // resumes at the entrance with fresh inventory; combat, food and forced recovery remain independent.
+        if(!forceOverride && active instanceof CaveSkill cave && ctx.c.player!=null &&
+           !ctx.c.player.isTouchingWater() && ctx.c.player.getHealth()>10 &&
+           ctx.c.player.getHungerManager().getFoodLevel()>8) {
+            if(CaveRules.requestsReturn(action,target)) cave.requestReturn();
+            return "mine".equals(action) && "cave".equals(target);
+        }
         // Never interrupt an active exposed ore vein break just to philosophize!
         if(!forceOverride && "ponder".equals(action) && active instanceof WorldSkills.MineSkill m && m.isMiningOreVein()) return true;
         boolean urgentFoodMove="move".equals(action) &&
@@ -481,6 +497,38 @@ final class SkillRunner {
         return true;
     }
 
+    private int nextToolRecovery, nextEmergencyBench;
+
+    private boolean recoverMiningTool(Needs needs,ClassBrain.Archetype arch,LoopWatch loopWatch,int seconds) {
+        if(ctx.ticks<nextToolRecovery || !ctx.allowWorldModify || ctx.hasPickaxe() ||
+           ctx.c.player.isTouchingWater() || ctx.c.player.getHealth()<14 ||
+           ctx.c.player.getHungerManager().getFoodLevel()<12 || !ctx.isTrulyUnderground()) return false;
+        nextToolRecovery=ctx.ticks+10;
+        var recipe=RecipeEngine.findNextCraftStep(ctx.c,Items.STONE_PICKAXE);
+        if(recipe==null) return false;
+        if(recipe.fits2x2()) return direct("craft","stone_pickaxe",arch,needs.caution,loopWatch,seconds,false);
+        // A table across a solid wall is not a route out. Check the actual path endpoint.
+        if(ctx.hasLocalWorkbench() && ctx.table!=null) {
+            var table=ctx.table;
+            var here=ctx.c.player.getBlockPos();
+            boolean reachable=ctx.canReachBlockFrom(here,table,3.6);
+            if(!reachable) {
+                var path=Walk.findPath(ctx.c.world,here,q->ctx.canReachBlockFrom(q,table,3.6),
+                    table,ctx.nav.activeBlocked(),2400,64);
+                reachable=!path.isEmpty() && ctx.canReachBlockFrom(path.getLast(),table,3.95);
+            }
+            if(reachable) return direct("craft","stone_pickaxe",arch,needs.caution,loopWatch,seconds,false);
+            ctx.markStationUnreachable(table,1800);
+            if(ctx.hasLocalWorkbench()) { nextToolRecovery=ctx.ticks+1; return false; }
+        }
+        if(ctx.count(Items.CRAFTING_TABLE)>0)
+            return direct("place","crafting_table",arch,needs.caution,loopWatch,seconds,false);
+        if(ctx.ticks<nextEmergencyBench || RecipeEngine.findNextCraftStep(ctx.c,Items.CRAFTING_TABLE)==null) return false;
+        if(!direct("craft","crafting_table",arch,needs.caution,loopWatch,seconds,false)) return false;
+        nextEmergencyBench=ctx.ticks+6000;
+        return true;
+    }
+
     void tick(Needs needs,ClassBrain.Archetype arch,LoopWatch loopWatch,int seconds,boolean modelOnline) {
         ctx.ticks++;
         ctx.c.options.attackKey.setPressed(false);
@@ -542,7 +590,25 @@ final class SkillRunner {
         // using exact AStar step-up/step-down headroom validity; EscapeSkill preserves stations and carves cleanly out!
         boolean hasWalkableExit=Walk.hasWalkableExit(w,pos,null);
         boolean sealedIn=ctx.allowWorldModify && (!hasWalkableExit || Walk.isSealedInTinyBurrow(w,pos)) && !p.isSleeping() && !Walk.tallObstacle(w,pos);
+        // Small loops can cross the short motion threshold forever. On sustained local travel
+        // failures test the entire connected component, excluding homes and water recovery.
+        if(areaAnchor==null || areaAnchor.getSquaredDistance(pos)>12*12) {
+            areaAnchor=pos.toImmutable();
+            areaStart=ctx.ticks;
+        }
+        if(active==null && ctx.allowWorldModify && !insideShelter && !sealedIn && !p.isSleeping() &&
+           !p.isTouchingWater() && ctx.ticks-areaStart>=1200 && ctx.ticks>=nextPocketCheck) {
+            nextPocketCheck=ctx.ticks+200;
+            if(Walk.sealedPocket(w,pos,65)) {
+                sealedIn=true;
+                System.out.println("ESCAPE bounded pocket after "+(ctx.ticks-areaStart)+" ticks at "+pos.toShortString());
+            }
+        }
         boolean shouldAutoEscape=active==null && (sealedIn || sustainedImmobilized || (!insideShelter && (deepWater || undergroundEmergency || strandedOnCanopy)));
+        boolean inReach=undergroundEmergency && ctx.table!=null && ctx.c.world.isChunkLoaded(ctx.table) &&
+            ctx.visibleBlockHitFrom(p.getEyePos(),ctx.table,3.8)!=null;
+        if(shouldAutoEscape && undergroundEmergency && (!sealedIn || inReach) && !deepWater &&
+            !sustainedImmobilized && recoverMiningTool(needs,arch,loopWatch,seconds)) return;
         if(shouldAutoEscape) {
             immobileTicks=0;
             immobileAnchor=pos;
@@ -587,9 +653,15 @@ final class SkillRunner {
             activeKey="";
             readyForNextDecision=true;
             ctx.waitUntil=ctx.ticks+12;
+            // Finish recovery at the freshly placed bench before EscapeSkill walks away from it.
+            if("place:crafting_table".equals(doneKey) && !ctx.hasPickaxe() && ctx.isTrulyUnderground() &&
+               p.getHealth()>=14 && !p.isTouchingWater() && ctx.table!=null &&
+               ctx.visibleBlockHitFrom(p.getEyePos(),ctx.table,3.8)!=null &&
+               RecipeEngine.findNextCraftStep(ctx.c,Items.STONE_PICKAXE)!=null)
+                direct("craft","stone_pickaxe",arch,needs.caution,loopWatch,seconds,false);
         } else if(status==Skill.Status.FAILED) {
             String failedId=active.id();
-            if("gather:stone".equals(activeKey) || "mine:stone".equals(activeKey))
+            if("move:outside".equals(activeKey) || "gather:stone".equals(activeKey) || "mine:stone".equals(activeKey))
                 cooldownUntil.put(activeKey,ctx.ticks+900);
             String failedProj=active.project().toLowerCase(Locale.ROOT);
             String reason=active.failureReason();

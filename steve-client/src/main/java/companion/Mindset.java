@@ -158,26 +158,28 @@ final class Mindset {
             return path.endsWith("_fence_gate") || path.endsWith("_door") || "fence_gate".equals(path) || "door".equals(path);
         }
 
-        boolean valid() {
-            if(layers==null || layers.isEmpty() || layers.size()>MAX_Y) return false;
-            if(palette==null || palette.isEmpty()) return false;
+        boolean valid() { return validationIssue().isEmpty(); }
+
+        String validationIssue() {
+            if(layers==null || layers.isEmpty() || layers.size()>MAX_Y) return "Use 1 to "+MAX_Y+" layers.";
+            if(palette==null || palette.isEmpty()) return "Define a palette or supply valid operations.";
             int w=widthX(), d=depthZ();
             // Reject degenerate 1-block-thin lines; homes need a real walkable interior footprint!
-            if(w<3 || d<3) return false;
-            if(isHome && (w<4 || d<4 || layers.size()<3)) return false;
+            if(w<3 || d<3) return "Use at least three cells on each side.";
+            if(isHome && (w<4 || d<4 || layers.size()<3)) return "Homes need at least a 4 by 4 footprint and three layers.";
             int solidCells=0, layer0Solid=0, interiorAir=0, fenceCells=0, gateCells=0;
             var usedKeys=new HashSet<String>();
             boolean perimeterGateAtY0=false, gateHeadroomClear=true, hasInteriorStation=false;
             boolean[][][] solidGrid=new boolean[layers.size()][d][w];
             for(int y=0;y<layers.size();y++) {
                 var layer=layers.get(y);
-                if(layer==null || layer.isEmpty() || layer.size()>MAX_XZ) return false;
+                if(layer==null || layer.isEmpty() || layer.size()>MAX_XZ) return "Give each layer 1 to "+MAX_XZ+" rows.";
                 int ld=layer.size();
                 int layerSolid=0;
                 boolean hasVerticalSupport=y==0;
                 for(int z=0;z<ld;z++) {
                     String row=layer.get(z);
-                    if(row==null || row.length()>MAX_XZ) return false;
+                    if(row==null || row.length()>MAX_XZ) return "Use rows up to "+MAX_XZ+" cells wide.";
                     int lw=row.length();
                     for(int x=0;x<lw;x++) {
                         char ch=row.charAt(x);
@@ -185,9 +187,9 @@ final class Mindset {
                         if(ch=='.') { interiorAir++; continue; }
                         String key=String.valueOf(ch);
                         String blockId=palette.get(key);
-                        if(blockId==null || blockId.isBlank()) return false;
+                        if(blockId==null || blockId.isBlank()) return "Define palette key "+key+".";
                         if("air".equalsIgnoreCase(blockId)) { interiorAir++; continue; }
-                        if(isUnobtainableBlock(blockId)) return false;
+                        if(isUnobtainableBlock(blockId)) return "Replace unobtainable "+blockId+".";
                         usedKeys.add(key);
                         solidCells++;
                         layerSolid++;
@@ -213,28 +215,28 @@ final class Mindset {
                     }
                 }
                 // Reject disconnected floating upper layers that have no block resting on layer y-1!
-                if(layerSolid>0 && !hasVerticalSupport) return false;
+                if(layerSolid>0 && !hasVerticalSupport) return "Support layer "+y+" from below.";
             }
             // Ground-contact invariant: every blueprint MUST have real blocks on layer 0 (never float at [0,1,0]!).
-            if(layer0Solid==0) return false;
+            if(layer0Solid==0) return "Place supporting blocks at y=0.";
             // Reject blueprints with unused declared non-air palette entries (e.g. a gate overwritten by a walls op or never placed!).
             for(var e:palette.entrySet()) {
                 String k=e.getKey(), v=e.getValue();
                 if(".".equals(k) || " ".equals(k) || v==null || v.isBlank() || "air".equalsIgnoreCase(v)) continue;
-                if(isUnobtainableBlock(v)) return false;
-                if(!usedKeys.contains(k)) return false;
+                if(isUnobtainableBlock(v)) return "Replace unobtainable "+v+".";
+                if(!usedKeys.contains(k)) return "Unused or overwritten "+v+". Remove it or place it after walls and hollow operations.";
             }
-            if(isHome && (interiorAir<4 || !hasAccessibleEntrance())) return false;
+            if(isHome && (interiorAir<4 || !hasAccessibleEntrance())) return "Leave interior space and a two-block-high entrance.";
             // General pasture/pen/ranch validation against real livestock enclosure success criteria (no fixed templates!):
             // Applies to ANY non-home pasture/pen/ranch build OR fenced enclosure — must have ground-contact fences,
             // a ground-level perimeter gate with clear headroom above it, walkable interior air, no solid floor slab, and no station clutter!
             boolean isRanchEnclosure=!isHome && (PastureRules.isRanchProjectText(name) ||
                 (fenceCells>0 && (fenceCells+gateCells)*2>=solidCells));
             if(isRanchEnclosure) {
-                if(layers.size()>2) return false;
-                if(fenceCells<8 || (fenceCells+gateCells)*2<solidCells) return false;
-                if(!perimeterGateAtY0 || !gateHeadroomClear) return false;
-                if(interiorAir<4 || hasInteriorStation) return false;
+                if(layers.size()>2) return "Pen has "+layers.size()+" layers. Use one ground fence layer with open air above.";
+                if(fenceCells<8 || (fenceCells+gateCells)*2<solidCells) return "Use at least eight perimeter fences or walls and keep the enclosure mostly fencing.";
+                if(!perimeterGateAtY0 || !gateHeadroomClear) return "Place a perimeter gate at y=0 after the walls. Leave the block above it clear.";
+                if(interiorAir<4 || hasInteriorStation) return "Leave interior air and keep workstations outside the pen.";
                 if(layers.size()==2) {
                     // Reject a solid full-area floor layer underneath a fence pen (e.g. covering a whole pasture with dirt/planks).
                     var l0=layers.get(0);
@@ -248,10 +250,10 @@ final class Mindset {
                                 l0InteriorSolid++;
                         }
                     }
-                    if(l0InteriorTotal>=4 && l0InteriorSolid*2>=l0InteriorTotal) return false;
+                    if(l0InteriorTotal>=4 && l0InteriorSolid*2>=l0InteriorTotal) return "Leave the natural pasture floor uncovered.";
                 }
             }
-            return solidCells>=8 && solidCells<=650;
+            return solidCells>=8 && solidCells<=650?"":"Use 8 to 650 solid blocks.";
         }
 
         /** Verifies a home blueprint has at least one 2-tall doorway/opening (air or *_door) on the perimeter of dy=1..2. */
@@ -306,6 +308,66 @@ final class Mindset {
                 if(!cleanRows.isEmpty()) cleanLayers.add(cleanRows);
             }
             layers=cleanLayers;
+            // Unplaced designs use relative coordinates. Discard unused vertical padding
+            // only if the translated structure passes every ordinary validity check.
+            if(!hasAnchor && layers.size()>1 && !valid()) {
+                int bottom=0, top=layers.size();
+                while(bottom<top && emptyPlane(layers.get(bottom))) bottom++;
+                while(top>bottom && layers.get(top-1).stream().allMatch(String::isBlank)) top--;
+                if(bottom<top && (bottom>0 || top<layers.size())) {
+                    layers=new ArrayList<>(cleanLayers.subList(bottom,top));
+                    if(!valid()) layers=cleanLayers;
+                }
+            }
+        }
+
+        // A multi-storey proposal may already contain a complete enclosure. Extract a
+        // single authored plane, never infer missing fences or invent a gate.
+        BuildBlueprint enclosurePhase() {
+            if(hasAnchor || isHome || !PastureRules.isRanchProjectText(name)) return null;
+            int w=widthX(),d=depthZ();
+            if(w<3 || d<3 || w>MAX_XZ || d>MAX_XZ) return null;
+            for(var plane:layers) {
+                var phase=new BuildBlueprint();
+                phase.name=name;
+                phase.isHome=false;
+                phase.palette.put(".","air");
+                var grid=new PastureRules.Cell[w][d];
+                var rows=new ArrayList<String>();
+                int gates=0;
+                for(int z=0;z<d;z++) {
+                    var line=z<plane.size()?plane.get(z):"";
+                    var out=new StringBuilder();
+                    for(int x=0;x<w;x++) {
+                        char key=x<line.length()?line.charAt(x):' ';
+                        String id=palette.get(String.valueOf(key));
+                        boolean gate=id!=null && (id.equals("fence_gate") || id.endsWith("_fence_gate"));
+                        boolean wall=id!=null && (id.equals("fence") || id.endsWith("_fence"));
+                        if(gate) gates++;
+                        grid[x][z]=gate?PastureRules.Cell.GATE:wall?PastureRules.Cell.WALL:PastureRules.Cell.FLOOR;
+                        if(gate || wall) phase.palette.put(String.valueOf(key),id);
+                        out.append(gate || wall?key:'.');
+                    }
+                    rows.add(out.toString());
+                }
+                if(gates==0) continue;
+                phase.layers.add(rows);
+                if(!phase.valid()) continue;
+                for(int x=1;x<w-1;x++) for(int z=1;z<d-1;z++) {
+                    if(grid[x][z]!=PastureRules.Cell.FLOOR) continue;
+                    var pen=PastureRules.verifyEnclosure(grid,x,z);
+                    if(pen.valid() && pen.gateCount()==gates) return phase;
+                }
+            }
+            return null;
+        }
+
+        private boolean emptyPlane(List<String> plane) {
+            for(String row:plane) for(int i=0;i<row.length();i++) {
+                char token=row.charAt(i);
+                if(token!=' ' && token!='.' && !"air".equals(palette.get(String.valueOf(token)))) return false;
+            }
+            return true;
         }
 
         int widthX() {
@@ -484,6 +546,7 @@ final class Mindset {
     Tuning tuning=new Tuning();
     MotivationState motivation=new MotivationState();
     BuildBlueprint activeBuild;
+    String designFeedback="";
     List<String> completedBuilds=new ArrayList<>();
     transient int lastPonderSec=-999;
     int ponderCount=0;
@@ -658,7 +721,16 @@ final class Mindset {
                 boolean validLocation=bp.hasAnchor
                     ? (!outdoorOrHome || bp.anchorY>=58)
                     : (!outdoorOrHome || (hasScoutedSite && bp.isHome && siteY>=58) || fallbackY>=58);
-                if(bp.valid() && validLocation) {
+                if(validLocation && !bp.valid()) {
+                    var phase=bp.enclosurePhase();
+                    if(phase!=null) {
+                        bp=phase;
+                        System.out.println("ARCHITECT selected verified enclosure layer from "+bp.name);
+                    }
+                }
+                String issue=bp.validationIssue();
+                if(issue.isEmpty() && validLocation) {
+                    designFeedback="";
                     if(!bp.hasAnchor) {
                         // Non-home builds (cow pens/pastures, outposts, bridges) anchor right where Alden is (near farm/cows!),
                         // NOT 200 blocks back at an old base site!
@@ -670,6 +742,8 @@ final class Mindset {
                     }
                     activeBuild=bp;
                 } else {
+                    designFeedback="Rejected "+bp.name+". "+(issue.isEmpty()?
+                        "Choose a surface site before proposing this outdoor build again.":issue);
                     System.out.println(Mind.BOT_NAME+" LONG_THINK rejected blueprint '"+bp.name+"': w="+bp.widthX()+
                         " d="+bp.depthZ()+" layers="+bp.layers.size()+" isHome="+bp.isHome+" validLoc="+validLocation+
                         " palette="+bp.palette);
@@ -720,6 +794,7 @@ final class Mindset {
         m.put("phaseIndex",phaseIndex);
         m.put("rules",List.copyOf(rules));
         m.put("tuning",tuning.toMap());
+        if(designFeedback!=null && !designFeedback.isBlank()) m.put("designFeedback",designFeedback);
         m.put("lastReflection",reflection);
         m.put("ponderCount",ponderCount);
         if(hasScoutedSite) m.put("chosenSite",siteX+","+siteY+","+siteZ);

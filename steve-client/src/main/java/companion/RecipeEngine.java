@@ -284,11 +284,20 @@ final class RecipeEngine {
         boolean hasChestInBag=p.getInventory().count(Items.CHEST)>0 || p.getInventory().count(Items.BARREL)>0;
         boolean hasBedInBag=false;
         int bestPickTier=0;
+        int tools=0,uses=0,free=0;
         for(var s:p.getInventory().main) {
+            if(s.isEmpty()) free++;
+            if(s.getItem() instanceof PickaxeItem && harvestTier(s)>=2) {
+                tools++;
+                uses=s.isDamageable()?s.getMaxDamage()-s.getDamage():Integer.MAX_VALUE;
+            }
             if(s.isIn(ItemTags.BEDS)) hasBedInBag=true;
             if(s.getItem() instanceof PickaxeItem) bestPickTier=Math.max(bestPickTier,harvestTier(s));
         }
         int ironIngots=p.getInventory().count(Items.IRON_INGOT);
+        boolean spare=hasLocalWorkbench && torches>=4 && sticks>=2 && p.getInventory().count(Items.COBBLESTONE)>=3 &&
+            (ProjectAdvisor.needsSparePick(p.getBlockY(),bestPickTier,uses,tools,ironIngots,free) ||
+             ProjectAdvisor.needsDiggingPick(p.getBlockY(),bestPickTier,Combat.totalArmorScore(p),uses,tools,free));
         int diamonds=p.getInventory().count(Items.DIAMOND);
         ItemStack ironSample=new ItemStack(Items.IRON_INGOT);
         ItemStack diamondSample=new ItemStack(Items.DIAMOND);
@@ -302,12 +311,12 @@ final class RecipeEngine {
             if(!hasLocalWorkbench && !plan.fits2x2()) continue;
             if(!hasAllIngredients(c,plan) && !canCraftWithIntermediates(c,plan)) continue;
             if(!hasAllIngredients(c,plan) && findNextCraftStep(c,result.getItem())==null) continue;
-            if(isDominatedEquipment(p,result)) continue;
+            if(isDominatedEquipment(p,result) && !(spare && result.isOf(Items.STONE_PICKAXE))) continue;
 
             // Universal progression-mineral conservation (vanilla + 250-mod packs):
             // Never burn scarce early iron ingots or diamonds on 1-2 ingot side-tools/knives/maces before crafting an iron/diamond pickaxe!
             Item outItem=result.getItem();
-            if(bestPickTier<3 && ironIngots<5 && !(outItem instanceof PickaxeItem) && !(outItem instanceof ShieldItem)) {
+            if(bestPickTier<3 && ironIngots<5 && !(bestPickTier==2 && outItem instanceof ArmorItem) && !(outItem instanceof PickaxeItem) && !(outItem instanceof ShieldItem)) {
                 boolean usesIron=false;
                 for(var ing:plan.ingredients()) if(!ing.isEmpty() && ing.test(ironSample)) { usesIron=true; break; }
                 if(usesIron) continue;
@@ -343,6 +352,7 @@ final class RecipeEngine {
             }
             int score=categoryUtilityScore(result,id,hasNearTable,hasNearFurnace,hasNearBed,hasNearChest,freeSlots,hasSeeds && !hasHoe);
             if(neededForBuild) score=Math.max(score,90);
+            if(spare && result.isOf(Items.STONE_PICKAXE)) score=Math.max(score,99);
             if(score>0) scored.merge(fullKey,score,Math::max);
         }
 
@@ -451,7 +461,7 @@ final class RecipeEngine {
 
         var scored=new LinkedHashMap<String,Integer>();
         for(var stack:c.player.getInventory().main) {
-            if(stack.isEmpty()) continue;
+            if(stack.isEmpty() || stack.isDamageable()) continue;
             // Only offer log->charcoal smelting when Steve actually lacks coal and has >= 6 logs!
             if(stack.isIn(ItemTags.LOGS) && (coal>0 || logs<6)) continue;
             for(var entry:c.world.getRecipeManager().listAllOfType(RecipeType.SMELTING)) {

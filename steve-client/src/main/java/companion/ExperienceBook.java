@@ -405,6 +405,7 @@ final class ExperienceBook {
         return best;
     }
     void death(Point here,long day) {
+        bases.finish(here,"interrupted by death",day);
         totalDeaths++;
         history.onDeath();
         var prior=risks.stream().filter(r->r.at.distance(here)<=24*24).findFirst();
